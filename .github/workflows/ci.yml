@@ -38,19 +38,29 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # A PR that only touches docs skips the Rust jobs (they show as skipped, which counts as passed).
+      # A PR or a push that only touches docs skips the Rust jobs (they show as skipped, which
+      # counts as passed). Everything else runs them: a nightly or manual run, and a push whose
+      # earlier commit git can't diff against (a new branch, a force push).
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
         run: |
           docs='^(README[^/]*\.md|CONTRIBUTING\.md|SECURITY\.md|\.github/assets/.*|\.github/ISSUE_TEMPLATE/.*)$'
-          if [ "$EVENT" != pull_request ] || git diff --name-only "$BASE...$HEAD" | grep -qvE "$docs"; then
-            echo code=true >> "$GITHUB_OUTPUT"
-          else
-            echo code=false >> "$GITHUB_OUTPUT"
+          case "$EVENT" in
+            pull_request) range="$PR_BASE...$PR_HEAD" ;;
+            push) range="$BEFORE..$AFTER" ;;
+            *) range="" ;;
+          esac
+          code=true
+          if [ -n "$range" ] && files="$(git diff --name-only "$range")"; then
+            echo "$files"
+            if ! grep -qvE "$docs" <<< "$files"; then code=false; fi
           fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
 
   # Spelling covers the docs too, so it runs on every PR, docs-only ones included.
   typos:
