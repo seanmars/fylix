@@ -46,6 +46,9 @@ features = [
 test-support = []
 
 [dev-dependencies]
+# FakeFs for the routing tests. Without it the tests only build with the whole workspace, where
+# the app turns the feature on.
+fylix-core = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 
 [lints]
