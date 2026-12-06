@@ -1,0 +1,317 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <!-- Folder geometry (well-framed inside 256x256 with room for wrapping vines & shadow) -->
+    <path id="folderBack"
+      d="M 28 66
+         Q 28 50 44 50
+         H 96
+         Q 107 50 113 58
+         L 122 69
+         Q 127 74 134 74
+         H 208
+         Q 224 74 224 90
+         V 198
+         Q 224 214 208 214
+         H 44
+         Q 28 214 28 198
+         Z"/>
+
+    <path id="folderFront"
+      d="M 28 100
+         Q 28 86 42 86
+         H 210
+         Q 224 86 224 100
+         V 198
+         Q 224 214 208 214
+         H 44
+         Q 28 214 28 198
+         Z"/>
+
+    <clipPath id="folderBackClip"><use href="#folderBack"/></clipPath>
+    <clipPath id="folderFrontClip"><use href="#folderFront"/></clipPath>
+
+    <!-- Pink folder gradients (harmonious with Fylix's rose-pink brand palette) -->
+    <linearGradient id="backPink" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#C94682"/>
+      <stop offset="1" stop-color="#8B1F50"/>
+    </linearGradient>
+
+    <linearGradient id="frontPink" x1="0.08" y1="0" x2="0.65" y2="1">
+      <stop offset="0" stop-color="#F782B6"/>
+      <stop offset="0.48" stop-color="#E05391"/>
+      <stop offset="1" stop-color="#A62B62"/>
+    </linearGradient>
+
+    <linearGradient id="folderTopBevel" gradientUnits="userSpaceOnUse" x1="0" y1="86" x2="0" y2="112">
+      <stop offset="0" stop-color="#FFE6F2" stop-opacity="0.68"/>
+      <stop offset="0.35" stop-color="#FFE6F2" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#FFE6F2" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="tabBevel" gradientUnits="userSpaceOnUse" x1="0" y1="50" x2="0" y2="76">
+      <stop offset="0" stop-color="#FFD8EA" stop-opacity="0.52"/>
+      <stop offset="0.5" stop-color="#FFD8EA" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#FFD8EA" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="folderBottomShade" gradientUnits="userSpaceOnUse" x1="0" y1="180" x2="0" y2="214">
+      <stop offset="0" stop-color="#3A0620" stop-opacity="0"/>
+      <stop offset="1" stop-color="#3A0620" stop-opacity="0.22"/>
+    </linearGradient>
+
+    <!-- Botanical vine & leaf gradients -->
+    <linearGradient id="vineStem" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4EBE70"/>
+      <stop offset="0.5" stop-color="#2E8C53"/>
+      <stop offset="1" stop-color="#1B5E38"/>
+    </linearGradient>
+
+    <linearGradient id="vineStemBack" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#21683E"/>
+      <stop offset="1" stop-color="#113D24"/>
+    </linearGradient>
+
+    <linearGradient id="vineHighlight" x1="0" y1="0" x2="1" y2="0.4">
+      <stop offset="0" stop-color="#ABF2AD" stop-opacity="0.72"/>
+      <stop offset="0.5" stop-color="#80E28E" stop-opacity="0.46"/>
+      <stop offset="1" stop-color="#ABF2AD" stop-opacity="0.68"/>
+    </linearGradient>
+
+    <linearGradient id="leafBright" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#92EA94"/>
+      <stop offset="0.52" stop-color="#4AB86C"/>
+      <stop offset="1" stop-color="#227143"/>
+    </linearGradient>
+
+    <linearGradient id="leafMid" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#72DA82"/>
+      <stop offset="0.54" stop-color="#379D5B"/>
+      <stop offset="1" stop-color="#1B6139"/>
+    </linearGradient>
+
+    <linearGradient id="leafDeep" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3A9659"/>
+      <stop offset="1" stop-color="#144B2B"/>
+    </linearGradient>
+
+    <!-- Filters -->
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="0.8"/>
+    </filter>
+    <filter id="castBlur" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="3.2"/>
+    </filter>
+    <filter id="ground" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="5" stdDeviation="5" flood-color="#3A0822" flood-opacity="0.22"/>
+    </filter>
+
+    <!-- Front vine curves (reused for cast shadow, unified dark contour, green fill & highlight) -->
+    <!-- Lower wrap: hugs left edge (y~178), sweeps diagonally up-right, wraps around right edge (y~144) -->
+    <path id="vinePass1"
+      d="M 22 175
+         C 20 184 30 190 48 193
+         C 96 200 160 182 220 150
+         C 229 145 232 139 229 133"/>
+
+    <!-- Upper wrap: hugs left edge (y~114), sweeps diagonally across front, climbs over upper-right edge -->
+    <path id="vinePass2"
+      d="M 22 114
+         C 20 122 32 128 52 131
+         C 104 139 162 116 204 82
+         C 214 74 221 64 225 54"/>
+
+    <!-- Branch climbing over the folder tab -->
+    <path id="vineTabWrap"
+      d="M 112 128
+         C 104 106 96 76 80 55
+         C 74 47 68 44 63 48"/>
+
+    <!-- Branch wrapping snugly around the bottom-right edge -->
+    <path id="vineBottomWrap"
+      d="M 142 182
+         C 158 192 170 206 180 215
+         C 186 220 194 218 197 212"/>
+
+    <!-- Delicate curling tendrils -->
+    <path id="tendrilTopRight"
+      d="M 225 54
+         C 229 41 232 29 239 25
+         C 245 22 248 29 243 34
+         C 239 38 234 34 237 30"/>
+
+    <path id="tendrilLeft"
+      d="M 42 131
+         C 27 137 18 148 23 158
+         C 27 165 36 161 33 154
+         C 31 150 26 151 27 155"/>
+
+    <path id="tendrilTab"
+      d="M 90 77
+         C 77 77 66 82 65 91
+         C 64 97 71 100 75 95
+         C 77 92 74 88 71 90"/>
+
+    <path id="tendrilBottomRight"
+      d="M 193 215
+         C 205 212 214 202 209 194
+         C 205 189 199 193 201 198"/>
+
+    <!-- Reusable organic curved botanical leaf (origin at stem attachment, pointing up with subtle natural curve) -->
+    <g id="leafShapeBright">
+      <path d="M 0 0 C -17 -12 -15 -38 5 -50 C 21 -34 19 -11 0 0 Z" fill="url(#leafBright)"/>
+      <path d="M 0 0 C 19 -11 21 -34 5 -50 C 4 -31 2 -14 0 0 Z" fill="#185432" fill-opacity="0.28"/>
+      <path d="M 0 0 C 1 -16 3 -32 5 -47" fill="none" stroke="#C6FBC2" stroke-width="1.6" stroke-linecap="round" opacity="0.8"/>
+    </g>
+
+    <g id="leafShapeMid">
+      <path d="M 0 0 C -16 -12 -14 -37 5 -48 C 20 -33 18 -10 0 0 Z" fill="url(#leafMid)"/>
+      <path d="M 0 0 C 18 -10 20 -33 5 -48 C 4 -30 2 -13 0 0 Z" fill="#154B2C" fill-opacity="0.33"/>
+      <path d="M 0 0 C 1 -15 3 -31 5 -45" fill="none" stroke="#A6F2A8" stroke-width="1.5" stroke-linecap="round" opacity="0.72"/>
+    </g>
+
+    <g id="leafShapeDeep">
+      <path d="M 0 0 C -14 -11 -12 -33 5 -42 C 18 -29 16 -9 0 0 Z" fill="url(#leafDeep)"/>
+      <path d="M 0 0 C 16 -9 18 -29 5 -42 C 3 -26 2 -12 0 0 Z" fill="#0D331D" fill-opacity="0.32"/>
+      <path d="M 0 0 C 1 -13 3 -27 5 -39" fill="none" stroke="#5BC47C" stroke-width="1.3" stroke-linecap="round" opacity="0.55"/>
+    </g>
+  </defs>
+
+  <g filter="url(#ground)">
+    <!-- 1. BACK VINES & LEAVES (wrapping behind the folder) -->
+    <g>
+      <!-- Vine segments tucking behind the folder's edges -->
+      <path d="M 22 175 C 18 167 27 159 40 153" fill="none" stroke="url(#vineStemBack)" stroke-width="9.5" stroke-linecap="round"/>
+      <path d="M 22 114 C 18 104 27 96 40 90" fill="none" stroke="url(#vineStemBack)" stroke-width="9.5" stroke-linecap="round"/>
+      <path d="M 229 133 C 231 125 222 119 210 115" fill="none" stroke="url(#vineStemBack)" stroke-width="9.5" stroke-linecap="round"/>
+      <path d="M 63 48 C 58 52 60 62 69 68" fill="none" stroke="url(#vineStemBack)" stroke-width="7.2" stroke-linecap="round"/>
+      <path d="M 197 212 C 199 207 195 201 186 198" fill="none" stroke="url(#vineStemBack)" stroke-width="6.8" stroke-linecap="round"/>
+
+      <!-- Back leaf firmly rooted behind the top folder edge (y=74) -->
+      <use href="#leafShapeDeep" transform="translate(154 79) rotate(14) scale(0.92)"/>
+
+      <!-- Back leaf peeking behind the right-edge wrap (well inside canvas) -->
+      <use href="#leafShapeDeep" transform="translate(216 146) rotate(72) scale(0.84)"/>
+
+      <!-- Back leaf peeking behind bottom-left wrap (well inside canvas) -->
+      <use href="#leafShapeDeep" transform="translate(36 184) rotate(-114) scale(0.75)"/>
+    </g>
+
+    <!-- 2. PINK FOLDER (Back panel + Tab) -->
+    <use href="#folderBack" fill="url(#backPink)"/>
+    <g clip-path="url(#folderBackClip)">
+      <use href="#folderBack" fill="none" stroke="url(#tabBevel)" stroke-width="3.2" filter="url(#soft)"/>
+      <!-- Soft shadow along the seam above the front flap -->
+      <rect x="24" y="81" width="204" height="10" fill="#4A0927" fill-opacity="0.28" filter="url(#soft)"/>
+      <!-- Cast shadows of tab-wrapping vine & upper wrap on back flap -->
+      <g fill="none" stroke="#3A0620" stroke-opacity="0.4" stroke-linecap="round" transform="translate(2 4)" filter="url(#castBlur)">
+        <use href="#vineTabWrap" stroke-width="8"/>
+        <use href="#vinePass2" stroke-width="10.5"/>
+      </g>
+    </g>
+
+    <!-- 3. PINK FOLDER (Front pocket) -->
+    <use href="#folderFront" fill="url(#frontPink)"/>
+    <g clip-path="url(#folderFrontClip)">
+      <!-- Bottom depth shade -->
+      <rect x="0" y="176" width="256" height="44" fill="url(#folderBottomShade)"/>
+      <!-- Soft luminous top bevel -->
+      <use href="#folderFront" fill="none" stroke="url(#folderTopBevel)" stroke-width="3.6" filter="url(#soft)"/>
+
+      <!-- Cast shadows of front vines & leaves falling onto the pink folder -->
+      <g transform="translate(3 5.5)" filter="url(#castBlur)" opacity="0.36">
+        <g fill="none" stroke="#3A0620" stroke-linecap="round">
+          <use href="#vinePass1" stroke-width="11.5"/>
+          <use href="#vinePass2" stroke-width="11"/>
+          <use href="#vineTabWrap" stroke-width="8"/>
+          <use href="#vineBottomWrap" stroke-width="7.5"/>
+          <use href="#tendrilTab" stroke-width="3.2"/>
+          <use href="#tendrilLeft" stroke-width="3.2"/>
+        </g>
+        <!-- Leaf shadow silhouettes on the pink folder -->
+        <g fill="#3A0620">
+          <path d="M 0 0 C -16 -12 -14 -37 5 -48 C 20 -33 18 -10 0 0 Z" transform="translate(50 128) rotate(-34) scale(0.95)"/>
+          <path d="M 0 0 C -17 -12 -15 -38 5 -50 C 21 -34 19 -11 0 0 Z" transform="translate(152 114) rotate(26) scale(1.04)"/>
+          <path d="M 0 0 C -16 -12 -14 -37 5 -48 C 20 -33 18 -10 0 0 Z" transform="translate(188 94) rotate(78) scale(0.82)"/>
+          <path d="M 0 0 C -16 -12 -14 -37 5 -48 C 20 -33 18 -10 0 0 Z" transform="translate(68 193) rotate(-132) scale(0.88)"/>
+          <path d="M 0 0 C -17 -12 -15 -38 5 -50 C 21 -34 19 -11 0 0 Z" transform="translate(122 184) rotate(18) scale(1.06)"/>
+          <path d="M 0 0 C -16 -12 -14 -37 5 -48 C 20 -33 18 -10 0 0 Z" transform="translate(196 164) rotate(62) scale(0.78)"/>
+        </g>
+      </g>
+    </g>
+
+    <!-- 4. DELICATE CURLING TENDRILS -->
+    <g fill="none" stroke="#185432" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round">
+      <use href="#tendrilTopRight"/>
+      <use href="#tendrilLeft"/>
+      <use href="#tendrilTab"/>
+      <use href="#tendrilBottomRight"/>
+    </g>
+    <g fill="none" stroke="#339658" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+      <use href="#tendrilTopRight"/>
+      <use href="#tendrilLeft"/>
+      <use href="#tendrilTab"/>
+      <use href="#tendrilBottomRight"/>
+    </g>
+    <g fill="none" stroke="#9BF09F" stroke-width="1.1" stroke-linecap="round" opacity="0.72" transform="translate(-0.5 -0.7)">
+      <use href="#tendrilTopRight"/>
+      <use href="#tendrilLeft"/>
+      <use href="#tendrilTab"/>
+      <use href="#tendrilBottomRight"/>
+    </g>
+
+    <!-- 5. FRONT WRAPPING VINES (unified 3-layer rendering so branches merge seamlessly!) -->
+    <!-- Layer A: Dark contour for cylindrical depth -->
+    <g fill="none" stroke="#164A2C" stroke-linecap="round">
+      <use href="#vineTabWrap" stroke-width="9"/>
+      <use href="#vineBottomWrap" stroke-width="8.5"/>
+      <use href="#vinePass1" stroke-width="11.8"/>
+      <use href="#vinePass2" stroke-width="11.2"/>
+    </g>
+    <!-- Layer B: Rich emerald vine body -->
+    <g fill="none" stroke="url(#vineStem)" stroke-linecap="round">
+      <use href="#vineTabWrap" stroke-width="7.2"/>
+      <use href="#vineBottomWrap" stroke-width="6.8"/>
+      <use href="#vinePass1" stroke-width="9.8"/>
+      <use href="#vinePass2" stroke-width="9.2"/>
+    </g>
+    <!-- Layer C: Sunlit top highlight ridge -->
+    <g fill="none" stroke="url(#vineHighlight)" stroke-linecap="round">
+      <use href="#vineTabWrap" stroke-width="2.1" transform="translate(-0.7 -1)"/>
+      <use href="#vineBottomWrap" stroke-width="2" transform="translate(-0.6 -1)"/>
+      <use href="#vinePass1" stroke-width="2.9" transform="translate(-0.5 -1.6)"/>
+      <use href="#vinePass2" stroke-width="2.7" transform="translate(-0.5 -1.5)"/>
+    </g>
+
+    <!-- 6. SCULPTED BOTANICAL LEAVES -->
+    <!-- Upper-left wrap leaf -->
+    <use href="#leafShapeMid" transform="translate(50 127) rotate(-34) scale(0.95)"/>
+
+    <!-- Leaf perched on the folder tab -->
+    <use href="#leafShapeBright" transform="translate(80 58) rotate(-40) scale(0.84)"/>
+
+    <!-- Small sprout leaf right of tab wrap -->
+    <use href="#leafShapeBright" transform="translate(96 84) rotate(38) scale(0.68)"/>
+
+    <!-- Hero upper-center leaf along Pass 2 -->
+    <use href="#leafShapeBright" transform="translate(152 114) rotate(26) scale(1.04)"/>
+
+    <!-- Companion leaf curving down-right from Pass 2 -->
+    <use href="#leafShapeMid" transform="translate(188 94) rotate(78) scale(0.82)"/>
+
+    <!-- Crown leaf pair flourishing smoothly off the top-right vine tip (225, 54) -->
+    <use href="#leafShapeBright" transform="translate(223 58) rotate(-20) scale(0.92)"/>
+    <use href="#leafShapeBright" transform="translate(223 64) rotate(52) scale(0.64)"/>
+
+    <!-- Lower-left hanging leaf on Pass 1 -->
+    <use href="#leafShapeMid" transform="translate(68 193) rotate(-132) scale(0.88)"/>
+
+    <!-- Hero lower-center leaf rising off Pass 1 -->
+    <use href="#leafShapeBright" transform="translate(122 184) rotate(18) scale(1.06)"/>
+
+    <!-- Right-side leaf near Pass 1 wrap -->
+    <use href="#leafShapeMid" transform="translate(196 164) rotate(62) scale(0.78)"/>
+
+    <!-- Small leaf hugging the bottom-right wrap -->
+    <use href="#leafShapeMid" transform="translate(174 210) rotate(-148) scale(0.68)"/>
+  </g>
+</svg>

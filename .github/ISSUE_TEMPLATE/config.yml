@@ -1,0 +1,6 @@
+# Blank issues stay on for anything the forms do not fit. Settings › About › Report a problem opens the bug form filled in.
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/seanmars/Fylix/security/advisories/new
+    about: Please report security issues privately, not in a public issue.
