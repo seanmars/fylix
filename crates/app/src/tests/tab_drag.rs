@@ -556,10 +556,7 @@ fn folders_from_explorer_dropped_on_the_favorites_are_added(cx: &mut TestAppCont
     // A folder and a file: checked, nothing offers to add them.
     let grid = cx.debug_bounds("pin-tiles").unwrap();
     explorer_drag(cx, &[r"C:\f\two", r"C:\f\x.txt"], grid.center());
-    for _ in 0..20 {
-        std::thread::sleep(Duration::from_millis(10));
-        explorer_move(cx, grid.center());
-    }
+    wait_for_check(cx, &[r"C:\f\two", r"C:\f\x.txt"], grid.center());
     assert!(
         cx.debug_bounds("tile-add-favorite").is_none(),
         "a file among them: nothing to add"
@@ -664,6 +661,30 @@ fn explorer_drag(cx: &mut VisualTestContext, paths: &[&str], at: Point<gpui::Pix
 fn explorer_move(cx: &mut VisualTestContext, at: Point<gpui::Pixels>) {
     cx.simulate_event(FileDropEvent::Pending { position: at });
     cx.run_until_parked();
+}
+
+/// Keeps the drag of `paths` at `at` until the favorites' check of which are folders has
+/// answered, then draws a frame with the answer. The check runs on a thread of its own, which
+/// `run_until_parked` doesn't wait for: a fixed wait was too short on a busy machine.
+fn wait_for_check(cx: &mut VisualTestContext, paths: &[&str], at: Point<gpui::Pixels>) {
+    use crate::explorer::drop_policy::Folders;
+    let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        explorer_move(cx, at);
+        let answered = cx.update(|_, cx| {
+            crate::workspace::pindrop::external_folders(&paths, cx) != Folders::Unknown
+        });
+        if answered {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the check of which paths are folders should answer"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    explorer_move(cx, at);
 }
 
 /// Waits, without moving the drag, until the hover check has answered "no folders": the
@@ -811,10 +832,7 @@ fn folders_from_explorer_dropped_on_a_tile_edge_are_still_added(cx: &mut TestApp
     // A folder: given time to be checked, the mark still shows.
     let edge = left_edge(cx, "tile-slot-1");
     explorer_drag(cx, &[r"C:\f\one"], edge);
-    for _ in 0..20 {
-        std::thread::sleep(Duration::from_millis(10));
-        explorer_move(cx, edge);
-    }
+    wait_for_check(cx, &[r"C:\f\one"], edge);
     assert!(cx.debug_bounds("pin-insertion-mark").is_some());
     cx.simulate_event(FileDropEvent::Submit {
         position: edge + point(px(1.), px(0.)),
@@ -830,10 +848,7 @@ fn folders_from_explorer_dropped_on_a_tile_edge_are_still_added(cx: &mut TestApp
     // A folder and a file: no mark, and they go into the tile's folder.
     let edge = left_edge(cx, "tile-slot-1");
     explorer_drag(cx, &[r"C:\f\two", r"C:\f\x.txt"], edge);
-    for _ in 0..20 {
-        std::thread::sleep(Duration::from_millis(10));
-        explorer_move(cx, edge);
-    }
+    wait_for_check(cx, &[r"C:\f\two", r"C:\f\x.txt"], edge);
     assert!(cx.debug_bounds("pin-insertion-mark").is_none());
     cx.simulate_event(FileDropEvent::Submit {
         position: edge + point(px(1.), px(0.)),
@@ -956,10 +971,7 @@ fn folders_from_the_temp_folder_are_not_added(cx: &mut TestAppContext) {
 
     // Given time to be checked: still no mark, and let go there nothing is added.
     explorer_drag(cx, &[photos.as_str()], head);
-    for _ in 0..20 {
-        std::thread::sleep(Duration::from_millis(10));
-        explorer_move(cx, head);
-    }
+    wait_for_check(cx, &[photos.as_str()], head);
     assert!(
         cx.debug_bounds("pin-insertion-mark").is_none(),
         "nothing offers to add it"
@@ -976,10 +988,7 @@ fn folders_from_the_temp_folder_are_not_added(cx: &mut TestAppContext) {
 
     // A folder from elsewhere goes first in the list.
     explorer_drag(cx, &[r"C:\f\two"], head);
-    for _ in 0..20 {
-        std::thread::sleep(Duration::from_millis(10));
-        explorer_move(cx, head);
-    }
+    wait_for_check(cx, &[r"C:\f\two"], head);
     assert!(cx.debug_bounds("pin-insertion-mark").is_some());
     cx.simulate_event(FileDropEvent::Submit {
         position: head + point(px(1.), px(0.)),
