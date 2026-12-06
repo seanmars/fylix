@@ -1,0 +1,50 @@
+# The workspace tests, called by ci.yml and by release.yml. One definition, so a release's tests
+# find the caches main saved: rust-cache keys on shared-key and on the CARGO_* and RUST*
+# variables, and when release.yml had its own copy of this job the two drifted apart and every
+# release compiled the workspace again (20 minutes against 6).
+name: test
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A called workflow doesn't get its caller's env, so everything the cache key depends on is here.
+# ci.yml's live-recycle job restores this job's cache: keep its variables the same as these.
+env:
+  # Panics only need line numbers. Full debuginfo is most of the link time and the cache size,
+  # and a smaller cache restores faster on Windows runners.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # rust-lld links the test binaries much faster than link.exe.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+  RUSTC_WRAPPER: sccache
+  SCCACHE_GHA_ENABLED: "true"
+
+jobs:
+  nextest:
+    name: nextest
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Saved from main only (github.ref is the caller's: a pull request or a release tag only
+      # restores). Only this job saves the cache; ci.yml's live-recycle restores it. Two jobs
+      # saving one key race, and the loser's build is lost (live-recycle, finishing first, used to
+      # win with a build of two packages, and this job rebuilt the rest every run).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test-job
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-nextest
+      # sccache keeps what rust-cache can't: rust-cache drops path dependencies before saving
+      # (third_party's GPUI, cache-all-crates or not), so GPUI was rebuilt at opt-level 2 each run.
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: test
+        run: cargo nextest run --locked --workspace --profile ci
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats
