@@ -560,9 +560,10 @@ fn signing_key() -> Result<minisign::SecretKey> {
 }
 
 /// An unencrypted minisign secret key from its text: the whole file or the key line alone. Read
-/// as bytes, not through `SecretKeyBox::into_secret_key`: that checks a checksum the minisign
-/// crate leaves empty in the unencrypted keys it makes, so it took the right key for a wrong
-/// password. Whether the key is the right one is checked by signing with it ([`check_key`]).
+/// as bytes, not through `SecretKeyBox`: a box needs the comment line too, and its
+/// `into_secret_key` only takes password-protected keys ("Key is not encrypted"). Reading the
+/// bytes checks nothing; whether the key is the right one is checked by signing with it
+/// ([`check_key`]).
 fn secret_key_from(text: &str) -> Result<minisign::SecretKey> {
     use base64::Engine as _;
     let line = text
@@ -1055,8 +1056,7 @@ mod tests {
     }
 
     /// An unencrypted key saved as text and read back (the repository secret) signs what its
-    /// public key accepts, whole file or key line alone. Through `into_secret_key` it was
-    /// refused as "Wrong password for that key".
+    /// public key accepts, whole file or key line alone.
     #[test]
     fn an_unencrypted_key_reads_back_from_its_text() {
         let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
