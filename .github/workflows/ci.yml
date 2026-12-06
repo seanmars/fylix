@@ -112,7 +112,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     # In its own file because release.yml runs the same job (and must hit the same caches).
-    uses: ./.github/workflows/test.yml
+    uses: ./.github/workflows/test.yml # zizmor: ignore[self-repository] actionlint does not accept $/ yet; ./ is this commit
 
   # These crates keep their Windows code behind `#[cfg(windows)]`, so they must still build on
   # Linux: Windows-only code slipping into shared code turns this red long before a Linux or
