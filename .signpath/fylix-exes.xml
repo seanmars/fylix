@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath Artifact Configuration for Fylix release builds.
+  Import this configuration in SignPath with slug "fylix-exes" (or set the
+  SIGNPATH_ARTIFACT_CONFIGURATION_SLUG repository variable to match).
+
+  Used in both signing stages of .github/workflows/release.yml:
+    1. Portable executables: fylix-<version>.exe and fylix-<version>-arm64.exe
+    2. Inno Setup installers: fylix-<version>-setup.exe and fylix-<version>-arm64-setup.exe
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file-set>
+      <include path="fylix-*.exe" min-matches="2" max-matches="2"/>
+      <for-each>
+        <authenticode-sign/>
+      </for-each>
+    </pe-file-set>
+  </zip-file>
+</artifact-configuration>

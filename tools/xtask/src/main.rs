@@ -11,12 +11,16 @@
 //!                                                 print the version a build would get
 //! cargo xtask i18n <status|missing|merge> ...     translation helper for the locale files (i18n.rs)
 //! cargo xtask licenses                            regenerate THIRD_PARTY_LICENSES.md (cargo-about)
-//! cargo xtask build <stable|rc|nightly> [--number N] [--arch x64|arm64] [--fast]
-//!                                                 package the exes into dist/ (exe, installer,
-//!                                                 each with a .sha256, notes,
+//! cargo xtask build <stable|rc|nightly> [--number N] [--arch x64|arm64] [--fast] [--no-setup]
+//!                                                 package the exes into dist/ (exe, installer
+//!                                                 unless --no-setup, each with a .sha256, notes,
 //!                                                 THIRD_PARTY_LICENSES.md); --fast builds the
 //!                                                 `release-fast` profile into dist-fast/, for
 //!                                                 trying a build on a device, never published
+//! cargo xtask setup <stable|rc|nightly> [--number N] [--arch x64|arm64]
+//!                                                 build the Inno Setup installers around the
+//!                                                 existing dist/ exes (lets CI code-sign the
+//!                                                 portable exes before bundling them)
 //! cargo xtask publish <stable|rc|nightly> [--number N] [--arch x64|arm64] [--prebuilt]
 //!                                                 build (or with --prebuilt take what is in dist/),
 //!                                                 then upload to GitHub Releases (repo from
@@ -709,6 +713,7 @@ fn cmd_build(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
     // than the fat-LTO release. Its exes go to dist-fast/, so `publish --prebuilt` never finds
     // them; release builds, size budgets and performance numbers stay on `release`.
     let fast = args.iter().any(|a| a == "--fast");
+    let no_setup = args.iter().any(|a| a == "--no-setup");
     let profile = if fast { "release-fast" } else { "release" };
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut command = Command::new(&cargo);
@@ -750,21 +755,23 @@ fn cmd_build(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
             len as f64 / 1_048_576.0
         );
         packaged.push(exe.clone());
-        match iscc() {
-            Some(iscc) => {
-                let setup = build_setup(&iscc, &version, arch, &exe, &dist)?;
-                let (hash, len) = write_sha256(&setup)?;
-                println!(
-                    "done: {} ({:.1} MB, SHA-256 {hash})",
-                    setup.display(),
-                    len as f64 / 1_048_576.0
-                );
-                packaged.push(setup);
+        if !no_setup {
+            match iscc() {
+                Some(iscc) => {
+                    let setup = build_setup(&iscc, &version, arch, &exe, &dist)?;
+                    let (hash, len) = write_sha256(&setup)?;
+                    println!(
+                        "done: {} ({:.1} MB, SHA-256 {hash})",
+                        setup.display(),
+                        len as f64 / 1_048_576.0
+                    );
+                    packaged.push(setup);
+                }
+                None if std::env::var_os("FYLIX_REQUIRE_SETUP").is_some() => {
+                    bail!("Inno Setup not found (install it or set ISCC)")
+                }
+                None => println!("(Inno Setup not found: no installer)"),
             }
-            None if std::env::var_os("FYLIX_REQUIRE_SETUP").is_some() => {
-                bail!("Inno Setup not found (install it or set ISCC)")
-            }
-            None => println!("(Inno Setup not found: no installer)"),
         }
     }
     let notes_path = dist.join(format!("fylix-{version}.md"));
@@ -776,6 +783,31 @@ fn cmd_build(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
         println!("(release.toml has no repo set: this build won't check for updates)");
     }
     Ok((version, packaged))
+}
+
+/// Builds Inno Setup installers around the exes already in `dist/`. Used when CI code-signs the
+/// portable exes before wrapping them in installers and signing the installers in turn.
+fn cmd_setup(args: &[String]) -> Result<()> {
+    let channel = args.first().map_or_default(String::as_str);
+    let version = release_version(channel, args)?;
+    let iscc = iscc().context("Inno Setup not found (install it or set ISCC)")?;
+    let dist = root().join("dist");
+    for arch in arches(args)? {
+        let exe = dist.join(exe_name(&version, arch));
+        ensure!(
+            exe.is_file(),
+            "{} not found: run cargo xtask build {channel} first",
+            exe.display()
+        );
+        let setup = build_setup(&iscc, &version, arch, &exe, &dist)?;
+        let (hash, len) = write_sha256(&setup)?;
+        println!(
+            "done: {} ({:.1} MB, SHA-256 {hash})",
+            setup.display(),
+            len as f64 / 1_048_576.0
+        );
+    }
+    Ok(())
 }
 
 /// What `cargo xtask build` left in dist/ for this version: the exes `--arch` asks for. Lets CI
@@ -848,6 +880,9 @@ fn cmd_publish(args: &[String]) -> Result<()> {
         let name = file
             .file_name()
             .map_or_default(|n| n.to_string_lossy().into_owned());
+        // Refresh the checksum right before signing/uploading: Authenticode signing modifies the
+        // PE binary in place after `build` and `setup` have run.
+        let _ = write_sha256(file)?;
         let sha = file.with_file_name(format!("{name}.sha256"));
         let sig = sign(file, &name, &version, &key)?;
         uploads.push((file.clone(), name.clone()));
@@ -940,12 +975,13 @@ fn main() -> ExitCode {
         Some("i18n") => i18n::run(&root(), rest),
         Some("licenses") => cmd_licenses(),
         Some("build") => cmd_build(rest).map(|_| ()),
+        Some("setup") => cmd_setup(rest),
         Some("publish") => cmd_publish(rest),
         Some("sign-check") => cmd_sign_check(),
         Some("gpui-patches") => gpui_patches::run(&root(), rest),
         Some("clean") => clean::run(&root(), rest),
         _ => Err(anyhow!(
-            "usage: cargo xtask <change|status|version|release-version|i18n|licenses|build|publish|sign-check|gpui-patches|clean> ..."
+            "usage: cargo xtask <change|status|version|release-version|i18n|licenses|build|setup|publish|sign-check|gpui-patches|clean> ..."
         )),
     };
     match result {
@@ -1097,5 +1133,20 @@ mod tests {
             trusted_comment("fylix-0.9.0.exe", "0.9.0"),
             "file:fylix-0.9.0.exe version:0.9.0"
         );
+    }
+
+    #[test]
+    fn write_sha256_refreshes_after_binary_changes() {
+        let dir = std::env::temp_dir().join(format!("xtask-sha-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("fylix-0.9.0.exe");
+        std::fs::write(&file, b"unsigned").unwrap();
+        let (first, _) = write_sha256(&file).unwrap();
+        std::fs::write(&file, b"authenticode-signed").unwrap();
+        let (second, _) = write_sha256(&file).unwrap();
+        let written = std::fs::read_to_string(dir.join("fylix-0.9.0.exe.sha256")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_ne!(first, second);
+        assert_eq!(written, format!("{second}  fylix-0.9.0.exe\n"));
     }
 }

@@ -24,4 +24,5 @@ Only the latest release is supported.
   user who is signed in, over a local named pipe.
 - Passwords for SFTP and WebDAV locations are stored in Windows Credential Manager, and only
   when you tick "Remember". SFTP host keys are checked against `%APPDATA%\Fylix\known_hosts`.
-- Releases come with a SHA-256 checksum. The builds aren't code-signed yet.
+- Releases come with a SHA-256 checksum, minisign signature, and GitHub build attestation. See
+  [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for our Authenticode code signing policy.

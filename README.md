@@ -453,6 +453,14 @@ verification methods:
   [minisign](https://jedisct1.github.io/minisign/). Fylix's built-in updater refuses to install any
   download that does not match Fylix's signing key.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/).
+
+See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for signing scope, team roles, and privacy
+details.
+
 ## Privacy
 
 Fylix collects no analytics or telemetry and never sends data about you or your files. It makes

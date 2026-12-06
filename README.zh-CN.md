@@ -308,6 +308,12 @@ cargo lint                                      # 运行与 CI 一致的严格 c
 - **GitHub 构建证明**：运行 `gh attestation verify fylix-<version>.exe -R seanmars/fylix`，可验证该可执行文件确由本仓库的 GitHub Actions 发布工作流生成。
 - **Minisign 签名**：每个产物均附带 `.minisig` 签名文件，可通过 [minisign](https://jedisct1.github.io/minisign/) 验证；Fylix 内置更新器仅安装与自有密钥匹配的下载文件。
 
+## 代码签名政策
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+签名范围、团队角色与隐私说明请参阅 [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)。
+
 ## 隐私说明
 
 Fylix 不收集任何统计或遥测数据，从不上传与你或你的文件有关的任何信息。程序仅会在以下场景联网：约每小时检查一次 GitHub Releases 更新（可在“设置 › 关于”中关闭）、在你确认安装时下载更新，以及访问你主动打开的 SMB、SFTP 或 WebDAV 位置。

@@ -1,6 +1,8 @@
 # Pushing a v* tag publishes a release: v0.2.0-rc.1 is an RC, v0.2.0 is stable.
-# The test job and one build job per architecture run side by side with a read-only token; only
-# the publish job can write to the repo, and it only uploads what the build jobs made.
+# The test job and one build job per architecture run side by side with a read-only token; the
+# package job signs portable exes with SignPath (when SIGNPATH_ORGANIZATION_ID is configured),
+# builds the Inno Setup installers around them, and signs the installers; only the publish job can
+# write to the repo, and it only uploads what the package job made.
 name: release
 
 on:
@@ -72,18 +74,16 @@ jobs:
         id: version
         shell: bash
         run: bash .github/release-tag.sh
-      # The installers (installer/fylix.iss) need Inno Setup 6.7.4 or later (#406).
-      - name: install Inno Setup
-        uses: ./.github/actions/install-inno-setup # zizmor: ignore[self-repository] actionlint does not accept $/ yet; the checkout above is this commit
+      # Portable exes only here; the package job signs them first (when SignPath is enabled) and
+      # then runs Inno Setup so the installed fylix.exe is signed too.
       - name: build
         shell: bash
         env:
           CHANNEL: ${{ steps.version.outputs.channel }}
           NUMBER: ${{ steps.version.outputs.number }}
           ARCH: ${{ matrix.arch }}
-          FYLIX_REQUIRE_SETUP: "1"
         run: |
-          args=("$CHANNEL" --arch "$ARCH")
+          args=("$CHANNEL" --arch "$ARCH" --no-setup)
           if [ -n "$NUMBER" ]; then args+=(--number "$NUMBER"); fi
           cargo xtask build "${args[@]}"
           ls -l dist
@@ -108,8 +108,8 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 7
-      # xtask, built here to check the tag and package: the publish job runs it instead of
-      # compiling it again.
+      # xtask, built here to check the tag and package: later jobs run it instead of compiling it
+      # again.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.arch == 'x64'
         with:
@@ -118,16 +118,17 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  publish:
+  # Runs only after tests pass: signs both portable exes with SignPath (when configured), builds
+  # the Inno Setup installers around those exes, and signs the installers. Once
+  # SIGNPATH_ORGANIZATION_ID is set, any signing error fails the release rather than falling back
+  # to unsigned binaries.
+  package:
     needs: [test, build]
     runs-on: windows-latest
     permissions:
-      contents: write
-      # Build provenance: lets anyone check with `gh attestation verify` that an exe came from
-      # this workflow and commit.
-      id-token: write
-      attestations: write
-      artifact-metadata: write
+      contents: read
+      # Needed by SignPath's GitHub Action to read job metadata and download the uploaded artifact.
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -142,10 +143,133 @@ jobs:
         with:
           name: xtask
           path: xtask-bin
+      - name: upload unsigned exes for SignPath
+        id: upload-unsigned-exes
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-exes
+          path: |
+            dist/fylix-*.exe
+            !dist/*-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: sign portable exes with SignPath
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'fylix' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'fylix-exes' }}
+          github-artifact-id: ${{ steps.upload-unsigned-exes.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: signed-exes
+      - name: replace and verify signed portable exes
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $signed = Get-ChildItem -Path signed-exes -Filter 'fylix-*.exe' -File
+          if ($signed.Count -ne 2) {
+            throw "Expected 2 signed portable exes, found $($signed.Count)"
+          }
+          foreach ($file in $signed) {
+            $sig = Get-AuthenticodeSignature $file.FullName
+            Write-Host "$($file.Name): $($sig.Status) ($($sig.SignerCertificate.Subject))"
+            if ($sig.Status -ne 'Valid') {
+              throw "Invalid Authenticode signature on $($file.Name): $($sig.Status) ($($sig.StatusMessage))"
+            }
+            Copy-Item -Path $file.FullName -Destination (Join-Path dist $file.Name) -Force
+          }
+      # The installers (installer/fylix.iss) need Inno Setup 6.7.4 or later (#406).
+      - name: install Inno Setup
+        uses: ./.github/actions/install-inno-setup # zizmor: ignore[self-repository] actionlint does not accept $/ yet; the checkout above is this commit
+      - name: build installers
+        shell: bash
+        env:
+          CHANNEL: ${{ needs.test.outputs.channel }}
+          NUMBER: ${{ needs.test.outputs.number }}
+        run: |
+          args=("$CHANNEL")
+          if [ -n "$NUMBER" ]; then args+=(--number "$NUMBER"); fi
+          xtask-bin/xtask.exe setup "${args[@]}"
+          ls -l dist
+      - name: upload unsigned installers for SignPath
+        id: upload-unsigned-installers
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-installers
+          path: dist/fylix-*-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: sign installers with SignPath
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'fylix' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'fylix-exes' }}
+          github-artifact-id: ${{ steps.upload-unsigned-installers.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: signed-installers
+      - name: replace and verify signed installers
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $signed = Get-ChildItem -Path signed-installers -Filter 'fylix-*-setup.exe' -File
+          if ($signed.Count -ne 2) {
+            throw "Expected 2 signed installers, found $($signed.Count)"
+          }
+          foreach ($file in $signed) {
+            $sig = Get-AuthenticodeSignature $file.FullName
+            Write-Host "$($file.Name): $($sig.Status) ($($sig.SignerCertificate.Subject))"
+            if ($sig.Status -ne 'Valid') {
+              throw "Invalid Authenticode signature on $($file.Name): $($sig.Status) ($($sig.StatusMessage))"
+            }
+            Copy-Item -Path $file.FullName -Destination (Join-Path dist $file.Name) -Force
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-final
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [test, package]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      # Build provenance: lets anyone check with `gh attestation verify` that an exe came from
+      # this workflow and commit.
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-final
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xtask
+          path: xtask-bin
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/*.exe
-      # Signs every file Fylix downloads (update_sig.rs checks them): only this job sees the key.
+      # Signs every file Fylix downloads (update_sig.rs checks them) and refreshes .sha256 for the
+      # final (Authenticode-signed) binaries: only this job sees the key.
       - name: publish
         shell: bash
         env:
@@ -153,6 +277,7 @@ jobs:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
           CHANNEL: ${{ needs.test.outputs.channel }}
           NUMBER: ${{ needs.test.outputs.number }}
+          FYLIX_REQUIRE_SETUP: "1"
         run: |
           args=("$CHANNEL")
           if [ -n "$NUMBER" ]; then args+=(--number "$NUMBER"); fi
