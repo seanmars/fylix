@@ -119,7 +119,7 @@ cargo xtask version            # consume changesets, bump Cargo.toml, update CHA
 cargo xtask licenses           # refresh THIRD_PARTY_LICENSES.md (git add it if it is new)
 git commit -am "chore(release): 0.2.0"
 git tag v0.2.0
-git push --follow-tags         # the release workflow tests, builds and publishes
+git push origin main v0.2.0    # the release workflow tests, builds and publishes
 ```
 
 The release workflow fails if the tag isn't the version xtask would publish (the `Cargo.toml`
