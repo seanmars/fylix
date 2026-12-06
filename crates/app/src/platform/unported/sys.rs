@@ -655,7 +655,10 @@ pub(crate) fn watch_drives() -> flume::Receiver<DriveEvent> {
 }
 
 /// Replaces the taskbar's jump list: there is none here, nothing to update.
-pub(crate) fn update_jump_list(_pinned: &[PathBuf], _recent: &[PathBuf]) -> Result<(), ShellError> {
+pub(crate) fn update_jump_list(
+    _favorites: &[(PathBuf, String)],
+    _recent: &[PathBuf],
+) -> Result<(), ShellError> {
     Ok(())
 }
 
