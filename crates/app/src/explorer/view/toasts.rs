@@ -178,7 +178,8 @@ impl Explorer {
             t!(
                 "toast.op_progress",
                 op = op,
-                done = fylix_core::format::format_count(usize::try_from(done).unwrap_or(usize::MAX))
+                done =
+                    fylix_core::format::format_count(usize::try_from(done).unwrap_or(usize::MAX))
             )
             .into_owned()
         };

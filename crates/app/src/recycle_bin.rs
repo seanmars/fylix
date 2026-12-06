@@ -954,7 +954,10 @@ impl RecycleBin {
         let owner = self.owner;
         let count = items.len();
         // Where each item was deleted from: purge failures are reported under these paths.
-        let roots: Vec<PathBuf> = items.iter().map(|item| item.from.join(&item.name)).collect();
+        let roots: Vec<PathBuf> = items
+            .iter()
+            .map(|item| item.from.join(&item.name))
+            .collect();
         let (center_job, progress) = if job == Job::Purge {
             let subject = items.first().map(|item| (item.name.clone(), count));
             let (id, progress) = OpCenter::begin(cx, PURGE_VERB, subject);

@@ -328,7 +328,9 @@ impl Guard {
     /// Notes a target found free (`free` from [`guard`]).
     fn note_free(&self, free: Option<PathBuf>) {
         if let Some(target) = free {
-            self.made.borrow_mut().insert(fylix_core::path::key(&target));
+            self.made
+                .borrow_mut()
+                .insert(fylix_core::path::key(&target));
         }
     }
 }

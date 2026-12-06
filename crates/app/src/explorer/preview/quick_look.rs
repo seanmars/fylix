@@ -627,8 +627,9 @@ impl PreviewPane {
                             .child(
                                 t!(
                                     "preview.position",
-                                    index =
-                                        fylix_core::format::format_count(index.map_or(0, |i| i + 1)),
+                                    index = fylix_core::format::format_count(
+                                        index.map_or(0, |i| i + 1)
+                                    ),
                                     total = fylix_core::format::format_count(total)
                                 )
                                 .into_owned(),

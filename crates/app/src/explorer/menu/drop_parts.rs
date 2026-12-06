@@ -34,7 +34,10 @@ impl Explorer {
         };
         let on_disk = drop.virtual_files.is_none()
             && !drop.sources.is_empty()
-            && !drop.sources.iter().any(|p| fylix_core::remote::is_remote(p));
+            && !drop
+                .sources
+                .iter()
+                .any(|p| fylix_core::remote::is_remote(p));
         // Only out of Fylix's process: the handlers are third-party code.
         if !on_disk
             || !matches!(dest_kind(&dest), DestKind::Local | DestKind::Unc)

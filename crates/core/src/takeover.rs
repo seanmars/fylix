@@ -792,7 +792,10 @@ mod tests {
     #[test]
     fn routes_what_the_shell_passes_as_the_folder_handler() {
         let fylix = Route::Fylix;
-        assert_eq!(route_argument(r"C:\Users\me"), fylix(folder(r"C:\Users\me")));
+        assert_eq!(
+            route_argument(r"C:\Users\me"),
+            fylix(folder(r"C:\Users\me"))
+        );
         assert_eq!(route_argument(r#""D:\a b""#), fylix(folder(r"D:\a b")));
         assert_eq!(route_argument(r"C:\"), fylix(folder(r"C:\")));
         assert_eq!(

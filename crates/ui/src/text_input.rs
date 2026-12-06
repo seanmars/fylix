@@ -2191,11 +2191,12 @@ mod stale_layout_tests {
                     .expect("masked input reports IME bounds");
                 assert!(masked_bounds.left() > field_bounds.left());
                 // A point past the dots maps to the end of the content (2 UTF-16 units).
-                let past_dots = gpui::point(
-                    field_bounds.right() - gpui::px(1.),
-                    field_bounds.center().y,
+                let past_dots =
+                    gpui::point(field_bounds.right() - gpui::px(1.), field_bounds.center().y);
+                assert_eq!(
+                    input.character_index_for_point(past_dots, window, cx),
+                    Some(2)
                 );
-                assert_eq!(input.character_index_for_point(past_dots, window, cx), Some(2));
             });
         });
     }

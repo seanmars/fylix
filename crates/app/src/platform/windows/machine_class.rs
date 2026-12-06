@@ -358,7 +358,10 @@ pub(super) mod tests {
                 Refused::NotAnExe,
             ),
             (&["fylix.exe", REGISTER_ARG, script][..], Refused::NotAnExe),
-            (&["fylix.exe", REGISTER_ARG, injected][..], Refused::NotAnExe),
+            (
+                &["fylix.exe", REGISTER_ARG, injected][..],
+                Refused::NotAnExe,
+            ),
             (&["fylix.exe", REGISTER_ARG, ""][..], Refused::NotAnExe),
         ] {
             assert_eq!(parse(list), Err(why), "{list:?}");

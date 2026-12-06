@@ -779,7 +779,11 @@ mod drag_tests {
             Answer::Cancel,
             "never seen down"
         );
-        assert_eq!(lost.answer(true, || true), Answer::Go, "over Fylix: goes on");
+        assert_eq!(
+            lost.answer(true, || true),
+            Answer::Go,
+            "over Fylix: goes on"
+        );
         assert_eq!(lost.answer(false, || false), Answer::Drop);
 
         let ordinary = ReturnAware::new(HWND::default(), false);

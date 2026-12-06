@@ -2658,7 +2658,10 @@ mod tests {
             parse_export(b"not json"),
             Err(BackupError::NotJson(_))
         ));
-        assert!(matches!(parse_export(b"[1, 2]"), Err(BackupError::NotFylix)));
+        assert!(matches!(
+            parse_export(b"[1, 2]"),
+            Err(BackupError::NotFylix)
+        ));
     }
 
     /// Pinning adds a tile, however many there are. Unpinning works from the tiles and the list,

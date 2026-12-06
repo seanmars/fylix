@@ -595,7 +595,9 @@ impl JobEnv {
         }
         // Servers (SFTP, WebDAV) are Fylix's own: the external copy program and verify-after-copy
         // only see local and network-share paths.
-        let remote = op_paths(op).iter().any(|p| fylix_core::remote::is_remote(p));
+        let remote = op_paths(op)
+            .iter()
+            .any(|p| fylix_core::remote::is_remote(p));
         if let Some(program) = &self.external_copy
             && !remote
             && program.takes(op)

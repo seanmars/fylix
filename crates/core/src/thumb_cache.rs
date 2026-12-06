@@ -1513,8 +1513,8 @@ mod tests {
     )]
     fn thumb_cache_disk_speed() {
         const COUNT: usize = 5000;
-        let base =
-            std::env::var_os("FYLIX_THUMB_BENCH_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+        let base = std::env::var_os("FYLIX_THUMB_BENCH_DIR")
+            .map_or_else(std::env::temp_dir, PathBuf::from);
         let guard = tempfile::Builder::new()
             .prefix("fylix-thumb-bench-")
             .tempdir_in(&base)

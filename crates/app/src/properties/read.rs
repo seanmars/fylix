@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use fylix_core::dirsize;
-use fylix_core::filetype::{can_thumbnail, can_video_thumbnail, wants_system_icon, wants_type_icon};
+use fylix_core::filetype::{
+    can_thumbnail, can_video_thumbnail, wants_system_icon, wants_type_icon,
+};
 use fylix_core::{Entry, EntryKind};
 use gpui::RenderImage;
 

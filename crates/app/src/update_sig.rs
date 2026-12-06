@@ -132,7 +132,13 @@ pub(crate) mod tests {
         );
         let forged = other.sign(b"new fylix", "fylix-0.9.0.exe", "0.9.0");
         assert_eq!(
-            verify_with(&[&public], b"new fylix", &forged, "fylix-0.9.0.exe", "0.9.0"),
+            verify_with(
+                &[&public],
+                b"new fylix",
+                &forged,
+                "fylix-0.9.0.exe",
+                "0.9.0"
+            ),
             Err(SigError::Invalid)
         );
         assert_eq!(
