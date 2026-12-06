@@ -378,26 +378,21 @@ fn forward(on_event: &WatchCallback, res: notify::Result<notify::Event>) {
     }
 }
 
-/// `ReadDirectoryChangesW` watcher that can report when its directory handle is closed.
+/// `ReadDirectoryChangesW` watcher of `path`, closed so that its directory handle is gone when
+/// [`close`](crate::watches::Armed::close) returns.
 #[cfg(windows)]
 struct DirWatch {
-    watcher: Option<notify::ReadDirectoryChangesWatcher>,
-    /// The watcher's thread reports here once the handle is closed.
-    closed: std::sync::mpsc::Receiver<notify::windows::MetaEvent>,
+    watcher: notify::ReadDirectoryChangesWatcher,
+    path: PathBuf,
 }
 
 #[cfg(windows)]
 impl crate::watches::Armed for DirWatch {
     fn close(mut self: Box<Self>) {
-        const WAIT: std::time::Duration = std::time::Duration::from_secs(2);
-        drop(self.watcher.take());
-        let deadline = std::time::Instant::now() + WAIT;
-        while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
-            match self.closed.recv_timeout(left) {
-                Ok(notify::windows::MetaEvent::SingleWatchComplete) | Err(_) => break,
-                Ok(_) => {}
-            }
-        }
+        use notify::Watcher;
+        // notify answers an unwatch only after its thread cancelled the read and closed the
+        // directory handle; dropping the watcher alone stops it without waiting.
+        let _ = self.watcher.unwatch(&self.path);
     }
 }
 
@@ -424,21 +419,16 @@ fn arm_watcher(
             path, false, sink,
         )?));
     }
-    let (closed_tx, closed) = std::sync::mpsc::channel();
-    #[expect(
-        clippy::disallowed_types,
-        reason = "notify's own API takes a std mutex here"
-    )]
-    let handler: Arc<std::sync::Mutex<dyn notify::EventHandler>> = Arc::new(std::sync::Mutex::new(
+    let mut watcher = notify::ReadDirectoryChangesWatcher::new(
         move |res: notify::Result<notify::Event>| forward(&on_event, res),
-    ));
-    let mut watcher = notify::ReadDirectoryChangesWatcher::create(handler, closed_tx)
-        .map_err(io::Error::other)?;
+        notify::Config::default(),
+    )
+    .map_err(io::Error::other)?;
     // Can block on network paths, but this only runs on background threads.
     watcher.watch(path, mode).map_err(io::Error::other)?;
     Ok(Box::new(DirWatch {
-        watcher: Some(watcher),
-        closed,
+        watcher,
+        path: path.to_path_buf(),
     }))
 }
 
