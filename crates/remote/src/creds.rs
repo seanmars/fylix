@@ -1,5 +1,12 @@
-//! Saved passwords: Windows Credential Manager, generic credential `Fylix:<host>`, written only
-//! when the user ticks "Remember". Never in settings or any file of Fylix's.
+//! Saved passwords: Windows Credential Manager, generic credential `Fylix:<origin>`
+//! (`Fylix:sftp://user@host:2222`), written only when the user ticks "Remember". Never in
+//! settings or any file of Fylix's.
+//!
+//! One per origin (scheme, user, host and port), as everything else the hub keeps per server.
+//! Fylix 0.1.0 wrote `Fylix:<host>`: two users of one host replaced each other's password, and
+//! the password of one port (an SSH tunnel on `localhost`) was sent to another. Those entries
+//! are not read any more, because they don't say which server they were saved for. They are
+//! deleted when the server is forgotten and at uninstall.
 
 use fylix_core::remote::RemoteUrl;
 #[cfg(windows)]
@@ -26,12 +33,18 @@ impl SecretStore for NoSecrets {
     fn forget(&self, _: &RemoteUrl) {}
 }
 
-/// Credential Manager target name.
+/// Credential Manager target name: one per origin, so another user, port or protocol of the
+/// same host has its own password.
 pub fn target_name(url: &RemoteUrl) -> String {
-    format!("Fylix:{}", url.host)
+    format!("{TARGET_PREFIX}{}", url.origin())
 }
 
-/// Prefix of every target name Fylix writes (`Fylix:<host>`).
+/// The target name Fylix 0.1.0 wrote (`Fylix:<host>`). Only deleted, never read for signing in.
+fn legacy_target_name(url: &RemoteUrl) -> String {
+    format!("{TARGET_PREFIX}{}", url.host)
+}
+
+/// Prefix of every target name Fylix writes (`Fylix:<origin>`, once `Fylix:<host>`).
 pub const TARGET_PREFIX: &str = "Fylix:";
 
 /// Whether a Credential Manager target name is one of Fylix's (case as Windows compares them).
@@ -123,13 +136,14 @@ unsafe fn raw_slice<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
 }
 
 #[cfg(windows)]
-impl SecretStore for CredentialManager {
-    fn load(&self, url: &RemoteUrl) -> Option<String> {
+impl CredentialManager {
+    /// The user name and secret saved under this target name.
+    fn read(target: &str) -> Option<(String, String)> {
         use windows::Win32::Security::Credentials::{
             CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
         };
         use windows::core::PCWSTR;
-        let target = wide(target_name(url));
+        let target = wide(target);
         let mut found: *mut CREDENTIALW = std::ptr::null_mut();
         // SAFETY: target is NUL-terminated; on success `found` points to a buffer we free below.
         unsafe {
@@ -168,8 +182,36 @@ impl SecretStore for CredentialManager {
         let secret = String::from_utf16(&units).ok();
         // SAFETY: the buffer CredReadW allocated; `cred` and `blob` are not used after this.
         unsafe { CredFree(found.cast()) };
-        // Another account on the same server: not ours to use.
-        secret.filter(|_| url.user.as_deref() == Some(user.as_str()))
+        secret.map(|secret| (user, secret))
+    }
+
+    /// Deletes the credential under this target name. Logged, not returned: forgetting is a
+    /// best effort, as saving is.
+    fn delete(target: &str, host: &str) {
+        use windows::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CredDeleteW};
+        use windows::core::PCWSTR;
+        let target = wide(target);
+        // SAFETY: target is NUL-terminated.
+        let deleted = unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) };
+        if let Err(err) = deleted {
+            log::warn!("Credential Manager did not delete the credentials for {host}: {err}");
+        }
+    }
+
+    /// Whether the credential under this target name is this URL's user's.
+    fn is_users(target: &str, url: &RemoteUrl) -> bool {
+        Self::read(target).is_some_and(|(user, _)| url.user.as_deref() == Some(user.as_str()))
+    }
+}
+
+#[cfg(windows)]
+impl SecretStore for CredentialManager {
+    fn load(&self, url: &RemoteUrl) -> Option<String> {
+        // Target names compare without case, user names on a server may not: an entry of
+        // another account is not ours to use.
+        Self::read(&target_name(url))
+            .filter(|(user, _)| url.user.as_deref() == Some(user.as_str()))
+            .map(|(_, secret)| secret)
     }
 
     fn save(&self, url: &RemoteUrl, secret: &str) {
@@ -201,27 +243,48 @@ impl SecretStore for CredentialManager {
     }
 
     fn forget(&self, url: &RemoteUrl) {
-        use windows::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CredDeleteW};
-        use windows::core::PCWSTR;
-        if self.load(url).is_none() {
-            return;
-        }
-        let target = wide(target_name(url));
-        // Logged, not returned: forgetting is a best effort, as saving is.
-        // SAFETY: target is NUL-terminated.
-        let deleted = unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) };
-        if let Err(err) = deleted {
-            log::warn!(
-                "Credential Manager did not delete the credentials for {}: {err}",
-                url.host
-            );
+        // Also what Fylix 0.1.0 saved for this user under the host alone: nothing reads it now.
+        for target in [target_name(url), legacy_target_name(url)] {
+            if Self::is_users(&target, url) {
+                Self::delete(&target, &url.host);
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_fylix_target;
+    use super::{is_fylix_target, legacy_target_name, target_name};
+    use fylix_core::remote::RemoteUrl;
+    use std::path::Path;
+
+    fn url(text: &str) -> RemoteUrl {
+        RemoteUrl::from_path(Path::new(text)).unwrap()
+    }
+
+    /// A password saved for one server is not found for another user, port or protocol of the
+    /// same host (two SSH tunnels on `localhost`).
+    #[test]
+    fn a_password_is_saved_per_origin() {
+        let tunnel = url("sftp://root@localhost:2222/srv");
+        assert_eq!(target_name(&tunnel), "Fylix:sftp://root@localhost:2222");
+        assert_eq!(
+            target_name(&tunnel),
+            target_name(&url("sftp://root@localhost:2222/other/folder")),
+            "any folder of it"
+        );
+        for other in [
+            "sftp://root@localhost:2223/srv",
+            "sftp://admin@localhost:2222/srv",
+            "https://root@localhost:2222/srv",
+            "sftp://root@example.com:2222/srv",
+        ] {
+            assert_ne!(target_name(&tunnel), target_name(&url(other)), "{other}");
+        }
+        assert!(is_fylix_target(&target_name(&tunnel)), "uninstall finds it");
+        assert_ne!(target_name(&tunnel), legacy_target_name(&tunnel));
+        assert!(is_fylix_target(&legacy_target_name(&tunnel)));
+    }
 
     #[cfg(windows)]
     #[test]

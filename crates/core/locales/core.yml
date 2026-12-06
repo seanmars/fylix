@@ -362,7 +362,7 @@ name.bad_chars:
   de: "Ein Name darf keines der folgenden Zeichen enthalten: \\ / : * ? \" < > |"
   es: "Un nombre no puede contener ninguno de estos caracteres: \\ / : * ? \" < > |"
   pt-BR: "Um nome não pode conter nenhum destes caracteres: \\ / : * ? \" < > |"
-  ja: "名前に次の文字は使えません: \\ / : * ? \" < > |"
+  ja: "名前に次の文字は使えません：\\ / : * ? \" < > |"
 name.trailing:
   en: A name can't end with a period or a space
   zh-TW: 名稱結尾不能是句點或空白
@@ -454,7 +454,7 @@ archive.zip_failed:
   de: "Die ZIP-Datei konnte nicht erstellt werden: %{error}"
   es: "No se pudo crear el archivo zip: %{error}"
   pt-BR: "Não foi possível criar o arquivo zip: %{error}"
-  ja: "zip ファイルを作成できませんでした: %{error}"
+  ja: "zip ファイルを作成できませんでした：%{error}"
 archive.create_failed:
   en: "Couldn't create %{path}: %{error}"
   zh-TW: "無法建立 %{path}：%{error}"
@@ -462,7 +462,7 @@ archive.create_failed:
   de: "%{path} konnte nicht erstellt werden: %{error}"
   es: "No se pudo crear %{path}: %{error}"
   pt-BR: "Não foi possível criar %{path}: %{error}"
-  ja: "%{path} を作成できませんでした: %{error}"
+  ja: "%{path} を作成できませんでした：%{error}"
 archive.open_failed:
   en: "Couldn't open the archive: %{error}"
   zh-TW: "無法開啟壓縮檔：%{error}"
@@ -470,7 +470,7 @@ archive.open_failed:
   de: "Das Archiv konnte nicht geöffnet werden: %{error}"
   es: "No se pudo abrir el archivo comprimido: %{error}"
   pt-BR: "Não foi possível abrir o arquivo compactado: %{error}"
-  ja: "アーカイブを開けませんでした: %{error}"
+  ja: "アーカイブを開けませんでした：%{error}"
 archive.write_failed:
   en: "Couldn't write %{path}: %{error}"
   zh-TW: "無法寫入 %{path}：%{error}"
@@ -478,7 +478,7 @@ archive.write_failed:
   de: "%{path} konnte nicht geschrieben werden: %{error}"
   es: "No se pudo escribir %{path}: %{error}"
   pt-BR: "Não foi possível gravar %{path}: %{error}"
-  ja: "%{path} に書き込めませんでした: %{error}"
+  ja: "%{path} に書き込めませんでした：%{error}"
 archive.read_failed:
   en: "Couldn't read the archive (%{name}): %{error}"
   zh-TW: "壓縮檔讀取失敗（%{name}）：%{error}"
@@ -486,7 +486,7 @@ archive.read_failed:
   de: "Das Archiv (%{name}) konnte nicht gelesen werden: %{error}"
   es: "No se pudo leer el archivo comprimido (%{name}): %{error}"
   pt-BR: "Não foi possível ler o arquivo compactado (%{name}): %{error}"
-  ja: "アーカイブ (%{name}) を読み取れませんでした: %{error}"
+  ja: "アーカイブ（%{name}）を読み取れませんでした：%{error}"
 archive.not_zip:
   en: "Not a valid zip file: %{error}"
   zh-TW: "不是有效的 zip 檔：%{error}"
@@ -494,7 +494,7 @@ archive.not_zip:
   de: "Keine gültige ZIP-Datei: %{error}"
   es: "No es un archivo zip válido: %{error}"
   pt-BR: "Não é um arquivo zip válido: %{error}"
-  ja: "有効な zip ファイルではありません: %{error}"
+  ja: "有効な zip ファイルではありません：%{error}"
 archive.not_tar:
   en: "Not a valid tar file: %{error}"
   zh-TW: "不是有效的 tar 檔：%{error}"
@@ -502,7 +502,7 @@ archive.not_tar:
   de: "Keine gültige TAR-Datei: %{error}"
   es: "No es un archivo tar válido: %{error}"
   pt-BR: "Não é um arquivo tar válido: %{error}"
-  ja: "有効な tar ファイルではありません: %{error}"
+  ja: "有効な tar ファイルではありません：%{error}"
 archive.corrupt:
   en: "The archive is damaged: %{error}"
   zh-TW: "壓縮檔損毀：%{error}"
@@ -510,7 +510,7 @@ archive.corrupt:
   de: "Das Archiv ist beschädigt: %{error}"
   es: "El archivo comprimido está dañado: %{error}"
   pt-BR: "O arquivo compactado está danificado: %{error}"
-  ja: "アーカイブが破損しています: %{error}"
+  ja: "アーカイブが破損しています：%{error}"
 archive.not_format:
   en: "Not a valid %{format} file: %{error}"
   zh-TW: "不是有效的 %{format} 檔：%{error}"
@@ -518,7 +518,7 @@ archive.not_format:
   de: "Keine gültige %{format}-Datei: %{error}"
   es: "No es un archivo %{format} válido: %{error}"
   pt-BR: "Não é um arquivo %{format} válido: %{error}"
-  ja: "有効な %{format} ファイルではありません: %{error}"
+  ja: "有効な %{format} ファイルではありません：%{error}"
 archive.encrypted:
   en: This archive is password-protected
   zh-TW: 這個壓縮檔有密碼保護
@@ -558,7 +558,7 @@ archive.system_unsupported:
   de: Diese Windows-Version kann diese %{format}-Datei nicht lesen (%{error}). Die Datei ist möglicherweise beschädigt oder erfordert Windows 11 Version 23H2 oder höher.
   es: Esta versión de Windows no puede leer este archivo %{format} (%{error}). El archivo puede estar dañado o requerir Windows 11 versión 23H2 o posterior.
   pt-BR: Esta versão do Windows não consegue ler este arquivo %{format} (%{error}). O arquivo pode estar danificado ou exigir o Windows 11 versão 23H2 ou posterior.
-  ja: このバージョンの Windows では、この %{format} ファイルを読み取れません (%{error})。ファイルが破損しているか、Windows 11 バージョン 23H2 以降が必要な可能性があります。
+  ja: このバージョンの Windows では、この %{format} ファイルを読み取れません（%{error}）。ファイルが破損しているか、Windows 11 バージョン 23H2 以降が必要な可能性があります。
 archive.system_names:
   en: "This version of Windows can't handle some file names in this archive (characters outside the system language). Files before them were kept; Windows 11 version 23H2 or later can extract it all."
   zh-TW: "這個 Windows 版本無法處理壓縮檔裡的部分檔名（含系統語言以外的字元）。之前的檔案已保留；Windows 11 23H2 以上版本可以完整解壓縮。"
@@ -574,7 +574,7 @@ archive.tar_failed:
   de: "tar.exe von Windows ist fehlgeschlagen: %{error}"
   es: "Error de tar.exe de Windows: %{error}"
   pt-BR: "O tar.exe do Windows falhou: %{error}"
-  ja: "Windows の tar.exe が失敗しました: %{error}"
+  ja: "Windows の tar.exe が失敗しました：%{error}"
 archive.run_failed:
   en: "Couldn't run %{path}: %{error}"
   zh-TW: "無法執行 %{path}：%{error}"
@@ -582,7 +582,7 @@ archive.run_failed:
   de: "%{path} konnte nicht ausgeführt werden: %{error}"
   es: "No se pudo ejecutar %{path}: %{error}"
   pt-BR: "Não foi possível executar %{path}: %{error}"
-  ja: "%{path} を実行できませんでした: %{error}"
+  ja: "%{path} を実行できませんでした：%{error}"
 archive.needs_file:
   en: "%{format} archives can only be read from a file on disk"
   zh-TW: "%{format} 壓縮檔只能從磁碟上的檔案讀取"

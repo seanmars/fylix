@@ -193,7 +193,7 @@ pub(crate) fn sftp_error(err: SftpError) -> RemoteError {
             StatusCode::NoSuchFile => RemoteError::NotFound,
             StatusCode::PermissionDenied => RemoteError::Denied,
             StatusCode::ConnectionLost | StatusCode::NoConnection => RemoteError::Lost,
-            _ if status.error_message.to_ascii_lowercase().contains("exist") => RemoteError::Exists,
+            _ if says_exists(&status.error_message) => RemoteError::Exists,
             _ if status.error_message.is_empty() => {
                 RemoteError::Server(status.status_code.to_string())
             }
@@ -203,6 +203,16 @@ pub(crate) fn sftp_error(err: SftpError) -> RemoteError {
         SftpError::IO(_) => RemoteError::Lost,
         other => RemoteError::Server(other.to_string()),
     }
+}
+
+/// Whether a server's own text for a failure says the name is taken ("File exists", "already
+/// exists"), not that something is missing ("does not exist").
+fn says_exists(message: &str) -> bool {
+    let text = message.to_ascii_lowercase();
+    text.contains("exist")
+        && !["not exist", "n't exist", "no such"]
+            .iter()
+            .any(|missing| text.contains(missing))
 }
 
 async fn sign_in(handle: &mut Handle<Client>, user: &str, auth: &SshAuth) -> RemoteResult<()> {
@@ -438,4 +448,20 @@ pub(crate) async fn read_chunk(
     buf: &mut [u8],
 ) -> RemoteResult<usize> {
     file.read(buf).await.map_err(lost)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::says_exists;
+
+    /// "Already there" and "not there" both have the word; only the first is a taken name.
+    #[test]
+    fn a_missing_item_is_not_a_taken_name() {
+        assert!(says_exists("File exists"));
+        assert!(says_exists("Directory already exists"));
+        assert!(!says_exists("Parent directory does not exist"));
+        assert!(!says_exists("The path doesn't exist"));
+        assert!(!says_exists("No such file exists"));
+        assert!(!says_exists("Failure"));
+    }
 }

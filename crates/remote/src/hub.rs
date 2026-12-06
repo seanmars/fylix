@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use fylix_core::remote::{RemoteUrl, Scheme};
@@ -27,6 +28,8 @@ const CHUNK_TIMEOUT: Duration = Duration::from_secs(30);
 const CHUNK: usize = 256 * 1024;
 /// Largest file downloaded for a preview.
 pub const PREVIEW_MAX: u64 = 32 * 1024 * 1024;
+/// Numbers the partial downloads of [`Remotes::fetch`], so no two of this process share a file.
+static PART_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Receives transfer progress; called on the transferring thread.
 pub trait TransferSink {
@@ -403,7 +406,19 @@ impl Remotes {
         // A link is removed itself, never followed into.
         if entry.kind == EntryKind::Dir {
             for child in self.list(url)? {
-                self.delete_sftp(&url.join(&child.name), &child, sink)?;
+                let child_url = url.join(&child.name);
+                // A name with a `\` (a server may allow it) can't be told from a path here:
+                // `join` takes it apart, and `..\x` would name an item outside this folder.
+                // Refused, so nothing but the listed item is ever deleted.
+                if child_url.parent().as_ref() != Some(url)
+                    || child_url.name() != Some(&*child.name)
+                {
+                    return Err(RemoteError::Server(format!(
+                        "unsupported name: {}",
+                        child.name
+                    )));
+                }
+                self.delete_sftp(&child_url, &child, sink)?;
             }
             return self.with_sftp(url, |c| {
                 let path = path.clone();
@@ -506,7 +521,13 @@ impl Remotes {
             if sink.cancelled() {
                 break Err(RemoteError::Cancelled);
             }
-            let n = reader.read(&mut buf)?;
+            // A local read that fails ends the upload like any other failure: the remote file is
+            // closed, and the half written is removed below.
+            let n = match reader.read(&mut buf) {
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => break Err(e.into()),
+            };
             if n == 0 {
                 break Ok(());
             }
@@ -539,10 +560,7 @@ impl Remotes {
         if entry.size > max {
             return Err(RemoteError::TooLarge);
         }
-        let parent = url.parent().unwrap_or_else(|| url.clone());
-        let digest = sha2::Sha256::digest(parent.to_string().as_bytes());
-        let folder = fylix_core::format::hex(&digest[..8]);
-        let dir = self.cache_dir.join(folder);
+        let dir = self.cache_dir.join(cache_folder(url));
         std::fs::create_dir_all(&dir)?;
         let local = dir.join(local_name(&entry.name));
         if let Ok(meta) = std::fs::metadata(&local)
@@ -552,7 +570,14 @@ impl Remotes {
             mark_used(&local);
             return Ok(local);
         }
-        let part = local.with_extension("fylix-part");
+        // A partial download of its own for every fetch. Named after the file without its
+        // extension, `IMG_1.JPG` and `IMG_1.DNG` shared one, and so did two fetches of one file:
+        // fetched at the same time (thumbnails are), each wrote over the other's bytes.
+        let part = dir.join(format!(
+            "{}-{}.fylix-part",
+            std::process::id(),
+            PART_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
         self.download_file(url, &part, &NoProgress)?;
         if let Some(time) = entry.modified
             && let Ok(file) = std::fs::File::options().write(true).open(&part)
@@ -560,7 +585,10 @@ impl Remotes {
             let _ = file.set_modified(time);
         }
         let _ = std::fs::remove_file(&local);
-        std::fs::rename(&part, &local)?;
+        if let Err(err) = std::fs::rename(&part, &local) {
+            let _ = std::fs::remove_file(&part);
+            return Err(err.into());
+        }
         Ok(local)
     }
 
@@ -579,6 +607,15 @@ impl Remotes {
     pub const fn is_dav(url: &RemoteUrl) -> bool {
         matches!(url.scheme, Scheme::Dav | Scheme::Davs)
     }
+}
+
+/// Name of the download cache folder for one remote file: 16 hex digits of a hash of its whole
+/// URL. A folder per file, not per remote folder: two names of one remote folder can come to
+/// one Windows name (`Data.csv` and `data.csv`, `a:b` and `a_b`, see [`local_name`]), and with
+/// the same size and time one was then shown as the other.
+fn cache_folder(url: &RemoteUrl) -> String {
+    let digest = sha2::Sha256::digest(url.to_string().as_bytes());
+    fylix_core::format::hex(&digest[..8])
 }
 
 /// Sets a cached copy's last access time to now: the app prunes the cache by when a copy was
@@ -626,6 +663,31 @@ mod tests {
         assert_eq!(local_name("trailing. "), "trailing");
         assert_eq!(local_name("CON"), "_CON");
         assert_eq!(local_name(""), "_");
+    }
+
+    /// Names that come to one Windows name are cached apart, and a file always in one place.
+    #[test]
+    fn every_remote_file_has_its_own_cache_folder() {
+        let url = |text: &str| RemoteUrl::from_path(Path::new(text)).unwrap();
+        let data = url("sftp://u@host/srv/data.csv");
+        assert_eq!(
+            cache_folder(&data),
+            cache_folder(&url("sftp://u@host/srv/data.csv"))
+        );
+        assert_eq!(cache_folder(&data).len(), 16);
+        for (a, b) in [
+            ("sftp://u@host/srv/data.csv", "sftp://u@host/srv/Data.csv"),
+            ("sftp://u@host/srv/a:b", "sftp://u@host/srv/a_b"),
+            ("sftp://u@host/srv/data.csv", "sftp://u@host/tmp/data.csv"),
+            ("sftp://u@host/srv/data.csv", "sftp://v@host/srv/data.csv"),
+        ] {
+            // One file name to Windows, which compares without case.
+            assert_eq!(
+                local_name(url(a).name().unwrap()).to_lowercase(),
+                local_name(url(b).name().unwrap()).to_lowercase()
+            );
+            assert_ne!(cache_folder(&url(a)), cache_folder(&url(b)), "{a} and {b}");
+        }
     }
 
     #[test]

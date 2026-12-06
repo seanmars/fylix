@@ -313,7 +313,13 @@ impl DavClient {
 
     /// Lists a folder (PROPFIND depth 1), without the folder itself.
     pub fn list(&self, path: &str) -> RemoteResult<Vec<Entry>> {
-        let own = href_path(path);
+        // `path` is a server path already decoded, as the items' paths are. Decoding it once more
+        // (`href_path`) would make a folder really named `a%20b` into `a b`: it would no longer
+        // match its own item, and the folder would list itself.
+        let own = match path.trim_end_matches('/') {
+            "" => "/",
+            trimmed => trimmed,
+        };
         Ok(self
             .propfind(path, "1")?
             .iter()
@@ -604,6 +610,26 @@ mod tests {
         );
         assert!(matches!(dav.list("/x"), Err(RemoteError::LoginFailed)));
         assert!(matches!(dav.stat("/x"), Err(RemoteError::NotFound)));
+    }
+
+    /// A folder whose name has a literal `%20` is not listed inside itself: its path is compared
+    /// as it is, not decoded a second time.
+    #[test]
+    fn a_folder_named_with_a_percent_escape_does_not_list_itself() {
+        let xml = br#"<multistatus xmlns="DAV:">
+<response><href>/dav/a%2520b/</href>
+<propstat><prop><resourcetype><collection/></resourcetype></prop><status>HTTP/1.1 200 OK</status></propstat>
+</response>
+<response><href>/dav/a%2520b/x.txt</href>
+<propstat><prop><getcontentlength>1</getcontentlength></prop><status>HTTP/1.1 200 OK</status></propstat>
+</response></multistatus>"#;
+        let t = script(vec![(207, xml)]);
+        let url = RemoteUrl::from_path(std::path::Path::new("https://h/")).unwrap();
+        let dav = DavClient::new(&url, None, Arc::clone(&t) as Arc<dyn Transport>, false);
+        let entries = dav.list("/dav/a%20b").unwrap();
+        let names: Vec<_> = entries.iter().map(|e| e.name.to_string()).collect();
+        assert_eq!(names, ["x.txt"]);
+        assert_eq!(t.seen.lock()[0].1, "https://h/dav/a%2520b/");
     }
 
     #[test]

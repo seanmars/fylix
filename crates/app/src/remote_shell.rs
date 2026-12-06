@@ -141,11 +141,20 @@ fn download_tree(
     match entry.kind {
         EntryKind::Dir => {
             std::fs::create_dir_all(local)?;
+            // Two names of the folder can come to one name here (`Makefile` and `makefile`, which
+            // a server tells apart, or `a:b` and `a_b`): the later one gets a number, as in
+            // `list_tree`, instead of being written over the earlier one.
+            let mut taken = HashSet::new();
             for child in remotes.list(url)? {
                 if child.kind == EntryKind::File {
                     sink.add_total(child.size);
                 }
-                let name = fylix_remote::hub::local_name(&child.name);
+                let name = free_name(
+                    &fylix_remote::hub::local_name(&child.name),
+                    child.is_dir_like(),
+                    &taken,
+                );
+                taken.insert(name.to_lowercase());
                 download_tree(
                     remotes,
                     &url.join(&child.name),
@@ -449,6 +458,8 @@ pub(crate) fn stage_local_copies(
     let sink = Sink(&progress);
     let mut staged = StageGuard(None);
     let mut out = Vec::with_capacity(paths.len());
+    // Lowercase names already staged.
+    let mut taken = HashSet::new();
     for path in paths {
         let Some(url) = remote(path) else {
             out.push(path.clone());
@@ -465,7 +476,14 @@ pub(crate) fn stage_local_copies(
             staged.0 = Some(d.clone());
             d
         };
-        let local = dir.join(fylix_remote::hub::local_name(&entry.name));
+        // As in `download_tree`: two items that come to one name here each keep a copy.
+        let name = free_name(
+            &fylix_remote::hub::local_name(&entry.name),
+            entry.is_dir_like(),
+            &taken,
+        );
+        taken.insert(name.to_lowercase());
+        let local = dir.join(name);
         download_tree(remotes, &url, &entry, &local, &sink)?;
         if progress.bytes.load(Ordering::Relaxed) > max {
             return Err(RemoteError::TooLarge);

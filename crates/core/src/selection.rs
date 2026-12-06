@@ -103,8 +103,14 @@ impl Selection {
     /// Selects several names (e.g. pasted items), cursor on the first.
     pub fn select_names(&mut self, names: impl IntoIterator<Item = Arc<str>>) {
         self.names.clear();
-        self.names.extend(names);
-        let first = self.names.iter().next().cloned();
+        // The first name as given: a set has no order, so its own first item is any of them.
+        let mut first = None;
+        for name in names {
+            if first.is_none() {
+                first = Some(Arc::clone(&name));
+            }
+            self.names.insert(name);
+        }
         self.anchor.clone_from(&first);
         self.cursor = first;
         self.bump_revision();
@@ -304,6 +310,20 @@ mod tests {
         sel.select_names(["Foo".into(), "gone".into()]);
         assert!(!sel.adopt_case(&both));
         assert_eq!(selected(&sel, &both), ["Foo"]);
+    }
+
+    /// The cursor goes to the first name as given, whatever order the set keeps them in.
+    #[test]
+    fn selecting_several_names_puts_the_cursor_on_the_first() {
+        let names: Vec<String> = (0..64).map(|n| format!("item {n}")).collect();
+        let list = entries(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        for first in [0, 17, 63] {
+            let mut sel = Selection::default();
+            let order = (first..64).chain(0..first);
+            sel.select_names(order.map(|n| Arc::<str>::from(names[n].as_str())));
+            assert_eq!(sel.len(), 64);
+            assert_eq!(sel.cursor_index(&list, None), Some(first));
+        }
     }
 
     #[test]

@@ -79,7 +79,7 @@ remote.bad_key:
   de: "Die Schlüsseldatei kann nicht verwendet werden: %{reason}"
   es: "No se puede usar el archivo de clave: %{reason}"
   pt-BR: "Não foi possível usar o arquivo de chave: %{reason}"
-  ja: "キー ファイルを使用できません: %{reason}"
+  ja: "キー ファイルを使用できません：%{reason}"
 remote.not_found:
   en: The item was not found on the server
   zh-TW: 伺服器上找不到這個項目
@@ -127,7 +127,7 @@ remote.server:
   de: "Der Server hat einen Fehler gemeldet: %{reason}"
   es: "El servidor informó de un error: %{reason}"
   pt-BR: "O servidor relatou um erro: %{reason}"
-  ja: "サーバーがエラーを報告しました: %{reason}"
+  ja: "サーバーがエラーを報告しました：%{reason}"
 remote.cert:
   en: "The server's certificate isn't trusted"
   zh-TW: 伺服器的憑證不受信任

@@ -225,7 +225,7 @@ nav.back:
   de: Zurück (Alt+←)
   es: Atrás (Alt+←)
   pt-BR: Voltar (Alt+←)
-  ja: 戻る (Alt+←)
+  ja: 戻る（Alt+←）
 nav.forward:
   en: Forward (Alt+→)
   zh-TW: 前進（Alt+→）
@@ -233,7 +233,7 @@ nav.forward:
   de: Vorwärts (Alt+→)
   es: Adelante (Alt+→)
   pt-BR: Avançar (Alt+→)
-  ja: 進む (Alt+→)
+  ja: 進む（Alt+→）
 nav.back_to:
   en: "Back to %{folder} (Alt+←)"
   zh-TW: "返回「%{folder}」（Alt+←）"
@@ -241,7 +241,7 @@ nav.back_to:
   de: "Zurück zu %{folder} (Alt+←)"
   es: "Atrás a %{folder} (Alt+←)"
   pt-BR: "Voltar para %{folder} (Alt+←)"
-  ja: "%{folder} に戻る (Alt+←)"
+  ja: "%{folder} に戻る（Alt+←）"
 nav.forward_to:
   en: "Forward to %{folder} (Alt+→)"
   zh-TW: "前進到「%{folder}」（Alt+→）"
@@ -249,7 +249,7 @@ nav.forward_to:
   de: "Vorwärts zu %{folder} (Alt+→)"
   es: "Adelante a %{folder} (Alt+→)"
   pt-BR: "Avançar para %{folder} (Alt+→)"
-  ja: "%{folder} に進む (Alt+→)"
+  ja: "%{folder} に進む（Alt+→）"
 nav.up:
   en: Up (Alt+↑)
   zh-TW: 上一層（Alt+↑）
@@ -257,7 +257,7 @@ nav.up:
   de: Nach oben (Alt+↑)
   es: Subir (Alt+↑)
   pt-BR: Acima (Alt+↑)
-  ja: 上へ (Alt+↑)
+  ja: 上へ（Alt+↑）
 nav.refresh:
   en: Refresh (F5)
   zh-TW: 重新整理（F5）
@@ -265,7 +265,7 @@ nav.refresh:
   de: Aktualisieren (F5)
   es: Actualizar (F5)
   pt-BR: Atualizar (F5)
-  ja: 最新の情報に更新 (F5)
+  ja: 最新の情報に更新（F5）
 path.placeholder:
   en: Type a path, e.g. C:\Windows or %USERPROFILE%
   zh-TW: 輸入路徑，例如 C:\Windows 或 %USERPROFILE%
@@ -273,7 +273,7 @@ path.placeholder:
   de: "Pfad eingeben, z. B. C:\\Windows oder %USERPROFILE%"
   es: "Escriba una ruta, p. ej. C:\\Windows o %USERPROFILE%"
   pt-BR: "Digite um caminho, por exemplo C:\\Windows ou %USERPROFILE%"
-  ja: "パスを入力（例: C:\\Windows、%USERPROFILE%）"
+  ja: "パスを入力（例：C:\\Windows、%USERPROFILE%）"
 filter.placeholder:
   en: Search (Ctrl+F)
   zh-TW: 搜尋（Ctrl+F）
@@ -281,7 +281,7 @@ filter.placeholder:
   de: Suchen (Strg+F)
   es: Buscar (Ctrl+F)
   pt-BR: Pesquisar (Ctrl+F)
-  ja: 検索 (Ctrl+F)
+  ja: 検索（Ctrl+F）
 filter.placeholder_in:
   en: "Search %{folder} (Ctrl+F)"
   zh-TW: "搜尋「%{folder}」（Ctrl+F）"
@@ -289,7 +289,7 @@ filter.placeholder_in:
   de: "In %{folder} suchen (Strg+F)"
   es: "Buscar en %{folder} (Ctrl+F)"
   pt-BR: "Pesquisar em %{folder} (Ctrl+F)"
-  ja: "%{folder} を検索 (Ctrl+F)"
+  ja: "%{folder} を検索（Ctrl+F）"
 filter.chip_tip:
   en: Show this filter in the search box
   zh-TW: 在搜尋框中顯示這個篩選
@@ -385,7 +385,7 @@ scope.chip_tip:
   de: Suchoptionen (Alt+↓)
   es: Opciones de búsqueda (Alt+↓)
   pt-BR: Opções de pesquisa (Alt+↓)
-  ja: 検索オプション (Alt+↓)
+  ja: 検索オプション（Alt+↓）
 scope.open_hint:
   en: Alt+↓ for options
   zh-TW: 按 Alt+↓ 調整選項
@@ -553,7 +553,7 @@ filter.contents_unavailable:
   de: "Für Dieser PC nicht verfügbar: Der Index kennt nur Namen"
   es: "No disponible en Este equipo: el índice solo conoce los nombres"
   pt-BR: "Indisponível em Este Computador: o índice só conhece nomes"
-  ja: "PC では使えません: インデックスには名前しかありません"
+  ja: "PC では使えません：インデックスには名前しかありません"
 filter.contents_remote:
   en: "Not available on servers: every file would be downloaded"
   zh-TW: "伺服器上無法使用：每個檔案都得先下載"
@@ -561,7 +561,7 @@ filter.contents_remote:
   de: "Auf Servern nicht verfügbar: Jede Datei müsste heruntergeladen werden"
   es: "No disponible en servidores: se descargaría cada archivo"
   pt-BR: "Indisponível em servidores: todos os arquivos seriam baixados"
-  ja: "サーバーでは使えません: すべてのファイルをダウンロードすることになります"
+  ja: "サーバーでは使えません：すべてのファイルをダウンロードすることになります"
 filter.remove:
   en: Remove filter
   zh-TW: 移除篩選
@@ -729,7 +729,7 @@ filter.custom:
   de: "Benutzerdefiniert: %{term}"
   es: "Personalizado: %{term}"
   pt-BR: "Personalizado: %{term}"
-  ja: "カスタム: %{term}"
+  ja: "カスタム：%{term}"
 filter.contents_desc:
   en: "Finds text inside files, PDFs and Office documents included, typed after content:"
   zh-TW: "找出檔案裡的文字（含 PDF 和 Office 文件），打在 content: 後面"
@@ -745,7 +745,7 @@ search.content_match:
   de: "Inhaltstreffer: %{line}"
   es: "Coincidencia en contenido: %{line}"
   pt-BR: "Correspondência no conteúdo: %{line}"
-  ja: "内容の一致: %{line}"
+  ja: "内容の一致：%{line}"
 filter.remove_named:
   en: "Remove filter %{name}"
   zh-TW: "移除篩選 %{name}"
@@ -795,7 +795,7 @@ ctx.new_folder_tip:
   de: Neuer Ordner (Strg+Umschalt+N)
   es: Nueva carpeta (Ctrl+Shift+N)
   pt-BR: Nova pasta (Ctrl+Shift+N)
-  ja: 新しいフォルダー (Ctrl+Shift+N)
+  ja: 新しいフォルダー（Ctrl+Shift+N）
 ctx.view_details:
   en: Details (Ctrl+Shift+6)
   zh-TW: 詳細資料（Ctrl+Shift+6）
@@ -803,7 +803,7 @@ ctx.view_details:
   de: Details (Strg+Umschalt+6)
   es: Detalles (Ctrl+Shift+6)
   pt-BR: Detalhes (Ctrl+Shift+6)
-  ja: 詳細 (Ctrl+Shift+6)
+  ja: 詳細（Ctrl+Shift+6）
 ctx.view_icons:
   en: Large icons (Ctrl+Shift+2)
   zh-TW: 大圖示（Ctrl+Shift+2）
@@ -811,7 +811,7 @@ ctx.view_icons:
   de: Große Symbole (Strg+Umschalt+2)
   es: Iconos grandes (Ctrl+Shift+2)
   pt-BR: Ícones grandes (Ctrl+Shift+2)
-  ja: 大アイコン (Ctrl+Shift+2)
+  ja: 大アイコン（Ctrl+Shift+2）
 ctx.view_icons_xl:
   en: Extra large icons (Ctrl+Shift+1)
   zh-TW: 超大圖示（Ctrl+Shift+1）
@@ -819,7 +819,7 @@ ctx.view_icons_xl:
   de: Extragroße Symbole (Strg+Umschalt+1)
   es: Iconos extragrandes (Ctrl+Shift+1)
   pt-BR: Ícones extragrandes (Ctrl+Shift+1)
-  ja: 特大アイコン (Ctrl+Shift+1)
+  ja: 特大アイコン（Ctrl+Shift+1）
 ctx.view_icons_medium:
   en: Medium icons (Ctrl+Shift+3)
   zh-TW: 中圖示（Ctrl+Shift+3）
@@ -827,7 +827,7 @@ ctx.view_icons_medium:
   de: Mittelgroße Symbole (Strg+Umschalt+3)
   es: Iconos medianos (Ctrl+Shift+3)
   pt-BR: Ícones médios (Ctrl+Shift+3)
-  ja: 中アイコン (Ctrl+Shift+3)
+  ja: 中アイコン（Ctrl+Shift+3）
 ctx.view_icons_small:
   en: Small icons (Ctrl+Shift+4)
   zh-TW: 小圖示（Ctrl+Shift+4）
@@ -835,7 +835,7 @@ ctx.view_icons_small:
   de: Kleine Symbole (Strg+Umschalt+4)
   es: Iconos pequeños (Ctrl+Shift+4)
   pt-BR: Ícones pequenos (Ctrl+Shift+4)
-  ja: 小アイコン (Ctrl+Shift+4)
+  ja: 小アイコン（Ctrl+Shift+4）
 ctx.view_icons_custom:
   en: "Icons, %{px} px"
   zh-TW: "圖示，%{px} px"
@@ -1147,7 +1147,7 @@ path.edit_tip:
   de: Klicken, um einen Pfad einzugeben (Strg+L)
   es: Haga clic para escribir una ruta (Ctrl+L)
   pt-BR: Clique para digitar um caminho (Ctrl+L)
-  ja: クリックしてパスを入力 (Ctrl+L)
+  ja: クリックしてパスを入力（Ctrl+L）
 path.no_folders:
   en: No folders
   zh-TW: 沒有資料夾
@@ -1619,7 +1619,7 @@ settings.background_preview:
   de: "Vorschau links: die Dateiliste über dem Bild mit dieser Deckkraft"
   es: "Vista previa a la izquierda: la lista de archivos sobre la imagen con esta opacidad"
   pt-BR: "Visualização à esquerda: a lista de arquivos sobre a imagem com esta opacidade"
-  ja: "左のプレビュー: この不透明度で画像の上に重ねたファイル一覧"
+  ja: "左のプレビュー：この不透明度で画像の上に重ねたファイル一覧"
 settings.background_hint:
   en: "You can also right-click an image › Set as Fylix background"
   zh-TW: "也可以在圖片上按右鍵 →「設為 Fylix 背景」"
@@ -1819,7 +1819,7 @@ group.size_empty:
   de: Leer (0 KB)
   es: Vacío (0 KB)
   pt-BR: Vazio (0 KB)
-  ja: 空 (0 KB)
+  ja: 空（0 KB）
 group.size_tiny:
   en: Tiny (0 – 16 KB)
   zh-TW: 極小（0 – 16 KB）
@@ -1827,7 +1827,7 @@ group.size_tiny:
   de: Winzig (0 – 16 KB)
   es: Diminuto (0 – 16 KB)
   pt-BR: Minúsculo (0 – 16 KB)
-  ja: 極小 (0 – 16 KB)
+  ja: 極小（0 – 16 KB）
 group.size_small:
   en: Small (16 KB – 1 MB)
   zh-TW: 小（16 KB – 1 MB）
@@ -1835,7 +1835,7 @@ group.size_small:
   de: Klein (16 KB – 1 MB)
   es: Pequeño (16 KB – 1 MB)
   pt-BR: Pequeno (16 KB – 1 MB)
-  ja: 小 (16 KB – 1 MB)
+  ja: 小（16 KB – 1 MB）
 group.size_medium:
   en: Medium (1 – 128 MB)
   zh-TW: 中（1 – 128 MB）
@@ -1843,7 +1843,7 @@ group.size_medium:
   de: Mittel (1 – 128 MB)
   es: Mediano (1 – 128 MB)
   pt-BR: Médio (1 – 128 MB)
-  ja: 中 (1 – 128 MB)
+  ja: 中（1 – 128 MB）
 group.size_large:
   en: Large (128 MB – 1 GB)
   zh-TW: 大（128 MB – 1 GB）
@@ -1851,7 +1851,7 @@ group.size_large:
   de: Groß (128 MB – 1 GB)
   es: Grande (128 MB – 1 GB)
   pt-BR: Grande (128 MB – 1 GB)
-  ja: 大 (128 MB – 1 GB)
+  ja: 大（128 MB – 1 GB）
 group.size_huge:
   en: Huge (1 – 4 GB)
   zh-TW: 非常大（1 – 4 GB）
@@ -1859,7 +1859,7 @@ group.size_huge:
   de: Riesig (1 – 4 GB)
   es: Enorme (1 – 4 GB)
   pt-BR: Enorme (1 – 4 GB)
-  ja: 特大 (1 – 4 GB)
+  ja: 特大（1 – 4 GB）
 group.size_gigantic:
   en: Gigantic (> 4 GB)
   zh-TW: 巨大（超過 4 GB）
@@ -1867,7 +1867,7 @@ group.size_gigantic:
   de: Gigantisch (> 4 GB)
   es: Gigantesco (> 4 GB)
   pt-BR: Gigante (> 4 GB)
-  ja: 超特大 (> 4 GB)
+  ja: 超特大（> 4 GB）
 settings.context_menu:
   en: Context menu
   zh-TW: 右鍵選單
@@ -1891,7 +1891,7 @@ openwith.placeholder:
   de: Pfad zu einem Programm (.exe) zum Hinzufügen
   es: Ruta de un programa (.exe) para agregar
   pt-BR: Caminho de um programa (.exe) para adicionar
-  ja: 追加するプログラム (.exe) のパス
+  ja: 追加するプログラム（.exe）のパス
 openwith.add:
   en: Add another program
   zh-TW: 加入其他程式
@@ -2091,7 +2091,7 @@ report.saved:
   de: "Gespeichert: %{path}"
   es: "Guardado: %{path}"
   pt-BR: "Salvo: %{path}"
-  ja: "保存しました: %{path}"
+  ja: "保存しました：%{path}"
 report.file_stem:
   en: Fylix problem report
   zh-TW: Fylix 問題回報
@@ -2147,7 +2147,7 @@ report.default_title:
   de: "Problem: "
   es: "Problema: "
   pt-BR: "Problema: "
-  ja: "問題:"
+  ja: "問題："
 update.title:
   en: Updates
   zh-TW: 更新
@@ -2171,7 +2171,7 @@ update.desc:
   de: "Aktuelle Version: Fylix %{version}"
   es: "Versión actual: Fylix %{version}"
   pt-BR: "Versão atual: Fylix %{version}"
-  ja: "現在のバージョン: Fylix %{version}"
+  ja: "現在のバージョン：Fylix %{version}"
 update.channel:
   en: Channel
   zh-TW: "更新通道"
@@ -2267,7 +2267,7 @@ update.downloading:
   de: "%{version} wird heruntergeladen: %{got} / %{total} MB"
   es: "Descargando %{version}: %{got} / %{total} MB"
   pt-BR: "Baixando %{version}: %{got} / %{total} MB"
-  ja: "%{version} をダウンロード中: %{got} / %{total} MB"
+  ja: "%{version} をダウンロード中：%{got} / %{total} MB"
 update.downloading_short:
   en: Downloading…
   zh-TW: 下載中…
@@ -2315,7 +2315,7 @@ update.failed:
   de: "Update fehlgeschlagen: %{error}"
   es: "No se pudo actualizar: %{error}"
   pt-BR: "Não foi possível atualizar: %{error}"
-  ja: "更新できませんでした: %{error}"
+  ja: "更新できませんでした：%{error}"
 update.rolled_back:
   en: "the new version couldn't start (antivirus software may have blocked it), so Fylix stays on this version. Allow fylix.exe in your antivirus and update again. (%{error})"
   zh-TW: 新版本無法啟動（可能被防毒軟體擋下），Fylix 維持在目前版本。請在防毒軟體中允許 fylix.exe 後再更新一次。（%{error}）
@@ -2323,7 +2323,7 @@ update.rolled_back:
   de: Die neue Version konnte nicht gestartet werden (möglicherweise von Antivirensoftware blockiert); Fylix bleibt auf dieser Version. Erlauben Sie fylix.exe in Ihrer Antivirensoftware und aktualisieren Sie erneut. (%{error})
   es: la nueva versión no pudo iniciarse (puede que el antivirus la haya bloqueado), por lo que Fylix se queda en esta versión. Permita fylix.exe en su antivirus y actualice de nuevo. (%{error})
   pt-BR: a nova versão não pôde iniciar (um antivírus pode tê-la bloqueado), então o Fylix permanece nesta versão. Permita o fylix.exe no seu antivírus e atualize novamente. (%{error})
-  ja: 新しいバージョンを起動できませんでした（ウイルス対策ソフトがブロックした可能性があります）。Fylix はこのバージョンのままです。ウイルス対策ソフトで fylix.exe を許可してから、もう一度更新してください。(%{error})
+  ja: 新しいバージョンを起動できませんでした（ウイルス対策ソフトがブロックした可能性があります）。Fylix はこのバージョンのままです。ウイルス対策ソフトで fylix.exe を許可してから、もう一度更新してください。（%{error}）
 update.setup_canceled:
   en: "the installer stopped before installing (for example, the Windows approval prompt was declined), so Fylix stays on this version. Update again to retry."
   zh-TW: 安裝程式在安裝前就結束了（例如在 Windows 的權限確認視窗按了「否」），Fylix 維持在目前版本。再更新一次即可重試。
@@ -2467,7 +2467,7 @@ update.cannot_replace:
   de: fylix.exe konnte nicht ersetzt werden (%{error}); laden Sie sie stattdessen von der Release-Seite herunter
   es: no se pudo reemplazar fylix.exe (%{error}); descárguelo desde la página de versiones
   pt-BR: não foi possível substituir o fylix.exe (%{error}); baixe-o na página de versões
-  ja: fylix.exe を置き換えられませんでした (%{error})。代わりにリリース ページからダウンロードしてください
+  ja: fylix.exe を置き換えられませんでした（%{error}）。代わりにリリース ページからダウンロードしてください
 update.badge:
   en: Update
   zh-TW: 有更新
@@ -2707,7 +2707,7 @@ backup.filter:
   de: Fylix-Einstellungen (JSON)
   es: Configuración de Fylix (JSON)
   pt-BR: Configurações do Fylix (JSON)
-  ja: Fylix の設定 (JSON)
+  ja: Fylix の設定（JSON）
 backup.import_placeholder:
   en: Path to the .json file
   zh-TW: .json 檔的路徑
@@ -2739,7 +2739,7 @@ backup.exported:
   de: "Exportiert: %{path}"
   es: "Exportado: %{path}"
   pt-BR: "Exportado: %{path}"
-  ja: "エクスポートしました: %{path}"
+  ja: "エクスポートしました：%{path}"
 backup.reveal:
   en: Show in Fylix
   zh-TW: 在 Fylix 裡顯示
@@ -2787,7 +2787,7 @@ backup.export_failed:
   de: "Export fehlgeschlagen: %{error}"
   es: "No se pudo exportar: %{error}"
   pt-BR: "Não foi possível exportar: %{error}"
-  ja: "エクスポートできませんでした: %{error}"
+  ja: "エクスポートできませんでした：%{error}"
 backup.import_failed:
   en: "Couldn't import “%{name}”: %{error}"
   zh-TW: 無法匯入「%{name}」：%{error}
@@ -2795,7 +2795,7 @@ backup.import_failed:
   de: "„%{name}“ konnte nicht importiert werden: %{error}"
   es: "No se pudo importar “%{name}”: %{error}"
   pt-BR: "Não foi possível importar “%{name}”: %{error}"
-  ja: "「%{name}」をインポートできませんでした: %{error}"
+  ja: "「%{name}」をインポートできませんでした：%{error}"
 backup.missing:
   en: the file doesn't exist
   zh-TW: 找不到這個檔案
@@ -2827,7 +2827,7 @@ backup.broken:
   de: Die Sicherung ist beschädigt (%{error})
   es: la copia de seguridad está dañada (%{error})
   pt-BR: o backup está danificado (%{error})
-  ja: バックアップが破損しています (%{error})
+  ja: バックアップが破損しています（%{error}）
 settings.ui_scale:
   en: Interface scale
   zh-TW: 介面縮放
@@ -2947,7 +2947,7 @@ settings.portable:
   de: "Portabler Modus: Alles bleibt im Ordner data neben fylix.exe, daher sind die Optionen, die in Windows schreiben würden (Startmenü, Autostart, Ordnerübernahme, Suchdienst), aus."
   es: "Modo portátil: todo queda en la carpeta data junto a fylix.exe, así que las opciones que escribirían en Windows (menú Inicio, inicio automático, gestión de carpetas, servicio de búsqueda) están desactivadas."
   pt-BR: "Modo portátil: tudo fica na pasta data ao lado do fylix.exe, então as opções que gravariam no Windows (menu Iniciar, inicialização, tratamento de pastas, serviço de pesquisa) estão desativadas."
-  ja: "ポータブルモード: すべてのファイルは fylix.exe の隣の data フォルダーに保存されるため、Windows に書き込む設定（スタートメニュー、自動起動、フォルダーの引き継ぎ、検索サービス）はオフです。"
+  ja: "ポータブルモード：すべてのファイルは fylix.exe の隣の data フォルダーに保存されるため、Windows に書き込む設定（スタートメニュー、自動起動、フォルダーの引き継ぎ、検索サービス）はオフです。"
 settings.sidebar_peek:
   en: Open the collapsed sidebar when the pointer rests on it
   zh-TW: 收起的側邊欄在滑鼠停住時展開
@@ -3179,7 +3179,7 @@ settings.clear_thumbnail_cache:
   de: Cache leeren (%{size})
   es: Borrar caché (%{size})
   pt-BR: Limpar cache (%{size})
-  ja: キャッシュをクリア (%{size})
+  ja: キャッシュをクリア（%{size}）
 settings.network_thumbnails:
   en: "Thumbnails on network locations"
   zh-TW: "網路位置也顯示縮圖"
@@ -3467,7 +3467,7 @@ settings.dates_short:
   de: Kurz (Heute 07:49)
   es: Corto (Hoy 07:49)
   pt-BR: Curto (Hoje 07:49)
-  ja: 短い (今日 07:49)
+  ja: 短い（今日 07:49）
 settings.dates_full:
   en: "Full (2026/11/11 07:49)"
   zh-TW: "完整（2026/11/11 07:49）"
@@ -3475,7 +3475,7 @@ settings.dates_full:
   de: Vollständig (11.11.2026 07:49)
   es: Completo (11/11/2026 07:49)
   pt-BR: Completo (11/11/2026 07:49)
-  ja: 完全 (2026/11/11 07:49)
+  ja: 完全（2026/11/11 07:49）
 settings.size_units:
   en: "File size units"
   zh-TW: "檔案大小單位"
@@ -3491,7 +3491,7 @@ settings.size_units_binary:
   de: 1 KB = 1024 Bytes (wie Windows)
   es: 1 KB = 1024 bytes (como Windows)
   pt-BR: 1 KB = 1024 bytes (como no Windows)
-  ja: 1 KB = 1024 バイト (Windows と同じ)
+  ja: 1 KB = 1024 バイト（Windows と同じ）
 settings.size_units_decimal:
   en: "1 KB = 1000 bytes"
   zh-TW: "1 KB = 1000 位元組"
@@ -3587,7 +3587,7 @@ settings.single_window_desc:
   de: "Ordner aus anderen Apps, Win+E und ein erneuter Start von Fylix fügen dem zuletzt verwendeten Fenster eine Registerkarte hinzu. Aus: Jeweils ein neues Fenster"
   es: "Las carpetas de otras aplicaciones, Win+E y volver a iniciar Fylix añaden una pestaña a la última ventana usada. Desactivado: cada una abre una ventana nueva"
   pt-BR: "Pastas de outros aplicativos, Win+E e iniciar o Fylix novamente adicionam uma guia à última janela usada. Desativado: cada um abre uma nova janela"
-  ja: "他のアプリからのフォルダー、Win+E、Fylix の再起動は、最後に使ったウィンドウにタブとして追加されます。オフ: それぞれ新しいウィンドウで開きます"
+  ja: "他のアプリからのフォルダー、Win+E、Fylix の再起動は、最後に使ったウィンドウにタブとして追加されます。オフ：それぞれ新しいウィンドウで開きます"
 settings.win_e:
   en: "Win+E and the File Explorer icon open Fylix too"
   zh-TW: "Win+E 和檔案總管圖示也開 Fylix"
@@ -3603,7 +3603,7 @@ settings.win_e_desc:
   de: "Aus: Ein selbst gestarteter Datei-Explorer bleibt der Datei-Explorer"
   es: "Desactivado: el Explorador de archivos que inicie usted sigue siendo el Explorador de archivos"
   pt-BR: "Desativado: o Explorador de Arquivos iniciado por você continua sendo o Explorador de Arquivos"
-  ja: "オフ: 自分で起動したエクスプローラーはエクスプローラーのままです"
+  ja: "オフ：自分で起動したエクスプローラーはエクスプローラーのままです"
 settings.nav_scope:
   en: "Back and forward"
   zh-TW: "上一頁／下一頁"
@@ -3619,7 +3619,7 @@ settings.nav_scope_desc:
   de: "Über Registerkarten hinweg: Ist eine Registerkarte wieder beim ersten Ordner, führt „Zurück“ zur vorherigen Registerkarte"
   es: "Entre pestañas: cuando una pestaña vuelve a su primera carpeta, Atrás regresa a la pestaña de la que venía"
   pt-BR: "Entre guias: quando uma guia volta à primeira pasta, voltar retorna à guia de onde você veio"
-  ja: "タブをまたぐ: タブが最初のフォルダーまで戻ると、元のタブに戻ります"
+  ja: "タブをまたぐ：タブが最初のフォルダーまで戻ると、元のタブに戻ります"
 settings.nav_scope_across:
   en: "Across tabs, in the order you went"
   zh-TW: "跨分頁，依你走過的順序"
@@ -3875,7 +3875,7 @@ error.terminal_failed:
   de: "Terminal konnte nicht geöffnet werden: %{error}"
   es: "No se pudo abrir un terminal: %{error}"
   pt-BR: "Não foi possível abrir um terminal: %{error}"
-  ja: "ターミナルを開けませんでした: %{error}"
+  ja: "ターミナルを開けませんでした：%{error}"
 settings.folder_sizes:
   en: "Calculate folder sizes"
   zh-TW: "計算資料夾大小"
@@ -3979,7 +3979,7 @@ info.hidden:
   de: "%{count} ausgeblendet (Strg+H zum Anzeigen)"
   es: "%{count} ocultos (Ctrl+H para mostrar)"
   pt-BR: "%{count} ocultos (Ctrl+H para mostrar)"
-  ja: "%{count} 個非表示 (Ctrl+H で表示)"
+  ja: "%{count} 個非表示（Ctrl+H で表示）"
 info.hidden_short:
   en: "%{count} hidden"
   zh-TW: "%{count} 個隱藏"
@@ -4229,7 +4229,7 @@ list.failed_edit:
   de: Pfad bearbeiten (Strg+L)
   es: Editar ruta (Ctrl+L)
   pt-BR: Editar caminho (Ctrl+L)
-  ja: パスを編集 (Ctrl+L)
+  ja: パスを編集（Ctrl+L）
 list.cannot_show:
   en: This location can't be shown
   zh-TW: 無法顯示這個位置
@@ -4585,7 +4585,7 @@ preview.encoding_legacy:
   de: Systemstandard (ANSI)
   es: Predeterminada del sistema (ANSI)
   pt-BR: Padrão do sistema (ANSI)
-  ja: システム既定 (ANSI)
+  ja: システム既定（ANSI）
 preview.archive_summary:
   en: "%{files}, %{dirs} · %{size} unpacked"
   zh-TW: "%{files}、%{dirs} · 解開後 %{size}"
@@ -4745,7 +4745,7 @@ preview.other_types:
   de: "Andere Typen: %{count}"
   es: "Otros tipos: %{count}"
   pt-BR: "Outros tipos: %{count}"
-  ja: "その他の種類: %{count}"
+  ja: "その他の種類：%{count}"
 preview.too_many:
   en: Too many to summarize
   zh-TW: "項目太多，只顯示數量"
@@ -4793,7 +4793,7 @@ search.index_network_total_one:
   de: "Netzwerk: 1 Element"
   es: "Red: 1 elemento"
   pt-BR: "Rede: 1 item"
-  ja: "ネットワーク: 1 個の項目"
+  ja: "ネットワーク：1 個の項目"
 search.index_network_total_other:
   en: "Network: %{count} items"
   zh-TW: "網路位置 %{count} 項"
@@ -4801,7 +4801,7 @@ search.index_network_total_other:
   de: "Netzwerk: %{count} Elemente"
   es: "Red: %{count} elementos"
   pt-BR: "Rede: %{count} itens"
-  ja: "ネットワーク: %{count} 個の項目"
+  ja: "ネットワーク：%{count} 個の項目"
 search.index_network_items_one:
   en: "1 item indexed"
   zh-TW: "已建立索引 %{count} 項"
@@ -4849,7 +4849,7 @@ settings.service:
   de: Live-Updates (Hintergrunddienst)
   es: Actualizaciones en vivo (servicio en segundo plano)
   pt-BR: Atualizações em tempo real (serviço em segundo plano)
-  ja: ライブ更新 (バックグラウンド サービス)
+  ja: ライブ更新（バックグラウンド サービス）
 settings.service_desc:
   en: Catches up on changes made while Fylix is closed and builds the index faster. Needs administrator approval.
   zh-TW: Fylix 關閉期間的變更也能補上，建索引也更快。需要系統管理員同意。
@@ -5049,7 +5049,7 @@ error.link_no_target:
   de: "Das Ziel dieses Links konnte nicht gelesen werden: %{error}"
   es: "No se pudo leer a dónde apunta este vínculo: %{error}"
   pt-BR: "Não foi possível ler para onde este link aponta: %{error}"
-  ja: "このリンクの参照先を読み取れませんでした: %{error}"
+  ja: "このリンクの参照先を読み取れませんでした：%{error}"
 error.shortcut_no_target:
   en: This shortcut doesn't point to a file or folder
   zh-TW: "這個捷徑沒有指向檔案或資料夾"
@@ -5081,7 +5081,7 @@ error.cloud_pin_failed:
   de: "Die Aufbewahrung dieser Dateien konnte nicht geändert werden: %{error}"
   es: "No se pudo cambiar cómo se conservan estos archivos: %{error}"
   pt-BR: "Não foi possível alterar como estes arquivos são mantidos: %{error}"
-  ja: "これらのファイルの保持方法を変更できませんでした: %{error}"
+  ja: "これらのファイルの保持方法を変更できませんでした：%{error}"
 menupref.cloud_note:
   en: Only in OneDrive and other cloud folders
   zh-TW: 只在 OneDrive 等雲端資料夾裡
@@ -5121,7 +5121,7 @@ menu.host_start_failed:
   de: "Windows-Menü konnte nicht geladen werden: %{error}"
   es: "No se pudo cargar el menú de Windows: %{error}"
   pt-BR: "Não foi possível carregar o menu do Windows: %{error}"
-  ja: "Windows のメニューを読み込めませんでした: %{error}"
+  ja: "Windows のメニューを読み込めませんでした：%{error}"
 net.login_title:
   en: Sign in to the shared folder
   zh-TW: 登入共用資料夾
@@ -5265,7 +5265,7 @@ net.remember:
   de: Anmeldedaten speichern (von Windows verwaltet)
   es: Recordar mis credenciales (las guarda Windows)
   pt-BR: Lembrar minhas credenciais (guardadas pelo Windows)
-  ja: 資格情報を記憶する (Windows が保持)
+  ja: 資格情報を記憶する（Windows が保持）
 net.need_folder:
   en: 'Enter a shared folder, like \\server\share'
   zh-TW: "請輸入共用資料夾，例如 \\\\server\\share"
@@ -5345,7 +5345,7 @@ net.disconnect_failed:
   de: "%{name} konnte nicht getrennt werden: %{error}"
   es: "No se pudo desconectar %{name}: %{error}"
   pt-BR: "Não foi possível desconectar %{name}: %{error}"
-  ja: "%{name} を切断できませんでした: %{error}"
+  ja: "%{name} を切断できませんでした：%{error}"
 net.add_title:
   en: Add network location
   zh-TW: 新增網路位置
@@ -5393,7 +5393,7 @@ net.dav_intro:
   de: WebDAV-Server über https durchsuchen (Nextcloud, NAS, ...)
   es: Explorar un servidor WebDAV mediante https (Nextcloud, NAS, ...)
   pt-BR: Navegue em um servidor WebDAV via https (Nextcloud, NAS, ...)
-  ja: https で WebDAV サーバーを参照します (Nextcloud、NAS など)
+  ja: https で WebDAV サーバーを参照します（Nextcloud、NAS など）
 net.remote_login_title:
   en: Sign in to the server
   zh-TW: 登入伺服器
@@ -5529,7 +5529,7 @@ net.key_changed_title:
   de: "Warnung: Der Schlüssel des Servers hat sich geändert"
   es: "Advertencia: la clave del servidor ha cambiado"
   pt-BR: "Aviso: a chave do servidor mudou"
-  ja: "警告: サーバーのキーが変更されました"
+  ja: "警告：サーバーのキーが変更されました"
 net.key_changed_body:
   en: "%{host} no longer has the key Fylix saw before. Someone may be intercepting the connection. Only continue if you know the server was reinstalled or its key replaced."
   zh-TW: "%{host} 的金鑰和 Fylix 先前看到的不同，可能有人在攔截連線。只有確定伺服器重灌或換過金鑰時才繼續。"
@@ -5657,7 +5657,7 @@ menu.load_failed:
   de: "Lesen fehlgeschlagen: %{error}"
   es: "No se pudo leer: %{error}"
   pt-BR: "Não foi possível ler: %{error}"
-  ja: "読み取れませんでした: %{error}"
+  ja: "読み取れませんでした：%{error}"
 menu.thread_start_failed:
   en: "Couldn't load the Windows menu"
   zh-TW: "無法載入 Windows 選單"
@@ -5875,7 +5875,7 @@ fail.many_one:
   de: "%{count} Element fehlgeschlagen: %{list}"
   es: "Error en %{count} elemento: %{list}"
   pt-BR: "%{count} item falhou: %{list}"
-  ja: "%{count} 個の項目が失敗しました: %{list}"
+  ja: "%{count} 個の項目が失敗しました：%{list}"
 fail.many_other:
   en: "%{count} items failed: %{list}"
   zh-TW: "%{count} 個項目未完成：%{list}"
@@ -5883,7 +5883,7 @@ fail.many_other:
   de: "%{count} Elemente fehlgeschlagen: %{list}"
   es: "Error en %{count} elementos: %{list}"
   pt-BR: "%{count} itens falharam: %{list}"
-  ja: "%{count} 個の項目が失敗しました: %{list}"
+  ja: "%{count} 個の項目が失敗しました：%{list}"
 fail.why_names:
   en: "%{why} (%{names})"
   zh-TW: "%{why}（%{names}）"
@@ -6123,7 +6123,7 @@ ops.lossy_skipped_one:
   de: "„%{name}“ übersprungen: Das Ziel kann seine Eigenschaften nicht behalten"
   es: "Se omitió «%{name}»: el destino no puede conservar sus propiedades"
   pt-BR: "“%{name}” ignorado: o destino não consegue manter as propriedades dele"
-  ja: "「%{name}」をスキップしました: 宛先ではプロパティを保持できません"
+  ja: "「%{name}」をスキップしました：宛先ではプロパティを保持できません"
 ops.lossy_skipped_many:
   en: "Skipped %{count} items: the destination can't keep their properties (%{names})"
   zh-TW: "已略過 %{count} 個項目：目的地無法保留它們的屬性（%{names}）"
@@ -6131,7 +6131,7 @@ ops.lossy_skipped_many:
   de: "%{count} Elemente übersprungen: Das Ziel kann ihre Eigenschaften nicht behalten (%{names})"
   es: "Se omitieron %{count} elementos: el destino no puede conservar sus propiedades (%{names})"
   pt-BR: "%{count} itens ignorados: o destino não consegue manter as propriedades deles (%{names})"
-  ja: "%{count} 個の項目をスキップしました: 宛先ではプロパティを保持できません（%{names}）"
+  ja: "%{count} 個の項目をスキップしました：宛先ではプロパティを保持できません（%{names}）"
 ops.virtual_none:
   en: "The program the files came from didn't hand them over"
   zh-TW: "拖曳來源的程式沒有交出檔案"
@@ -6155,7 +6155,7 @@ ops.virtual_failed:
   de: "„%{name}“ konnte nicht vom Ursprungsprogramm abgerufen werden: %{error}"
   es: "No se pudo obtener “%{name}” del programa de origen: %{error}"
   pt-BR: "Não foi possível obter “%{name}” do programa de origem: %{error}"
-  ja: "取得元のプログラムから「%{name}」を取得できませんでした: %{error}"
+  ja: "取得元のプログラムから「%{name}」を取得できませんでした：%{error}"
 ops.crashed:
   en: "Something went wrong inside Fylix; nothing more was done"
   zh-TW: "Fylix 內部發生錯誤，已停止這項作業"
@@ -6171,7 +6171,7 @@ error.command_failed:
   de: "„%{name}“ konnte nicht ausgeführt werden: %{error}"
   es: "No se pudo ejecutar “%{name}”: %{error}"
   pt-BR: "Não foi possível executar “%{name}”: %{error}"
-  ja: "「%{name}」を実行できませんでした: %{error}"
+  ja: "「%{name}」を実行できませんでした：%{error}"
 notice.address_copied:
   en: Copied the address
   zh-TW: 已複製位址
@@ -6251,7 +6251,7 @@ error.open_failed:
   de: "%{name} konnte nicht geöffnet werden: %{error}"
   es: "No se pudo abrir %{name}: %{error}"
   pt-BR: "Não foi possível abrir %{name}: %{error}"
-  ja: "%{name} を開けませんでした: %{error}"
+  ja: "%{name} を開けませんでした：%{error}"
 error.share_list:
   en: "A server's shares can't be changed here"
   zh-TW: 無法在這裡變更伺服器的共用資料夾
@@ -6275,7 +6275,7 @@ error.reveal_failed:
   de: "Datei-Explorer konnte nicht geöffnet werden: %{error}"
   es: "No se pudo abrir el Explorador de archivos: %{error}"
   pt-BR: "Não foi possível abrir o Explorador de Arquivos: %{error}"
-  ja: "エクスプローラーを開けませんでした: %{error}"
+  ja: "エクスプローラーを開けませんでした：%{error}"
 error.system_menu_failed:
   en: "Couldn't show the system menu: %{error}"
   zh-TW: 無法顯示系統選單：%{error}
@@ -6283,7 +6283,7 @@ error.system_menu_failed:
   de: "Systemmenü konnte nicht angezeigt werden: %{error}"
   es: "No se pudo mostrar el menú del sistema: %{error}"
   pt-BR: "Não foi possível mostrar o menu do sistema: %{error}"
-  ja: "システム メニューを表示できませんでした: %{error}"
+  ja: "システム メニューを表示できませんでした：%{error}"
 error.path:
   en: "%{path}: %{error}"
   zh-TW: "%{path}：%{error}"
@@ -6299,7 +6299,7 @@ extract.failed:
   de: "%{name} konnte nicht extrahiert werden: %{error}"
   es: "No se pudo extraer %{name}: %{error}"
   pt-BR: "Não foi possível extrair %{name}: %{error}"
-  ja: "%{name} を展開できませんでした: %{error}"
+  ja: "%{name} を展開できませんでした：%{error}"
 extract.cancelled_one:
   en: "Extraction cancelled (1 file extracted)"
   zh-TW: "已取消解壓縮（已解出 %{count} 個檔案）"
@@ -6373,7 +6373,7 @@ clip.failed:
   de: "Die Dateien konnten nicht in die Zwischenablage gelegt werden: %{error}"
   es: "No se pudieron colocar los archivos en el Portapapeles: %{error}"
   pt-BR: "Não foi possível colocar os arquivos na área de transferência: %{error}"
-  ja: "ファイルをクリップボードに置けませんでした: %{error}"
+  ja: "ファイルをクリップボードに置けませんでした：%{error}"
 clip.empty:
   en: There are no files on the clipboard
   zh-TW: 剪貼簿裡沒有檔案
@@ -6437,7 +6437,7 @@ ops.failed:
   de: "%{op} fehlgeschlagen: %{error}"
   es: "Error en %{op}: %{error}"
   pt-BR: "%{op} falhou: %{error}"
-  ja: "%{op}に失敗しました: %{error}"
+  ja: "%{op}に失敗しました：%{error}"
 ops.cancelled:
   en: "%{op} cancelled"
   zh-TW: 已取消%{op}
@@ -6477,7 +6477,7 @@ undo.missing:
   de: "Rückgängig nicht möglich: %{name} ist nicht mehr vorhanden"
   es: "No se puede deshacer: %{name} ya no está"
   pt-BR: "Não é possível desfazer: %{name} não está mais lá"
-  ja: "元に戻せません: %{name} は既にありません"
+  ja: "元に戻せません：%{name} は既にありません"
 undo.unsupported:
   en: "Undo isn't available here"
   zh-TW: "這裡不能復原"
@@ -6613,7 +6613,7 @@ props.bytes:
   de: "%{size} (%{bytes} Bytes)"
   es: "%{size} (%{bytes} bytes)"
   pt-BR: "%{size} (%{bytes} bytes)"
-  ja: "%{size} (%{bytes} バイト)"
+  ja: "%{size}（%{bytes} バイト）"
 props.bytes_only:
   en: "%{bytes} bytes"
   zh-TW: "%{bytes} 位元組"
@@ -6685,7 +6685,7 @@ props.attr_failed:
   de: "Das Attribut konnte nicht geändert werden: %{error}"
   es: "No se pudo cambiar el atributo: %{error}"
   pt-BR: "Não foi possível alterar o atributo: %{error}"
-  ja: "属性を変更できませんでした: %{error}"
+  ja: "属性を変更できませんでした：%{error}"
 props.rename_failed:
   en: "Could not rename: %{error}"
   zh-TW: "無法重新命名：%{error}"
@@ -6693,7 +6693,7 @@ props.rename_failed:
   de: "Umbenennen nicht möglich: %{error}"
   es: "No se pudo cambiar el nombre: %{error}"
   pt-BR: "Não foi possível renomear: %{error}"
-  ja: "名前を変更できませんでした: %{error}"
+  ja: "名前を変更できませんでした：%{error}"
 props.opens_with:
   en: Opens with
   zh-TW: 開啟方式
@@ -7021,7 +7021,7 @@ compress.skipped:
   de: " (%{count} übersprungen: Links oder nicht lesbar)"
   es: " (%{count} omitidos: vínculos o ilegibles)"
   pt-BR: " (%{count} ignorados: links ou ilegíveis)"
-  ja: "（%{count} 個スキップ: リンクまたは読み取り不可）"
+  ja: "（%{count} 個スキップ：リンクまたは読み取り不可）"
 compress.failed:
   en: "Couldn't compress %{name}: %{error}"
   zh-TW: "無法壓縮 %{name}：%{error}"
@@ -7029,7 +7029,7 @@ compress.failed:
   de: "%{name} konnte nicht komprimiert werden: %{error}"
   es: "No se pudo comprimir %{name}: %{error}"
   pt-BR: "Não foi possível compactar %{name}: %{error}"
-  ja: "%{name} を圧縮できませんでした: %{error}"
+  ja: "%{name} を圧縮できませんでした：%{error}"
 op.extract:
   en: "Extract"
   zh-TW: "解壓縮"
@@ -7191,7 +7191,7 @@ palette.find_files_hint:
   de: "Dateien suchen: Suchfeld oben rechts (Strg+F)"
   es: "Buscar archivos: cuadro de búsqueda arriba a la derecha (Ctrl+F)"
   pt-BR: "Procurar arquivos: caixa de pesquisa no canto superior direito (Ctrl+F)"
-  ja: "ファイルを探す: 右上の検索ボックス (Ctrl+F)"
+  ja: "ファイルを探す：右上の検索ボックス（Ctrl+F）"
 palette.hint_close:
   en: Close
   zh-TW: 關閉
@@ -7347,7 +7347,7 @@ eject.failed:
   de: "%{name} konnte nicht ausgeworfen werden: %{error}"
   es: "No se pudo expulsar %{name}: %{error}"
   pt-BR: "Não foi possível ejetar %{name}: %{error}"
-  ja: "%{name} を取り出せませんでした: %{error}"
+  ja: "%{name} を取り出せませんでした：%{error}"
 eject.busy:
   en: it's in use; close the programs using it and try again
   zh-TW: "裝置正在使用中，請關閉使用它的程式後再試一次"
@@ -7665,7 +7665,7 @@ dnd.shortcut_failed:
   de: "Die Verknüpfung konnte nicht erstellt werden: %{error}"
   es: "No se pudo crear el acceso directo: %{error}"
   pt-BR: "Não foi possível criar o atalho: %{error}"
-  ja: "ショートカットを作成できませんでした: %{error}"
+  ja: "ショートカットを作成できませんでした：%{error}"
 dnd.keys:
   en: "Ctrl copy · Shift move · Alt choose"
   zh-TW: "Ctrl 複製 · Shift 移動 · Alt 選擇"
@@ -7715,7 +7715,7 @@ ctx.preview:
   de: Vorschaubereich (Leertaste für Schnellansicht)
   es: Panel de vista previa (Espacio para vista rápida)
   pt-BR: Painel de visualização (Espaço para visualização rápida)
-  ja: プレビュー ウィンドウ (スペース キーでクイック表示)
+  ja: プレビュー ウィンドウ（スペース キーでクイック表示）
 preview.dimensions:
   en: Dimensions
   zh-TW: 尺寸
@@ -7872,7 +7872,7 @@ search.service_install:
   de: "Live-Updates: Installieren Sie einen Hintergrunddienst, damit auch Änderungen bei geschlossenem Fylix erfasst werden (erfordert Administratorgenehmigung)"
   es: "Actualizaciones en vivo: instale un servicio en segundo plano para detectar también los cambios hechos con Fylix cerrado (requiere aprobación de administrador)"
   pt-BR: "Atualizações em tempo real: instale um serviço em segundo plano para captar também as alterações feitas com o Fylix fechado (requer aprovação de administrador)"
-  ja: "ライブ更新: バックグラウンド サービスをインストールすると、Fylix を閉じている間の変更も反映されます（管理者の承認が必要）"
+  ja: "ライブ更新：バックグラウンド サービスをインストールすると、Fylix を閉じている間の変更も反映されます（管理者の承認が必要）"
 search.service_live:
   en: "Updating live. Click to remove the background service."
   zh-TW: "即時更新中。按一下移除背景服務。"
@@ -8040,7 +8040,7 @@ recycle.search_placeholder:
   de: "Papierkorb durchsuchen (Strg+F)"
   es: "Buscar en la Papelera de reciclaje (Ctrl+F)"
   pt-BR: "Pesquisar na Lixeira (Ctrl+F)"
-  ja: "ごみ箱を検索 (Ctrl+F)"
+  ja: "ごみ箱を検索（Ctrl+F）"
 recycle.loading:
   en: "Loading…"
   zh-TW: "載入中…"
@@ -8304,7 +8304,7 @@ ops.center_running:
   de: Dateivorgänge (%{count} aktiv)
   es: Operaciones de archivos (%{count} en curso)
   pt-BR: Operações de arquivo (%{count} em andamento)
-  ja: ファイル操作 (%{count} 件実行中)
+  ja: ファイル操作（%{count} 件実行中）
 ops.center_clear:
   en: "Clear finished"
   zh-TW: "清除已完成"
@@ -8328,7 +8328,7 @@ ops.subject_many:
   de: "%{op} „%{name}“ und weitere (%{count} Elemente)"
   es: "%{op} “%{name}” y otros (%{count} elementos)"
   pt-BR: "%{op} “%{name}” e outros (%{count} itens)"
-  ja: "「%{name}」ほかの%{op} (%{count} 個の項目)"
+  ja: "「%{name}」ほかの%{op}（%{count} 個の項目）"
 ops.recycle_one:
   en: "Move “%{name}” to Recycle Bin"
   zh-TW: "將「%{name}」移到資源回收筒"
@@ -8344,7 +8344,7 @@ ops.recycle_many:
   de: "„%{name}“ und weitere in den Papierkorb verschieben (%{count} Elemente)"
   es: Mover “%{name}” y otros a la Papelera de reciclaje (%{count} elementos)
   pt-BR: Mover “%{name}” e outros para a Lixeira (%{count} itens)
-  ja: "「%{name}」ほかをごみ箱に移動 (%{count} 個の項目)"
+  ja: "「%{name}」ほかをごみ箱に移動（%{count} 個の項目）"
 ops.state_percent:
   en: "%{percent}% done"
   zh-TW: 已完成 %{percent}%
@@ -8480,7 +8480,7 @@ ops.state_failed:
   de: "Fehlgeschlagen: %{error}"
   es: "Error: %{error}"
   pt-BR: "Falhou: %{error}"
-  ja: "失敗: %{error}"
+  ja: "失敗：%{error}"
 ops.seconds:
   en: "%{s} s"
   zh-TW: "%{s} 秒"
@@ -8922,7 +8922,7 @@ verify.failed_one:
   de: "1 Kopie stimmt nicht mit dem Original überein: %{names}"
   es: "1 copia no coincide con su original: %{names}"
   pt-BR: "1 cópia não corresponde ao original: %{names}"
-  ja: "1 個のコピーが元のファイルと一致しません: %{names}"
+  ja: "1 個のコピーが元のファイルと一致しません：%{names}"
 verify.failed_other:
   en: "%{count} copies don't match their originals: %{names}"
   zh-TW: "%{count} 個複本與原檔不符：%{names}"
@@ -8930,7 +8930,7 @@ verify.failed_other:
   de: "%{count} Kopien stimmen nicht mit den Originalen überein: %{names}"
   es: "%{count} copias no coinciden con sus originales: %{names}"
   pt-BR: "%{count} cópias não correspondem aos originais: %{names}"
-  ja: "%{count} 個のコピーが元のファイルと一致しません: %{names}"
+  ja: "%{count} 個のコピーが元のファイルと一致しません：%{names}"
 verify.more:
   en: " and %{count} more"
   zh-TW: "，另有 %{count} 項"
@@ -8970,7 +8970,7 @@ verify.reason_unreadable:
   de: "%{name} (nicht lesbar: %{error})"
   es: "%{name} (no se puede leer: %{error})"
   pt-BR: "%{name} (não foi possível ler: %{error})"
-  ja: "%{name}（読み取れません: %{error}）"
+  ja: "%{name}（読み取れません：%{error}）"
 settings.group_file_ops:
   en: "Copy and move"
   zh-TW: "複製與移動"
@@ -9026,7 +9026,7 @@ settings.show_op_center_desc:
   de: Eine Schaltfläche, die Kopier-, Verschiebe- und Löschvorgänge auflistet. Aus, erscheint sie nur, wenn ein Vorgang Sie braucht (Berechtigung, Fehler).
   es: Un botón que muestra copias, movimientos y eliminaciones. Desactivado, solo aparece cuando una tarea te necesita (permiso, error).
   pt-BR: Um botão que lista cópias, movimentações e exclusões. Desligado, só aparece quando uma tarefa precisa de você (permissão, falha).
-  ja: コピー、移動、削除を一覧にするボタンです。オフにすると、対応が必要なとき (権限の要求、失敗) だけ表示されます。
+  ja: コピー、移動、削除を一覧にするボタンです。オフにすると、対応が必要なとき（権限の要求、失敗）だけ表示されます。
 settings.external_copy:
   en: External copy program
   zh-TW: 外部複製程式
@@ -9668,7 +9668,7 @@ preview.doc_zoom_tip:
   de: Zurück zu 100 % (Strg+Mausrad oder Strg+= und Strg+- zoomen)
   es: Volver al 100% (Ctrl+rueda o Ctrl+= y Ctrl+- para el zoom)
   pt-BR: Voltar a 100% (Ctrl+roda ou Ctrl+= e Ctrl+- dão zoom)
-  ja: 100% に戻す (Ctrl+ホイール、または Ctrl+= と Ctrl+- でズーム)
+  ja: 100% に戻す（Ctrl+ホイール、または Ctrl+= と Ctrl+- でズーム）
 preview.pages_n_one:
   en: "1 page"
   zh-TW: "%{count} 頁"
@@ -9800,7 +9800,7 @@ onboarding.changes:
   de: "Mit „Weiter“ ändert sich:"
   es: "Al pulsar Siguiente cambia:"
   pt-BR: "Ao clicar em Avançar, muda:"
-  ja: "[次へ] で変わる設定:"
+  ja: "[次へ] で変わる設定："
 onboarding.no_changes:
   en: "Fylix already works this way."
   zh-TW: "Fylix 已經是這樣設定了。"
@@ -10008,7 +10008,7 @@ onboarding.whats_new_title:
   de: "Neu: ein Einrichtungsassistent"
   es: "Novedad: una guía de configuración"
   pt-BR: "Novo: um guia de configuração"
-  ja: "新機能: セットアップ ガイド"
+  ja: "新機能：セットアップ ガイド"
 onboarding.whats_new_body:
   en: "Tell Fylix which file manager you used before, pick a look, and choose whether Fylix opens your folders."
   zh-TW: "告訴 Fylix 你之前用的檔案管理工具、選擇外觀，並決定是否用 Fylix 開啟資料夾。"
@@ -10090,7 +10090,7 @@ uninstall.intro:
   de: "Dies wird entfernt:"
   es: "Esto quita:"
   pt-BR: "Isto remove:"
-  ja: "次のものを削除します:"
+  ja: "次のものを削除します："
 uninstall.keep:
   en: "Keep my settings"
   zh-TW: "保留我的設定"
@@ -10138,7 +10138,7 @@ uninstall.start_failed:
   de: "Das Entfernen konnte nicht gestartet werden: %{error}"
   es: "No se pudo iniciar la eliminación: %{error}"
   pt-BR: "Não foi possível iniciar a remoção: %{error}"
-  ja: "削除を開始できませんでした: %{error}"
+  ja: "削除を開始できませんでした：%{error}"
 uninstall.step_quit:
   en: "Close Fylix"
   zh-TW: "關閉 Fylix"
@@ -10202,7 +10202,7 @@ uninstall.step_data:
   de: Suchindex, Protokoll und heruntergeladene Updates (%{path})
   es: Índice de búsqueda, registro y actualizaciones descargadas (%{path})
   pt-BR: Índice de pesquisa, log e atualizações baixadas (%{path})
-  ja: 検索インデックス、ログ、ダウンロードした更新 (%{path})
+  ja: 検索インデックス、ログ、ダウンロードした更新（%{path}）
 uninstall.step_settings:
   en: "Settings, favorites, workspaces and trusted hosts (%{path})"
   zh-TW: "設定、最愛、工作區與信任的主機（%{path}）"
@@ -10210,7 +10210,7 @@ uninstall.step_settings:
   de: Einstellungen, Favoriten, Arbeitsbereiche und vertrauenswürdige Hosts (%{path})
   es: Configuración, favoritos, espacios de trabajo y hosts de confianza (%{path})
   pt-BR: Configurações, favoritos, espaços de trabalho e hosts confiáveis (%{path})
-  ja: 設定、お気に入り、ワークスペース、信頼済みホスト (%{path})
+  ja: 設定、お気に入り、ワークスペース、信頼済みホスト（%{path}）
 uninstall.step_keep_settings:
   en: "Your settings stay in %{path}"
   zh-TW: "你的設定會留在 %{path}"
@@ -10226,7 +10226,7 @@ uninstall.step_keep_for_retry:
   de: "%{path} bleibt: Darin liegt, womit Ordner an den Explorer zurückgehen"
   es: "Se conserva %{path}: contiene lo necesario para devolver las carpetas al Explorador"
   pt-BR: "%{path} é mantida: contém o necessário para devolver as pastas ao Explorador"
-  ja: "%{path} は残します: フォルダーをエクスプローラーに戻すためのバックアップがあります"
+  ja: "%{path} は残します：フォルダーをエクスプローラーに戻すためのバックアップがあります"
 uninstall.kept_for_retry:
   en: "folders weren't handed back yet; run the removal again to finish"
   zh-TW: "資料夾還沒還給檔案總管，再執行一次移除即可完成"
@@ -10242,7 +10242,7 @@ uninstall.step_exe:
   de: Das Programm (%{path})
   es: El programa (%{path})
   pt-BR: O programa (%{path})
-  ja: プログラム (%{path})
+  ja: プログラム（%{path}）
 uninstall.step_keep_exe:
   en: "The program stays, since %{manager} installed it: remove it with %{command}"
   zh-TW: "程式本身由 %{manager} 管理，會留著：請用 %{command} 移除"
@@ -10274,7 +10274,7 @@ uninstall.other_running:
   de: Das jetzt laufende Fylix ist eine andere Kopie (%{path}) und bleibt geöffnet
   es: el Fylix en ejecución es otra copia (%{path}), se deja abierto
   pt-BR: o Fylix em execução agora é outra cópia (%{path}), deixada aberta
-  ja: 現在実行中の Fylix は別のコピー (%{path}) のため、開いたままにします
+  ja: 現在実行中の Fylix は別のコピー（%{path}）のため、開いたままにします
 uninstall.none:
   en: "nothing to remove"
   zh-TW: "沒有需要移除的"
@@ -10322,7 +10322,7 @@ uninstall.exit_code:
   de: nicht entfernt (Exitcode %{code})
   es: no se quitó (código de salida %{code})
   pt-BR: não removido (código de saída %{code})
-  ja: 削除されませんでした (終了コード %{code})
+  ja: 削除されませんでした（終了コード %{code}）
 uninstall.settings_unreadable:
   en: "the settings file could not be read, so the setting is left as it was"
   zh-TW: "讀不到設定檔，這個設定維持原狀"
@@ -10354,7 +10354,7 @@ uninstall.summary_failed:
   de: "Fylix wurde entfernt, aber einige Schritte sind fehlgeschlagen:"
   es: "Fylix se quitó, pero algunos pasos no se completaron:"
   pt-BR: "O Fylix foi removido, mas algumas etapas não foram concluídas:"
-  ja: "Fylix を削除しましたが、完了しなかった手順があります:"
+  ja: "Fylix を削除しましたが、完了しなかった手順があります："
 
 # ─── Report a problem: privacy
 report.mask_names:
@@ -10438,7 +10438,7 @@ shortcuts.press:
   de: Taste drücken (Esc zum Abbrechen, Rücktaste zum Löschen)
   es: Presione una tecla (Esc para cancelar, Retroceso para borrar)
   pt-BR: Pressione uma tecla (Esc para cancelar, Backspace para limpar)
-  ja: キーを押してください (Esc でキャンセル、Backspace で解除)
+  ja: キーを押してください（Esc でキャンセル、Backspace で解除）
 shortcuts.none:
   en: Not set
   zh-TW: 未設定
