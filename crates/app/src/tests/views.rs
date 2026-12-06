@@ -1312,8 +1312,10 @@ fn sections_follow_a_rename(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     };
     assert_eq!(headers(cx), names(&[("A", 1), ("B", 1), ("Z", 1)]));
-    // A download finishing: "zebra.part" becomes "banana2.zip".
+    // A download finishing: "zebra.part" becomes "banana2.zip". The folder is watched from a
+    // thread of its own: a change sent before its watcher starts is lost.
     let dir = std::path::Path::new(r"C:\g");
+    wait_watcher(&fs, dir);
     fs.remove(dir, "zebra.part");
     fs.add_file(dir, "banana2.zip", 1);
     fs.emit_changed(dir, &["zebra.part", "banana2.zip"]);

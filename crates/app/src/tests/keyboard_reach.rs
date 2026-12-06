@@ -431,18 +431,15 @@ const SURFACES: &[Surface] = &[
             on_a_file(ws, cx);
             cx.simulate_keystrokes("ctrl-l");
             cx.simulate_input(r"C:\w\");
-            // The folders under what is typed are listed in the background: Down opens their
-            // menu once they are in, so it is pressed until it does (a slow machine took a while).
-            let deadline = Instant::now() + Duration::from_secs(20);
-            loop {
-                cx.run_until_parked();
-                cx.simulate_keystrokes("down");
-                cx.run_until_parked();
-                if menu_root(&Screen::read(cx)).is_some() || Instant::now() > deadline {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            // The folders under what is typed are listed on a thread of their own, which
+            // `run_until_parked` doesn't wait for. Their menu shows when they are in, with the
+            // keyboard still in the box; Down then takes the keyboard into it. Down pressed before
+            // they are in does nothing, so the test waits for them first.
+            let view = view_of(ws, cx);
+            wait_until(cx, &view, "the folders under C:\\w", |v| {
+                !v.suggestion_names().is_empty()
+            });
+            cx.simulate_keystrokes("down");
         },
         sources: &["menu:explorer/path_bar.rs"],
     },

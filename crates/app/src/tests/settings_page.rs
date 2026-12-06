@@ -413,6 +413,11 @@ fn the_report_card_copies_the_support_address(cx: &mut TestAppContext) {
     cx.run_until_parked();
     settings_category(cx, &t!("settings.about"));
     expand_card(cx, &t!("report.title"));
+    // The report is prepared on a thread of its own and moves the card's rows when it comes in.
+    // Coming in between reading the button's place and the click, the click missed the button.
+    // A report given here is newer than that one, which is then dropped.
+    cx.update(|_, cx| Workspace::set_report_text_for_test("- a line".to_owned(), cx));
+    cx.run_until_parked();
     let copy = cx
         .debug_bounds("report-email-copy")
         .expect("the address has a Copy button");
@@ -506,7 +511,8 @@ fn browse_buttons_apply_the_chosen_file(cx: &mut TestAppContext) {
             assert!(Instant::now() < deadline, "file dialog never ran");
             std::thread::sleep(Duration::from_millis(10));
         }
-        // Let the result come back to the UI thread.
+        // Let the result come back to the UI thread. Only "nothing changed" relies on this wait;
+        // a chosen file is waited for until it is applied (a busy machine took longer).
         for _ in 0..20 {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(5));
@@ -522,19 +528,17 @@ fn browse_buttons_apply_the_chosen_file(cx: &mut TestAppContext) {
         "cancel changes nothing"
     );
     browse(cx, Some(r"C:\pics\sky.png"));
-    assert_eq!(
-        settings(cx).background_image,
-        Some(PathBuf::from(r"C:\pics\sky.png"))
-    );
+    wait_screen(cx, "the background image applied", |cx| {
+        settings(cx).background_image == Some(PathBuf::from(r"C:\pics\sky.png"))
+    });
     let request = shell.pick_requests.lock().last().cloned().unwrap();
     assert!(request.patterns.contains("*.png"), "{request:?}");
 
     settings_category(cx, &t!("settings.context_menu"));
     browse(cx, Some(r"C:\tools\editor.exe"));
-    assert_eq!(
-        settings(cx).open_with_extra,
-        vec![PathBuf::from(r"C:\tools\editor.exe")]
-    );
+    wait_screen(cx, "the program added", |cx| {
+        settings(cx).open_with_extra == [PathBuf::from(r"C:\tools\editor.exe")]
+    });
     let request = shell.pick_requests.lock().last().cloned().unwrap();
     assert_eq!(request.patterns, "*.exe");
 }
