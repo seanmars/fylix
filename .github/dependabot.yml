@@ -27,3 +27,6 @@ updates:
         update-types: [minor, patch]
     ignore:
       - dependency-name: "gpui-pre*"
+      # Must match the accesskit that gpui-pre and the patched accesskit_windows build against
+      # (two versions don't share types); moves with gpui-pre.
+      - dependency-name: "accesskit*"
