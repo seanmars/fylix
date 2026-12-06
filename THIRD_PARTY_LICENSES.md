@@ -7,8 +7,8 @@ design references and other third-party material are in `THIRD_PARTY_NOTICES.md`
 
 ## Overview
 
-- Apache License 2.0: 326
-- MIT License: 72
+- Apache License 2.0: 331
+- MIT License: 71
 - Unicode License v3: 25
 - ISC License: 22
 - BSD 3-Clause "New" or "Revised" License: 11
@@ -17,6 +17,7 @@ design references and other third-party material are in `THIRD_PARTY_NOTICES.md`
 - Mozilla Public License 2.0: 2
 - BSD Zero Clause License: 1
 - BSD 2-Clause "Simplified" License: 1
+- Boost Software License 1.0: 1
 - bzip2 and libbzip2 License v1.0.6: 1
 
 ## BSD Zero Clause License
@@ -1828,7 +1829,8 @@ Used by:
 Used by:
 
 - lzma-rust2 0.25.0 (https://github.com/hasenbanck/lzma-rust2/)
-- sevenz-rust2 0.25.0 (https://github.com/hasenbanck/sevenz-rust)
+- lzma-rust2 0.26.0 (https://github.com/hasenbanck/lzma-rust2/)
+- sevenz-rust2 0.27.0 (https://github.com/hasenbanck/sevenz-rust)
 
 ````text
                                  Apache License
@@ -2251,6 +2253,7 @@ Used by:
 Used by:
 
 - annotate-snippets 0.12.17 (https://github.com/rust-lang/annotate-snippets-rs)
+- env_logger 0.11.12 (https://github.com/rust-cli/env_logger)
 - toml_datetime 1.1.3+spec-1.1.0 (https://github.com/toml-rs/toml)
 - toml_edit 0.25.19+spec-1.1.0 (https://github.com/toml-rs/toml)
 - toml_parser 1.1.5+spec-1.1.0 (https://github.com/toml-rs/toml)
@@ -2471,9 +2474,8 @@ Used by:
 - anstyle-wincon 3.0.11 (https://github.com/rust-cli/anstyle.git)
 - anstyle 1.0.14 (https://github.com/rust-cli/anstyle.git)
 - colorchoice 1.0.5 (https://github.com/rust-cli/anstyle.git)
-- crc32fast 1.5.5 (https://github.com/srijs/rust-crc32fast)
+- crc32fast 1.5.6 (https://github.com/srijs/rust-crc32fast)
 - env_filter 2.0.0 (https://github.com/rust-cli/env_logger)
-- env_logger 0.11.11 (https://github.com/rust-cli/env_logger)
 - hex 0.4.3 (https://github.com/KokaKiwi/rust-hex)
 - is_terminal_polyfill 1.70.2 (https://github.com/polyfill-rs/is_terminal_polyfill)
 - once_cell_polyfill 1.70.2 (https://github.com/polyfill-rs/once_cell_polyfill)
@@ -2695,7 +2697,7 @@ Used by:
 
 Used by:
 
-- russh-sftp 3.0.1 (https://github.com/AspectUnk/russh-sftp)
+- russh-sftp 4.0.0 (https://github.com/AspectUnk/russh-sftp)
 
 ````text
                                  Apache License
@@ -3971,7 +3973,7 @@ limitations under the License.
 
 Used by:
 
-- notify-types 2.2.0 (https://github.com/notify-rs/notify.git)
+- notify-types 2.3.1 (https://github.com/notify-rs/notify.git)
 
 ````text
                               Apache License
@@ -4612,6 +4614,7 @@ Used by:
 - async-task 4.7.1 (https://github.com/smol-rs/async-task)
 - backtrace 0.3.77 (https://github.com/rust-lang/backtrace-rs)
 - base64 0.22.1 (https://github.com/marshallpierce/rust-base64)
+- base64 0.23.1 (https://github.com/marshallpierce/rust-base64)
 - bitflags 1.3.2 (https://github.com/bitflags/bitflags)
 - bitflags 2.13.2 (https://github.com/bitflags/bitflags)
 - bstr 1.13.1 (https://github.com/BurntSushi/bstr)
@@ -4650,6 +4653,7 @@ Used by:
 - itertools 0.14.0 (https://github.com/rust-itertools/itertools)
 - jpeg-decoder 0.3.2 (https://github.com/image-rs/jpeg-decoder)
 - lock_api 0.4.14 (https://github.com/Amanieu/parking_lot)
+- lock_api 0.5.0 (https://github.com/Amanieu/parking_lot)
 - log 0.4.35 (https://github.com/rust-lang/log)
 - num-bigint 0.5.1 (https://github.com/rust-num/num-bigint)
 - num-integer 0.1.47 (https://github.com/rust-num/num-integer)
@@ -4658,6 +4662,8 @@ Used by:
 - once_cell 1.21.4 (https://github.com/matklad/once_cell)
 - parking 2.2.1 (https://github.com/smol-rs/parking)
 - parking_lot 0.12.5 (https://github.com/Amanieu/parking_lot)
+- parking_lot 0.13.0 (https://github.com/Amanieu/parking_lot)
+- parking_lot_core 0.10.0 (https://github.com/Amanieu/parking_lot)
 - parking_lot_core 0.9.12 (https://github.com/Amanieu/parking_lot)
 - percent-encoding 2.3.2 (https://github.com/servo/rust-url/)
 - png 0.17.16 (https://github.com/image-rs/image-png)
@@ -7132,7 +7138,7 @@ Used by:
 - accesskit_windows 0.34.0 (https://github.com/AccessKit/accesskit)
 - accesskit 0.24.1 (https://github.com/AccessKit/accesskit)
 - accesskit_consumer 0.38.0 (https://github.com/AccessKit/accesskit)
-- anyhow 1.0.104 (https://github.com/dtolnay/anyhow)
+- anyhow 1.0.105 (https://github.com/dtolnay/anyhow)
 - arraydeque 0.5.1 (https://github.com/andylokandy/arraydeque)
 - constant_time_eq 0.6.1 (https://codeberg.org/cesarb/constant_time_eq)
 - delegate 0.13.5 (https://github.com/kobzol/rust-delegate)
@@ -7173,7 +7179,7 @@ Used by:
 - resvg 0.46.0 (https://github.com/linebender/resvg)
 - russh-cryptovec 0.62.0 (https://github.com/warp-tech/russh)
 - russh-util 0.52.0 (https://github.com/warp-tech/russh)
-- russh 0.65.2 (https://github.com/warp-tech/russh)
+- russh 0.65.4 (https://github.com/warp-tech/russh)
 - rustc-hash 2.1.3 (https://github.com/rust-lang/rustc-hash)
 - rustversion 1.0.23 (https://github.com/dtolnay/rustversion)
 - ryu 1.0.23 (https://github.com/dtolnay/ryu)
@@ -8106,6 +8112,39 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ````
 
+## Boost Software License 1.0
+
+Used by:
+
+- xxhash-rust 0.8.21 (https://github.com/DoumanAsh/xxhash-rust)
+
+````text
+Boost Software License - Version 1.0 - August 17th, 2003
+
+Permission is hereby granted, free of charge, to any person or organization
+obtaining a copy of the software and accompanying documentation covered by
+this license (the "Software") to use, reproduce, display, distribute,
+execute, and transmit the Software, and to prepare derivative works of the
+Software, and to permit third-parties to whom the Software is furnished to
+do so, all subject to the following:
+
+The copyright notices in the Software and this entire statement, including
+the above license grant, this restriction and the following disclaimer,
+must be included in all copies of the Software, in whole or in part, and
+all derivative works of the Software, unless such copies or derivative
+works are solely in the form of machine-executable object code generated by
+a source language processor.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
+SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
+FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+````
+
 ## Creative Commons Zero v1.0 Universal
 
 Used by:
@@ -8239,7 +8278,7 @@ this CC0 or use of the Work.
 
 Used by:
 
-- notify 8.2.2 (https://github.com/notify-rs/notify.git)
+- notify 9.0.0 (https://github.com/notify-rs/notify.git)
 
 ````text
 Creative Commons CC0 1.0 Universal
@@ -10232,7 +10271,7 @@ SOFTWARE.
 Used by:
 
 - tracing-core 0.1.36 (https://github.com/tokio-rs/tracing)
-- zip 9.6.1 (https://github.com/zip-rs/zip2)
+- zip 9.9.0 (https://github.com/zip-rs/zip2)
 
 ````text
 The MIT License (MIT)
@@ -10268,8 +10307,8 @@ Used by:
 - byteorder 1.5.0 (https://github.com/BurntSushi/byteorder)
 - globset 0.4.21 (https://github.com/BurntSushi/ripgrep/tree/master/crates/globset)
 - ignore 0.4.34 (https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore)
-- jiff-core 0.1.2 (https://github.com/BurntSushi/jiff)
-- jiff 0.2.39 (https://github.com/BurntSushi/jiff)
+- jiff-core 1.0.2 (https://github.com/BurntSushi/jiff)
+- jiff 1.0.3 (https://github.com/BurntSushi/jiff)
 - memchr 2.8.3 (https://github.com/BurntSushi/memchr)
 - walkdir 2.5.0 (https://github.com/BurntSushi/walkdir)
 
@@ -10581,36 +10620,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-````
-
-## MIT License
-
-Used by:
-
-- generic-array 1.4.5 (https://github.com/fizyk20/generic-array.git)
-
-````text
-The MIT License (MIT)
-
-Copyright (c) 2015 Bartłomiej Kamiński
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 ````
 
 ## Mozilla Public License 2.0
