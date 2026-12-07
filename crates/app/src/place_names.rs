@@ -5,7 +5,7 @@
 //! touched. An empty name (or the default one) removes the entry and brings the default name back.
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, Prefix};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use gpui::{AnyElement, Entity, MouseButton, div, prelude::*};
 use rust_i18n::t;
@@ -85,6 +85,37 @@ pub(crate) fn share_label(share: &Path) -> String {
         }
         _ => s.into_owned(),
     }
+}
+
+/// The recently opened shares every Network list shows (sidebar, Home, path bar), by name, each
+/// with its shown name. A share a network place already lists is left out: a network location
+/// from File Explorer is opened through its share, which records it again, so it was listed twice
+/// and forgetting it never held.
+pub(crate) fn network_shares(
+    names: &Names,
+    shares: &[PathBuf],
+    places: &[Place],
+) -> Vec<(PathBuf, String)> {
+    let mut shares: Vec<PathBuf> = shares
+        .iter()
+        .filter(|share| {
+            !places.iter().any(|place| {
+                matches!(place.kind, PlaceKind::Drive { remote: true, .. })
+                    && fylix_core::path::same(&place.path, share)
+            })
+        })
+        .cloned()
+        .collect();
+    // Stored newest first (for eviction) but listed by name, so rows don't jump around as shares
+    // are visited.
+    shares.sort_by_cached_key(|s| s.to_string_lossy().to_lowercase());
+    shares
+        .into_iter()
+        .map(|share| {
+            let label = shown_name(names, &share).unwrap_or_else(|| share_label(&share));
+            (share, label)
+        })
+        .collect()
 }
 
 /// A place's label with its custom name applied (mapped drives only; the rest keep theirs).
@@ -324,5 +355,38 @@ mod tests {
             },
         };
         assert_eq!(drive_default_name(&place), r"docs (\\nas)");
+    }
+
+    #[test]
+    fn network_shares_skip_listed_places_and_go_by_name() {
+        let drive = |path: &str, remote: bool| Place {
+            label: "lustra (192.168.38.48)".into(),
+            path: PathBuf::from(path),
+            kind: PlaceKind::Drive {
+                remote,
+                space: None,
+            },
+        };
+        let places = [
+            drive(r"\\192.168.38.48\Lustra\", true),
+            drive(r"\\nas\local", false),
+        ];
+        let shares = [
+            PathBuf::from(r"\\nas\local"),
+            PathBuf::from(r"\\192.168.38.48\lustra"),
+            PathBuf::from(r"\\nas\docs"),
+        ];
+        let mut names = Names::new();
+        names.insert(key(Path::new(r"\\nas\docs")), "Docs".into());
+        assert_eq!(
+            network_shares(&names, &shares, &places),
+            [
+                (PathBuf::from(r"\\nas\docs"), "Docs".to_owned()),
+                (
+                    PathBuf::from(r"\\nas\local"),
+                    share_label(Path::new(r"\\nas\local"))
+                ),
+            ]
+        );
     }
 }

@@ -1721,12 +1721,12 @@ impl Render for HomePage {
                 )
             })
             .collect();
-        for share in self.shares.iter().filter(|_| !network_hidden) {
-            if !net.iter().any(|(_, p)| p == share) {
-                let label = crate::place_names::shown_name(&self.names, share)
-                    .unwrap_or_else(|| share.display().to_string());
-                net.push((label, share.clone()));
-            }
+        if !network_hidden {
+            net.extend(
+                crate::place_names::network_shares(&self.names, &self.shares, &self.places)
+                    .into_iter()
+                    .map(|(share, label)| (label, share)),
+            );
         }
         let net: Vec<AnyElement> = net
             .into_iter()

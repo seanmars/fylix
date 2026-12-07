@@ -574,7 +574,7 @@ fn home_follows_hidden_network(cx: &mut TestAppContext) {
     open_home(cx, false);
     refresh(cx);
     let share_drawn =
-        |cx: &mut VisualTestContext| cx.debug_bounds(r"home-card \\nas\docs").is_some();
+        |cx: &mut VisualTestContext| cx.debug_bounds("home-card docs (nas)").is_some();
     let drive = r"home-card docs (\\nas) (Z:)";
     assert!(share_drawn(cx), "the recent share is listed");
     let under_network = cx.debug_bounds(drive).expect("the mapped drive is listed");

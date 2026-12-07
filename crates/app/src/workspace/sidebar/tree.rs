@@ -22,7 +22,7 @@ use crate::assets::Icon;
 use crate::components::{IconButton, IconButtonSize};
 use crate::explorer::drop_policy::Role;
 use crate::explorer::{DropPlace, kind_icon};
-use crate::place_names::share_label;
+use crate::place_names::{network_shares, share_label};
 use crate::settings::{Settings, SettingsStore, SidebarSection};
 use crate::shell::{KnownFolder, Place, PlaceKind};
 use crate::theme;
@@ -616,18 +616,7 @@ impl Sidebar {
         let (shares, remotes) = {
             let settings = &SettingsStore::global(cx).read(cx).settings;
             let names = &settings.place_names;
-            // Stored newest first (for eviction) but listed by name, so rows don't jump around as
-            // shares are visited.
-            let mut shares = settings.net_places.clone();
-            shares.sort_by_cached_key(|s| s.to_string_lossy().to_lowercase());
-            let shares: Vec<(PathBuf, String)> = shares
-                .into_iter()
-                .map(|share| {
-                    let label = crate::place_names::shown_name(names, &share)
-                        .unwrap_or_else(|| share_label(&share));
-                    (share, label)
-                })
-                .collect();
+            let shares = network_shares(names, &settings.net_places, places);
             // Saved SFTP and WebDAV locations; not contacted until expanded or opened.
             let remotes: Vec<(PathBuf, String)> = settings
                 .remote_places

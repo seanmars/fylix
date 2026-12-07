@@ -524,16 +524,16 @@ impl Explorer {
             });
         }
         // Network: the shares opened before, by name, as the sidebar's Network lists them.
-        let mut shares = crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .net_places
-            .clone();
-        shares.sort_by_cached_key(|s| s.to_string_lossy().to_lowercase());
+        let shares = crate::place_names::network_shares(
+            &self.display.place_names,
+            &crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .net_places,
+            &self.places,
+        );
         let mut group = true;
-        for share in shares {
-            let name = crate::place_names::shown_name(&self.display.place_names, &share)
-                .unwrap_or_else(|| crate::place_names::share_label(&share));
+        for (share, name) in shares {
             items.push(PopupItem {
                 icon: Some(Icon::NetDrive),
                 group: std::mem::take(&mut group),
