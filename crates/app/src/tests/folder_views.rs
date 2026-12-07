@@ -4,7 +4,7 @@ use gpui::AppContext;
 use std::sync::Arc;
 
 use super::*;
-use crate::explorer::ViewMode;
+use crate::explorer::{IconSize, ViewMode};
 use crate::folder_views::{FolderView, FolderViewStore, MAX_FOLDERS};
 use crate::settings::SettingsStore;
 
@@ -14,6 +14,10 @@ fn view_mode(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> ViewMode {
 
 fn sort_of(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> (SortColumn, bool) {
     view.update(cx, |v, _| (v.sort.column, v.sort.ascending))
+}
+
+fn icon_size(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> IconSize {
+    view.update(cx, |v, _| v.icons.size)
 }
 
 fn remembered(cx: &mut VisualTestContext, path: &str) -> Option<FolderView> {
@@ -61,7 +65,7 @@ fn view_and_sort_are_remembered_per_folder(cx: &mut TestAppContext) {
         remembered(cx, r"C:\a"),
         Some(FolderView {
             view: ViewMode::Icons,
-            icons: crate::explorer::IconSize::LARGE,
+            icons: None,
             column: SortColumn::Size,
             ascending: false,
             then: [None; 2],
@@ -226,7 +230,7 @@ fn oldest_folder_is_forgotten_past_the_cap(cx: &mut TestAppContext) {
     go(&view, cx, r"C:\b");
     let icons = FolderView {
         view: ViewMode::Icons,
-        icons: crate::explorer::IconSize::LARGE,
+        icons: None,
         column: SortColumn::Name,
         ascending: true,
         then: [None; 2],
@@ -258,7 +262,7 @@ fn folders_match_regardless_of_case_and_trailing_separators(cx: &mut TestAppCont
     // Recorded under an odd spelling, applied to the real one
     let columns = FolderView {
         view: ViewMode::Columns,
-        icons: crate::explorer::IconSize::LARGE,
+        icons: None,
         column: SortColumn::Type,
         ascending: true,
         then: [None; 2],
@@ -484,4 +488,58 @@ fn downloads_default_applies_when_the_places_arrive(cx: &mut TestAppContext) {
     wait_until(cx, &view, "newest first", |v| {
         v.sort.column == SortColumn::Modified && !v.sort.ascending
     });
+}
+
+/// A default icon size in Settings reaches every folder whose size was never changed, remembered
+/// or not; a folder with a size of its own keeps it.
+#[gpui::test]
+fn default_icon_size_reaches_folders_without_their_own_size(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, two_folders(), Arc::default(), r"C:\a");
+    wait_until(cx, &view, "load a", loaded(r"C:\a"));
+    change_settings(cx, |s| s.default_icon_size = IconSize::LARGEST);
+    assert_eq!(icon_size(&view, cx), IconSize::LARGEST);
+    // A sort picked here remembers the folder, but no size of its own
+    view.update(cx, |v, cx| v.set_sort(by_size_descending(), cx));
+    assert_eq!(remembered(cx, r"C:\a").map(|v| v.icons), Some(None));
+
+    go(&view, cx, r"C:\b");
+    assert_eq!(icon_size(&view, cx), IconSize::LARGEST);
+    cx.simulate_keystrokes("ctrl-shift-1");
+    assert_eq!(
+        remembered(cx, r"C:\b").map(|v| v.icons),
+        Some(Some(IconSize::EXTRA_LARGE))
+    );
+
+    change_settings(cx, |s| s.default_icon_size = IconSize::SMALL);
+    assert_eq!(
+        icon_size(&view, cx),
+        IconSize::EXTRA_LARGE,
+        "B keeps its own size"
+    );
+    go(&view, cx, r"C:\a");
+    assert_eq!(
+        icon_size(&view, cx),
+        IconSize::SMALL,
+        "A follows the default"
+    );
+    change_settings(cx, |s| s.default_icon_size = IconSize::MEDIUM);
+    assert_eq!(
+        icon_size(&view, cx),
+        IconSize::MEDIUM,
+        "a remembered folder without its own size follows at once"
+    );
+}
+
+/// With the memory off, a tab follows a new default icon size until its size is changed.
+#[gpui::test]
+fn default_icon_size_reaches_unchanged_tabs_with_memory_off(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, two_folders(), Arc::default(), r"C:\a");
+    wait_until(cx, &view, "load a", loaded(r"C:\a"));
+    change_settings(cx, |s| s.remember_folder_views = false);
+    change_settings(cx, |s| s.default_icon_size = IconSize::LARGEST);
+    assert_eq!(icon_size(&view, cx), IconSize::LARGEST);
+    cx.simulate_keystrokes("ctrl-shift-1");
+    change_settings(cx, |s| s.default_icon_size = IconSize::SMALL);
+    assert_eq!(icon_size(&view, cx), IconSize::EXTRA_LARGE);
+    assert_eq!(remembered_count(cx), 0);
 }

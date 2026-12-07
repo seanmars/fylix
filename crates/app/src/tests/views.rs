@@ -102,7 +102,7 @@ fn icon_sizes_by_keys_and_ctrl_wheel(cx: &mut TestAppContext) {
             .read(cx)
             .peek(Path::new(r"C:\many"))
     });
-    assert_eq!(remembered.map(|v| v.icons), Some(between));
+    assert_eq!(remembered.map(|v| v.icons), Some(Some(between)));
     view.update(cx, |v, cx| {
         v.navigate(PathBuf::from(r"C:\other"), NavKind::New, cx);
     });
@@ -154,7 +154,7 @@ fn view_options_flyout(cx: &mut TestAppContext) {
             .read(cx)
             .peek(Path::new(r"C:\many"))
     });
-    assert_eq!(remembered.map(|v| v.icons), Some(half));
+    assert_eq!(remembered.map(|v| v.icons), Some(Some(half)));
     // The keys still land on Explorer's sizes.
     cx.simulate_keystrokes("ctrl-shift-4");
     assert_eq!(icons_of(&view, cx), (ViewMode::Icons, IconSize::SMALL));

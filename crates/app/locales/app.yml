@@ -3212,6 +3212,14 @@ settings.default_view:
   es: Vista
   pt-BR: Exibição
   ja: 表示
+settings.default_icon_size_desc:
+  en: "For folders whose icon size you haven't changed"
+  zh-TW: "套用到未手動調整圖示大小的資料夾"
+  zh-CN: "应用到未手动调整图标大小的文件夹"
+  de: Für Ordner, deren Symbolgröße Sie nicht geändert haben
+  es: Para carpetas cuyo tamaño de iconos no ha cambiado
+  pt-BR: Para pastas cujo tamanho do ícone você não alterou
+  ja: アイコンのサイズを変えていないフォルダー用
 settings.view_details:
   en: "Details"
   zh-TW: "詳細資料"

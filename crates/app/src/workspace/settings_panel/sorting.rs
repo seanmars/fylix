@@ -1,15 +1,17 @@
 //! Settings › Sorting: what new tabs show, the folders' own views, and the details columns.
 
 use std::borrow::Cow;
+use std::cell::Cell;
+use std::rc::Rc;
 
-use gpui::{AnyElement, App, ClickEvent, Context, SharedString, div, prelude::*};
+use gpui::{AnyElement, App, ClickEvent, Context, SharedString, Window, div, prelude::*, svg};
 use rust_i18n::t;
 
 use super::rows::{Ui, card, choice, regroup, set, switch, text_button, wrapping_card};
 use super::{Page, SettingsPanel};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::explorer::ViewMode;
+use crate::explorer::{IconSize, ViewMode};
 use crate::keynav::KeyStop as _;
 use crate::settings::{FolderOrder, Settings, SortBy};
 use crate::theme;
@@ -19,7 +21,7 @@ use crate::theme;
     reason = "the page's cards, in the order shown"
 )]
 pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElement> {
-    let Page { s, ui, .. } = *p;
+    let Page { s, ui, panel, .. } = *p;
     let sorting = vec![
         wrapping_card(
             "columns-card",
@@ -73,6 +75,12 @@ pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElem
                 |st, v| st.default_view = v,
                 ui,
             ),
+        ),
+        card(
+            Icon::ViewGrid,
+            t!("view.icon_size"),
+            Some(t!("settings.default_icon_size_desc")),
+            icon_size_slider(s.default_icon_size, Rc::clone(&panel.icon_size_drag)),
         ),
         card(
             Icon::Sort,
@@ -157,9 +165,9 @@ pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElem
     regroup(
         sorting,
         &[
-            (Some(t!("settings.group_new_tabs")), &[3, 4, 5, 6, 9]),
-            (Some(t!("settings.group_folder_views")), &[10]),
-            (Some(t!("settings.group_details")), &[0, 1, 2, 7, 8]),
+            (Some(t!("settings.group_new_tabs")), &[3, 4, 5, 6, 7, 10]),
+            (Some(t!("settings.group_folder_views")), &[11]),
+            (Some(t!("settings.group_details")), &[0, 1, 2, 8, 9]),
         ],
     )
 }
@@ -210,6 +218,78 @@ fn then_by_options(first: SortBy) -> Vec<(Option<SortBy>, Cow<'static, str>)> {
                 .map(|(by, label)| (Some(by), label)),
         )
         .collect()
+}
+
+/// The default icon size: the slider of the view options flyout, between a small and a large grid
+/// glyph, after the size it is at. The setting (and the tabs following it) changes while dragging.
+fn icon_size_slider(size: IconSize, dragging: Rc<Cell<bool>>) -> AnyElement {
+    let track = crate::slider::slider(
+        size.fraction(),
+        dragging,
+        Rc::new(|fraction: f32, _: &mut Window, cx: &mut App| {
+            set_default_icon_size(IconSize::from_fraction(fraction), cx);
+        }),
+    )
+    .w(theme::scaled_px(200.));
+    let glyph = |edge: gpui::Pixels| {
+        svg()
+            .path(Icon::ViewGrid.path())
+            .size(edge)
+            .flex_none()
+            .text_color(theme::text_subtle())
+    };
+    let label = size.label().into_owned();
+    // A tab stop of its own: Left and Right move through the Ctrl+wheel stops, Home and End to
+    // either end, as a Windows slider (#322).
+    div()
+        .id("default-icon-size")
+        .debug_selector(|| "default-icon-size".to_owned())
+        .a11y(gpui::Role::Slider, t!("view.icon_size").into_owned())
+        .when(crate::a11y::active(), |d| d.aria_value(label.clone()))
+        .key_stop()
+        .rounded(theme::r_8())
+        .on_key_down(move |event: &gpui::KeyDownEvent, _, cx| {
+            if event.keystroke.modifiers.modified() {
+                return;
+            }
+            let to = match event.keystroke.key.as_str() {
+                "left" | "down" => size.smaller(),
+                "right" | "up" => size.larger(),
+                "home" => Some(IconSize::SMALL),
+                "end" => Some(IconSize::LARGEST),
+                _ => return,
+            };
+            cx.stop_propagation();
+            if let Some(to) = to {
+                set_default_icon_size(to, cx);
+            }
+        })
+        .flex()
+        .items_center()
+        .gap(theme::s_8())
+        .child(
+            div()
+                .min_w(theme::scaled_px(72.))
+                .text_right()
+                .text_size(theme::fs_12())
+                .text_color(theme::text_muted())
+                .child(label),
+        )
+        .child(glyph(theme::icon_sm()))
+        .child(track)
+        .child(glyph(theme::icon()))
+        .into_any_element()
+}
+
+fn set_default_icon_size(size: IconSize, cx: &mut App) {
+    if crate::settings::SettingsStore::global(cx)
+        .read(cx)
+        .settings
+        .default_icon_size
+        != size
+    {
+        set(cx, |st| st.default_icon_size = size);
+    }
 }
 
 /// The "Folders" dropdown's options (#499): before files (File Explorer), always first, mixed.
