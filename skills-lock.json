@@ -1,72 +1,79 @@
 {
   "skills": {
     "mreq-apply": {
-      "commit": "cfead4f3f7a575a16fe25a77d18426e3e890cfba",
+      "commit": "d066bb9c0546a5eaad30e0c01737c71994f7edc4",
       "computedHash": "d8e87ff6c2c135edf81fc7744d87c8af9148ec40da6105a2ef5839e41cec0e7c",
       "skillPath": "skills/mreq-apply/SKILL.md",
       "source": "seanmars/mreq",
       "sourceType": "github"
     },
     "mreq-close": {
-      "commit": "cfead4f3f7a575a16fe25a77d18426e3e890cfba",
+      "commit": "d066bb9c0546a5eaad30e0c01737c71994f7edc4",
       "computedHash": "44fa69cbe4a9891684553573ba8d01d3b89756d124700474afaed1bce748da37",
       "skillPath": "skills/mreq-close/SKILL.md",
       "source": "seanmars/mreq",
       "sourceType": "github"
     },
     "mreq-define": {
-      "commit": "cfead4f3f7a575a16fe25a77d18426e3e890cfba",
+      "commit": "d066bb9c0546a5eaad30e0c01737c71994f7edc4",
       "computedHash": "8c0dbf28a6729161675a414b95fc6e7efa66c4c4a3e237e049003c44d8b2eccd",
       "skillPath": "skills/mreq-define/SKILL.md",
       "source": "seanmars/mreq",
       "sourceType": "github"
     },
     "mreq-govern": {
-      "commit": "cfead4f3f7a575a16fe25a77d18426e3e890cfba",
+      "commit": "d066bb9c0546a5eaad30e0c01737c71994f7edc4",
       "computedHash": "342b07444d82ca09c14eabe15efd8a0c13f257955e43945cc35fc2b4a77cfb62",
       "skillPath": "skills/mreq-govern/SKILL.md",
       "source": "seanmars/mreq",
       "sourceType": "github"
     },
     "mreq-graph": {
-      "commit": "cfead4f3f7a575a16fe25a77d18426e3e890cfba",
+      "commit": "d066bb9c0546a5eaad30e0c01737c71994f7edc4",
       "computedHash": "58160d7eac073a274b8624f9f8e3ddfc0c6dc8d283fe7a0b3bb3a63a133ec52c",
       "skillPath": "skills/mreq-graph/SKILL.md",
       "source": "seanmars/mreq",
       "sourceType": "github"
     },
     "mreq-grill": {
-      "commit": "cfead4f3f7a575a16fe25a77d18426e3e890cfba",
+      "commit": "d066bb9c0546a5eaad30e0c01737c71994f7edc4",
       "computedHash": "e993d6d913fc0c587d0a42d93d32737beafe99daed361bb2326acc19ae9b9b00",
       "skillPath": "skills/mreq-grill/SKILL.md",
       "source": "seanmars/mreq",
       "sourceType": "github"
     },
     "mreq-how": {
-      "commit": "cfead4f3f7a575a16fe25a77d18426e3e890cfba",
+      "commit": "d066bb9c0546a5eaad30e0c01737c71994f7edc4",
       "computedHash": "670d52b5dd02c57873acd2f1f59e79efc76662a8d7e1123b1fa7fce844223dd4",
       "skillPath": "skills/mreq-how/SKILL.md",
       "source": "seanmars/mreq",
       "sourceType": "github"
     },
     "mreq-pro": {
-      "commit": "cfead4f3f7a575a16fe25a77d18426e3e890cfba",
+      "commit": "d066bb9c0546a5eaad30e0c01737c71994f7edc4",
       "computedHash": "fd195e7ba60fb309cdfc6b55be2f132630115644b4ec257da9b7e50656681158",
       "skillPath": "skills/mreq-pro/SKILL.md",
       "source": "seanmars/mreq",
       "sourceType": "github"
     },
     "mreq-setting": {
-      "commit": "cfead4f3f7a575a16fe25a77d18426e3e890cfba",
+      "commit": "d066bb9c0546a5eaad30e0c01737c71994f7edc4",
       "computedHash": "e5e8319f32cfcb37603246e57b794cc64fb0ab311e9a2d6d908358137bbaa653",
       "skillPath": "skills/mreq-setting/SKILL.md",
       "source": "seanmars/mreq",
       "sourceType": "github"
     },
     "mreq-terms": {
-      "commit": "cfead4f3f7a575a16fe25a77d18426e3e890cfba",
+      "commit": "d066bb9c0546a5eaad30e0c01737c71994f7edc4",
       "computedHash": "76db014c481bde0a8f7c83d286d56e752c65c81c29fe7c471c4b8962279195ef",
       "skillPath": "skills/mreq-terms/SKILL.md",
+      "source": "seanmars/mreq",
+      "sourceType": "github"
+    },
+    "receiving-code-review": {
+      "commit": "d066bb9c0546a5eaad30e0c01737c71994f7edc4",
+      "computedHash": "88b162baa8dee979ce66a6fbf8142952001eb4bbed61332d39707855bc74ae07",
+      "skillPath": "skills/receiving-code-review/SKILL.md",
       "source": "seanmars/mreq",
       "sourceType": "github"
     }
