@@ -58,6 +58,16 @@ pub(crate) struct IconZoom {
     wheel: f32,
 }
 
+impl IconZoom {
+    /// Starts at `size`.
+    pub(crate) fn at(size: IconSize) -> Self {
+        Self {
+            size,
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for IconSize {
     /// The size the Icons view always had; what new folders get.
     fn default() -> Self {
@@ -171,12 +181,12 @@ impl IconSize {
     }
 
     /// One wheel notch up (or Right on the view options slider): the next ladder stop above.
-    pub(super) fn larger(self) -> Option<Self> {
+    pub(crate) fn larger(self) -> Option<Self> {
         Self::LADDER.into_iter().find(|s| *s > self)
     }
 
     /// One wheel notch down (or Left on the slider): the next ladder stop below.
-    pub(super) fn smaller(self) -> Option<Self> {
+    pub(crate) fn smaller(self) -> Option<Self> {
         Self::LADDER.into_iter().rev().find(|s| *s < self)
     }
 }

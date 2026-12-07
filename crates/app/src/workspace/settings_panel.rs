@@ -185,6 +185,8 @@ pub(crate) struct SettingsPanel {
     backdrop: Option<appearance::BackdropThumb>,
     /// Whether the opacity slider is being dragged.
     slider_drag: Rc<Cell<bool>>,
+    /// Whether the default icon size slider is being dragged.
+    icon_size_drag: Rc<Cell<bool>>,
     /// "Remove Fylix from this PC" confirmation, when open.
     #[cfg(windows)]
     pub(super) uninstall: Option<super::uninstall_page::UninstallAsk>,
@@ -740,6 +742,7 @@ impl SettingsPanel {
             dropdown_window,
             backdrop: None,
             slider_drag: Rc::default(),
+            icon_size_drag: Rc::default(),
             #[cfg(windows)]
             uninstall: None,
             #[cfg(windows)]

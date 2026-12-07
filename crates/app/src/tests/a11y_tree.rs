@@ -980,6 +980,34 @@ fn settings_work_from_the_keyboard(cx: &mut TestAppContext) {
     );
 }
 
+/// The default icon size is a slider after the default view: the arrows step through the
+/// Ctrl+wheel stops, Home and End go to either end, and a screen reader reads the size.
+#[gpui::test]
+fn default_icon_size_slider_follows_the_keys(cx: &mut TestAppContext) {
+    use crate::explorer::IconSize;
+    let (_ws, cx) = window(cx);
+    settings_at(cx, 1);
+    cx.simulate_keystrokes("down tab tab");
+    assert_eq!(focus_desc(&tree(cx)).as_deref(), Some("Slider Icon size"));
+    cx.simulate_keystrokes("end");
+    assert_eq!(settings_now(cx).default_icon_size, IconSize::LARGEST);
+    cx.simulate_keystrokes("right");
+    assert_eq!(
+        settings_now(cx).default_icon_size,
+        IconSize::LARGEST,
+        "Right stops at the largest"
+    );
+    cx.simulate_keystrokes("left");
+    assert_eq!(settings_now(cx).default_icon_size, IconSize::LADDER[10]);
+    cx.simulate_keystrokes("home");
+    assert_eq!(settings_now(cx).default_icon_size, IconSize::SMALL);
+    assert_eq!(
+        named_as(&tree(cx), "Slider", "Icon size")["aria"]["value"],
+        Value::String(IconSize::SMALL.label().into_owned()),
+        "the size is read as it"
+    );
+}
+
 /// A closed dropdown changes its value with the arrows, Home and End, as a Windows combo box
 /// does, and Alt+Down opens the list (#322).
 #[gpui::test]

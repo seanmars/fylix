@@ -33,15 +33,17 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// window already opens its folder the remembered way. A slow `%APPDATA%` doesn't hold up the
 /// window: the views are applied once they arrive.
 const STARTUP_WAIT: Duration = Duration::from_millis(60);
-/// Written into the file so a later format can tell old files apart.
-const FILE_VERSION: u32 = 1;
+/// Written into the file so a later format can tell old files apart. Version 1 stored every
+/// folder's icon size, the default included; version 2 leaves out a size equal to the default.
+const FILE_VERSION: u32 = 2;
 
 /// What is remembered for one folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FolderView {
     pub(crate) view: ViewMode,
     /// Icon size, also kept while the folder shows another view (Ctrl+Shift+2 goes back to it).
-    pub(crate) icons: IconSize,
+    /// `None`: the size was the default in Settings, so the folder follows that default.
+    pub(crate) icons: Option<IconSize>,
     pub(crate) column: SortColumn,
     pub(crate) ascending: bool,
     /// Further sort keys (Shift+click in the header).
@@ -103,10 +105,14 @@ pub(crate) enum FolderViewsError {
 struct StoredFolder {
     path: PathBuf,
     view: ViewMode,
-    /// Missing in files from before icon sizes, or unknown: large icons, as it always was. Explorer's
-    /// four sizes are stored by name, sizes in between (the slider) as pixels.
-    #[serde(default, deserialize_with = "lenient_icon_size")]
-    icons: IconSize,
+    /// Missing (the default size, or a file from before icon sizes) or unknown: the default in
+    /// Settings. Explorer's four sizes are stored by name, sizes in between (the slider) as pixels.
+    #[serde(
+        default,
+        deserialize_with = "lenient_icon_size",
+        skip_serializing_if = "Option::is_none"
+    )]
+    icons: Option<IconSize>,
     sort_by: SortBy,
     #[serde(default)]
     descending: bool,
@@ -158,7 +164,7 @@ fn then_keys(primary: SortColumn, stored: &[StoredKey]) -> [Option<SortKey>; MAX
 
 /// An unknown icon size (edited by hand, or from a newer Fylix) falls back to the default rather
 /// than dropping the folder.
-fn lenient_icon_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<IconSize, D::Error> {
+fn lenient_icon_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<IconSize>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
@@ -226,7 +232,6 @@ impl FolderViews {
     }
 
     /// The remembered view for `path`, without counting it as a use.
-    #[cfg(test)]
     pub(crate) fn peek(&self, path: &Path) -> Option<FolderView> {
         self.slots.get(&folder_key(path)).map(|s| s.view)
     }
@@ -327,7 +332,7 @@ fn parse(bytes: &[u8], path: &Path) -> Result<Vec<StoredFolder>, FolderViewsErro
             path: path.to_path_buf(),
             source,
         })?;
-    let folders = value
+    let mut folders: Vec<StoredFolder> = value
         .get("folders")
         .and_then(serde_json::Value::as_array)
         .map_or_default(|list| {
@@ -335,7 +340,21 @@ fn parse(bytes: &[u8], path: &Path) -> Result<Vec<StoredFolder>, FolderViewsErro
                 .filter_map(|v| serde_json::from_value(v.clone()).ok())
                 .collect()
         });
+    let version = value.get("version").and_then(serde_json::Value::as_u64);
+    if version.is_none_or(|v| v < 2) {
+        forget_old_default_sizes(&mut folders);
+    }
     Ok(folders)
+}
+
+/// Before version 2, a folder whose size was never changed was stored with large icons, the only
+/// default there was. Those folders follow the default in Settings now.
+fn forget_old_default_sizes(folders: &mut [StoredFolder]) {
+    for folder in folders {
+        if folder.icons == Some(IconSize::LARGE) {
+            folder.icons = None;
+        }
+    }
 }
 
 /// Read the file; a missing file is simply an empty memory (first run).
@@ -474,7 +493,6 @@ impl FolderViewStore {
     }
 
     /// The remembered view for `path` without touching the order.
-    #[cfg(test)]
     pub(crate) fn peek(&self, path: &Path) -> Option<FolderView> {
         self.views.peek(path)
     }
@@ -541,7 +559,7 @@ mod tests {
     fn fv(view: ViewMode, column: SortColumn, ascending: bool) -> FolderView {
         FolderView {
             view,
-            icons: IconSize::default(),
+            icons: None,
             column,
             ascending,
             then: [None; MAX_SORT_KEYS - 1],
@@ -731,46 +749,54 @@ mod tests {
         assert!(parse(b"{}", path).unwrap().is_empty());
     }
 
-    /// The icon size round-trips; old files without it and unknown sizes get large icons.
+    /// The icon size round-trips; a default size, a missing one and an unknown one follow the
+    /// default in Settings.
     #[test]
-    fn icon_sizes_are_kept_and_old_files_get_large() {
+    fn icon_sizes_are_kept_and_missing_ones_follow_the_default() {
         let mut views = FolderViews::default();
         let small = FolderView {
-            icons: IconSize::SMALL,
+            icons: Some(IconSize::SMALL),
             ..icons()
         };
         views.insert(Path::new(r"C:\pics"), small);
+        views.insert(Path::new(r"C:\plain"), icons());
         let json = serde_json::to_vec(&views.to_file()).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&json)
+                .matches(r#""icons":"#)
+                .count(),
+            1,
+            "a default size is left out"
+        );
         let path = Path::new("folder_views.json");
         let mut back = FolderViews::from_folders(parse(&json, path).unwrap(), MAX_FOLDERS);
         assert_eq!(back.get(Path::new(r"C:\pics")), Some(small));
-        let old = br#"{"version": 1, "folders": [
+        assert_eq!(back.get(Path::new(r"C:\plain")), Some(icons()));
+        let odd = br#"{"version": 2, "folders": [
             {"path": "C:\\a", "view": "icons", "sort_by": "name"},
             {"path": "C:\\b", "view": "icons", "icons": "gigantic", "sort_by": "name"},
             {"path": "C:\\c", "view": "icons", "icons": "extra_large", "sort_by": "name"},
-            {"path": "C:\\d", "view": "icons", "icons": 132, "sort_by": "name"}
+            {"path": "C:\\d", "view": "icons", "icons": 132, "sort_by": "name"},
+            {"path": "C:\\e", "view": "icons", "icons": "large", "sort_by": "name"}
         ]}"#;
-        let mut views = FolderViews::from_folders(parse(old, path).unwrap(), MAX_FOLDERS);
+        let mut views = FolderViews::from_folders(parse(odd, path).unwrap(), MAX_FOLDERS);
+        let size = |views: &mut FolderViews, p: &str| views.get(Path::new(p)).map(|v| v.icons);
+        assert_eq!(size(&mut views, r"C:\a"), Some(None));
+        assert_eq!(size(&mut views, r"C:\b"), Some(None), "unknown");
+        assert_eq!(size(&mut views, r"C:\c"), Some(Some(IconSize::EXTRA_LARGE)));
         assert_eq!(
-            views.get(Path::new(r"C:\a")).map(|v| v.icons),
-            Some(IconSize::LARGE)
-        );
-        assert_eq!(
-            views.get(Path::new(r"C:\b")).map(|v| v.icons),
-            Some(IconSize::LARGE)
-        );
-        assert_eq!(
-            views.get(Path::new(r"C:\c")).map(|v| v.icons),
-            Some(IconSize::EXTRA_LARGE)
-        );
-        assert_eq!(
-            views.get(Path::new(r"C:\d")).map(|v| v.icons),
-            Some(IconSize::from_px(132.)),
+            size(&mut views, r"C:\d"),
+            Some(Some(IconSize::from_px(132.))),
             "a slider size in between"
+        );
+        assert_eq!(
+            size(&mut views, r"C:\e"),
+            Some(Some(IconSize::LARGE)),
+            "picked while the default was another size"
         );
         // A size in between round-trips too.
         let between = FolderView {
-            icons: IconSize::from_px(132.),
+            icons: Some(IconSize::from_px(132.)),
             ..icons()
         };
         let mut views = FolderViews::default();
@@ -779,6 +805,33 @@ mod tests {
         assert!(String::from_utf8_lossy(&json).contains(r#""icons":132"#));
         let mut back = FolderViews::from_folders(parse(&json, path).unwrap(), MAX_FOLDERS);
         assert_eq!(back.get(Path::new(r"C:\pics")), Some(between));
+    }
+
+    /// Version 1 stored large icons for every folder whose size was never changed: those follow
+    /// the default now, other sizes stay.
+    #[test]
+    fn version_1_large_icons_follow_the_default() {
+        let path = Path::new("folder_views.json");
+        for header in [r#""version": 1,"#, ""] {
+            let old = format!(
+                r#"{{{header} "folders": [
+                    {{"path": "C:\\a", "view": "icons", "icons": "large", "sort_by": "name"}},
+                    {{"path": "C:\\b", "view": "icons", "icons": "small", "sort_by": "name"}}
+                ]}}"#
+            );
+            let mut views =
+                FolderViews::from_folders(parse(old.as_bytes(), path).unwrap(), MAX_FOLDERS);
+            assert_eq!(
+                views.get(Path::new(r"C:\a")).map(|v| v.icons),
+                Some(None),
+                "{header}"
+            );
+            assert_eq!(
+                views.get(Path::new(r"C:\b")).map(|v| v.icons),
+                Some(Some(IconSize::SMALL)),
+                "{header}"
+            );
+        }
     }
 
     /// Recorded before the file finished loading: kept, and newer than what was on disk.

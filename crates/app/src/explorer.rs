@@ -1127,7 +1127,7 @@ impl Explorer {
             .is_some_and(|b| b.mode() == crate::bench::BenchMode::ScrollGrid);
         let defaults = {
             let s = &settings.read(cx).settings;
-            (s.default_sort(), s.default_view)
+            (s.default_sort(), s.default_view, s.default_icon_size)
         };
 
         let mut this = Self {
@@ -1186,7 +1186,11 @@ impl Explorer {
             } else {
                 defaults.1
             },
-            icons: icons::IconZoom::default(),
+            icons: icons::IconZoom::at(if grid_bench {
+                IconSize::LARGE
+            } else {
+                defaults.2
+            }),
             view_options: viewopts::ViewOptions::new(),
             sort_options: sortopts::SortOptions::new(),
             tree: tree::Tree::new(settings.read(cx).settings.details_tree),
@@ -1334,8 +1338,12 @@ impl Explorer {
         // defaults follow and tabs changed by hand keep theirs.
         // Folder placement always follows the setting.
         let policy = self.folder_view_settings(settings.remember_folder_views);
-        let defaults = (settings.default_sort(), settings.default_view);
-        if let Some((old_sort, old_view)) = self.folder_view.new_defaults(defaults) {
+        let defaults = (
+            settings.default_sort(),
+            settings.default_view,
+            settings.default_icon_size,
+        );
+        if let Some((old_sort, old_view, old_icons)) = self.folder_view.new_defaults(defaults) {
             use folder_view::DefaultsPolicy;
             let follow_sort = match policy {
                 DefaultsPolicy::Follow => true,
@@ -1355,6 +1363,14 @@ impl Explorer {
             }
             if follow_view && defaults.1 != self.view_mode {
                 self.set_view_mode(defaults.1, cx);
+            }
+            let follow_icons = match policy {
+                DefaultsPolicy::Follow | DefaultsPolicy::KeepSort => true,
+                DefaultsPolicy::FollowUnchanged => self.icons.size == old_icons,
+                DefaultsPolicy::Keep => self.own_icon_size(cx).is_none(),
+            };
+            if follow_icons {
+                self.set_icon_size(defaults.2);
             }
         }
         let show_hidden = settings.show_hidden;
