@@ -61,8 +61,7 @@ pub fn read(fs: &dyn Fs, dir: &Path) -> Option<Info> {
     };
     let head = text(&git_dir.join("HEAD"), MAX_HEAD).and_then(|t| parse_head(&t));
     let common = text(&git_dir.join("commondir"), MAX_HEAD)
-        .map(|t| resolve(&git_dir, t.trim()))
-        .unwrap_or_else(|| git_dir.clone());
+        .map_or_else(|| git_dir.clone(), |t| resolve(&git_dir, t.trim()));
     let config = text(&common.join("config"), MAX_CONFIG).map_or_default(|t| parse_config(&t));
     let remotes: Vec<Remote> = config
         .iter()
