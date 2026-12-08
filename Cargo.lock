@@ -2311,7 +2311,7 @@ dependencies = [
 
 [[package]]
 name = "fylix-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "accesskit",
  "embed-resource",
@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "fylix-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aho-corasick",
  "crc32fast",
@@ -2382,7 +2382,7 @@ dependencies = [
 
 [[package]]
 name = "fylix-formats"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jiff",
  "log",
@@ -2394,7 +2394,7 @@ dependencies = [
 
 [[package]]
 name = "fylix-indexd"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "env_logger",
  "flume",
@@ -2408,11 +2408,11 @@ dependencies = [
 
 [[package]]
 name = "fylix-notes"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "fylix-platform"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "flume",
  "fylix-core",
@@ -2432,7 +2432,7 @@ dependencies = [
 
 [[package]]
 name = "fylix-remote"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "flume",
@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "fylix-ui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fylix-core",
  "gpui-pre",
@@ -2479,14 +2479,14 @@ dependencies = [
 
 [[package]]
 name = "genfiles"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "image",
 ]
 
 [[package]]
 name = "genicon"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ico",
  "resvg 0.50.0",
@@ -8552,7 +8552,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
