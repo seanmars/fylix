@@ -6854,6 +6854,54 @@ props.attributes:
   es: Atributos y seguridad
   pt-BR: Atributos e segurança
   ja: 属性とセキュリティ
+props.git:
+  en: Git
+  zh-TW: Git
+  zh-CN: Git
+  de: Git
+  es: Git
+  pt-BR: Git
+  ja: Git
+props.git_branch:
+  en: Branch
+  zh-TW: 分支
+  zh-CN: 分支
+  de: Branch
+  es: Rama
+  pt-BR: Branch
+  ja: ブランチ
+props.git_detached:
+  en: "Detached at %{commit}"
+  zh-TW: "分離的 HEAD（%{commit}）"
+  zh-CN: "分离的 HEAD（%{commit}）"
+  de: "Losgelöst bei %{commit}"
+  es: "Separado en %{commit}"
+  pt-BR: "Desanexado em %{commit}"
+  ja: "切り離された HEAD（%{commit}）"
+props.git_upstream:
+  en: Upstream
+  zh-TW: 上游分支
+  zh-CN: 上游分支
+  de: Upstream
+  es: Rama remota
+  pt-BR: Upstream
+  ja: 上流ブランチ
+props.git_remote:
+  en: Remote
+  zh-TW: 遠端
+  zh-CN: 远程
+  de: Remote
+  es: Remoto
+  pt-BR: Remoto
+  ja: リモート
+props.git_no_remote:
+  en: None
+  zh-TW: 無
+  zh-CN: 无
+  de: Keines
+  es: Ninguno
+  pt-BR: Nenhum
+  ja: なし
 props.apply_inside:
   en: Apply to items inside
   zh-TW: 套用到內含項目

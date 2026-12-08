@@ -74,6 +74,8 @@ icons![
     LinkBadgeFill => "link-badge-fill",
     LinkBadgeFrame => "link-badge-frame",
     LinkBadgeArrow => "link-badge-arrow",
+    // Git: the mark on a repository's folder, and the Properties card's icon
+    GitBranch => "git-branch",
     // The play mark on a video's thumbnail in the icons view (#481)
     PlayBadge => "play-badge",
     // Quick Look's video controls (#37); play is the badge's mark

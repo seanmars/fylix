@@ -3,8 +3,8 @@
 //! One scrolling page in a window of its own (several can be open), built like the main window:
 //! the same material and title bar, cards like the settings page. From the top: what the item is
 //! (a picture or icon, the name, a line or two about it), quick actions, then cards for the
-//! general facts, the times, attributes and security, and, for folders, drives and several items,
-//! where the space goes. Everything applies the moment it is changed, nothing is written that the
+//! general facts, the times, attributes and security, for the folder of a Git repository its
+//! branch and remotes, and, for folders, drives and several items, where the space goes. Everything applies the moment it is changed, nothing is written that the
 //! user did not change, and a failure shows under the thing that failed. The pages only Windows
 //! has (security, sharing, previous versions, ...) are one button away.
 //!
@@ -126,6 +126,8 @@ struct Loaded {
     /// The file came from the internet (`Zone.Identifier`).
     blocked: bool,
     places: Vec<Place>,
+    /// The Git repository the folder is the root of.
+    git: Option<fylix_core::git::Info>,
 }
 
 /// Where counting a folder stands.

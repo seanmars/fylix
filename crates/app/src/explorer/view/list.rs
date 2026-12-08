@@ -512,14 +512,16 @@ impl Explorer {
                             .child(self.tree_lead(
                                 ix,
                                 entry,
-                                listed_visual(
-                                    shares,
-                                    entry,
-                                    image,
-                                    theme::icon(),
-                                    theme::icon(),
-                                    self.measured.ui_scale,
-                                ),
+                                self.git_folder(entry, theme::icon()).unwrap_or_else(|| {
+                                    listed_visual(
+                                        shares,
+                                        entry,
+                                        image,
+                                        theme::icon(),
+                                        theme::icon(),
+                                        self.measured.ui_scale,
+                                    )
+                                }),
                                 cx,
                             ))
                             .child(self.name_column(
@@ -761,13 +763,17 @@ impl Explorer {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(listed_visual(
-                                        shares,
-                                        entry,
-                                        image,
-                                        tile.image,
-                                        tile.icon,
-                                        self.measured.ui_scale,
+                                    .child(self.git_folder(entry, tile.icon).unwrap_or_else(
+                                        || {
+                                            listed_visual(
+                                                shares,
+                                                entry,
+                                                image,
+                                                tile.image,
+                                                tile.icon,
+                                                self.measured.ui_scale,
+                                            )
+                                        },
                                     ))
                                     .children(play),
                             )

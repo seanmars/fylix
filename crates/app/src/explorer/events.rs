@@ -163,6 +163,9 @@ impl Explorer {
             AppEvent::LinkTargets { generation, found } => {
                 self.handle_link_targets(generation, found, cx);
             }
+            AppEvent::GitRoots { generation, found } => {
+                self.handle_git_roots(generation, found, cx);
+            }
             AppEvent::ShellMenu(event) => self.handle_shell_menu_event(event, cx),
             AppEvent::Tree { node, rel, event } => self.handle_tree_io(node, &rel, event, cx),
         }

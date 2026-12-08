@@ -87,6 +87,11 @@ pub(super) fn read_items(
     } else {
         Vec::new()
     };
+    // Two small files of the repository are read (`fylix_core::git`); a cloud folder that is not
+    // on this device is left alone.
+    let git = single
+        .filter(|r| r.entry.is_dir_like() && !r.entry.is_cloud_placeholder())
+        .and_then(|r| fylix_core::git::read(services.fs.as_ref(), &r.path));
     Loaded {
         rows,
         unreadable,
@@ -100,6 +105,7 @@ pub(super) fn read_items(
         photo,
         blocked,
         places,
+        git,
     }
 }
 

@@ -42,6 +42,7 @@ mod filters;
 mod fold;
 mod folder_view;
 mod frame;
+mod git_roots;
 pub(crate) mod groups;
 mod icons;
 mod layout;
@@ -113,9 +114,9 @@ pub(crate) use ops::{
 #[cfg(test)]
 pub(crate) use ops::{changes_share_list, typing_problem};
 pub(crate) use view::buttons::{caption_buttons, ghost_button, ghost_button_signal};
-pub(crate) use view::cells::kind_icon;
 #[cfg(test)]
 pub(crate) use view::cells::{date_cell, location_box};
+pub(crate) use view::cells::{git_folder_icon, kind_icon};
 pub(crate) use view::toasts::error_toast_keyed;
 
 use crate::bench::Bench;
@@ -407,6 +408,11 @@ pub(crate) enum AppEvent {
     LinkTargets {
         generation: Gen,
         found: Vec<(Arc<str>, Option<PathBuf>)>,
+    },
+    /// Which of these folders in the folder listed as `generation` are Git repositories.
+    GitRoots {
+        generation: Gen,
+        found: Vec<(Arc<str>, bool)>,
     },
     /// Path bar: folders for a breadcrumb dropdown or autocomplete.
     PathFolders {
@@ -777,6 +783,8 @@ pub(crate) struct Explorer {
     pub(crate) localized: localized_names::LocalizedNames,
     /// The Details view's divider drag and link targets (`details.rs` keeps them).
     details: details::DetailsView,
+    /// The folders here that are Git repositories (`git_roots.rs` keeps them).
+    git_roots: git_roots::GitRoots,
     /// The column view's parent column and divider drag (`columns.rs` keeps them).
     column_view: columns::ColumnView,
     /// A drop whose menu is still open (Alt, or a right drag).
@@ -1151,6 +1159,7 @@ impl Explorer {
             display: DisplayPrefs::new(&settings.read(cx).settings),
             localized: localized_names::LocalizedNames::default(),
             details: details::DetailsView::new(),
+            git_roots: git_roots::GitRoots::default(),
             column_view: columns::ColumnView::new(),
             pending_drop: None,
             right_press: None,

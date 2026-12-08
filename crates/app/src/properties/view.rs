@@ -71,6 +71,9 @@ impl Properties {
                 .size(px(56.))
                 .text_color(theme::text_muted())
                 .into_any_element(),
+            (None, Some(_)) if loaded.is_some_and(|l| l.git.is_some()) => {
+                crate::explorer::git_folder_icon(px(60.))
+            }
             (None, Some(row)) => kind_icon(file_kind(&row.entry), px(60.)),
             (None, None) => kind_icon(
                 if !self.rows().is_empty() && self.rows().iter().all(|r| r.entry.is_dir_like()) {
@@ -370,6 +373,7 @@ impl Render for Properties {
             let (hero, hero_h) = self.hero(cx);
             estimate += hero_h + EST_GAP;
             let mut left: Vec<(AnyElement, f32)> = vec![self.general_card(cx)];
+            left.extend(self.git_card(cx));
             let mut right: Vec<(AnyElement, f32)> = Vec::new();
             right.extend(self.time_card());
             // A drive has no attributes to set here.

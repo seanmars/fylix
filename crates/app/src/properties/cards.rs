@@ -337,6 +337,86 @@ impl Properties {
         card(Icon::Info, t!("props.general").into_owned(), rows)
     }
 
+    /// The Git card of a repository's folder: the branch checked out, the branch it follows and
+    /// the remotes. A remote with a web address is a link to its page.
+    pub(super) fn git_card(&self, cx: &mut Context<Self>) -> Option<(AnyElement, f32)> {
+        use fylix_core::git::Head;
+        let git = self.loaded.as_ref()?.git.as_ref()?;
+        let mut rows = Vec::new();
+        if let Some(head) = git.head.as_ref() {
+            let text = match head {
+                Head::Branch(branch) => branch.clone(),
+                Head::Detached(commit) => t!("props.git_detached", commit = commit).into_owned(),
+            };
+            rows.push(field(
+                t!("props.git_branch").into_owned(),
+                text_value("props-git-branch", text),
+                ROW_H,
+            ));
+        }
+        if let Some(upstream) = git.upstream.as_ref() {
+            rows.push(field(
+                t!("props.git_upstream").into_owned(),
+                text_value("props-git-upstream", upstream.clone()),
+                ROW_H,
+            ));
+        }
+        if git.remotes.is_empty() {
+            rows.push(field(
+                t!("props.git_remote").into_owned(),
+                text_value(
+                    "props-git-no-remote",
+                    t!("props.git_no_remote").into_owned(),
+                ),
+                ROW_H,
+            ));
+        }
+        for (ix, remote) in git.remotes.iter().enumerate() {
+            let shown: SharedString = remote.url.clone().into();
+            let address = div()
+                .id(("props-git-remote", ix))
+                .debug_selector(move || format!("props-git-remote-{ix}"))
+                .min_w_0()
+                .text_size(theme::fs_13());
+            let address: AnyElement = match remote.web.clone() {
+                Some(web) => address
+                    .a11y_row_button(shown.clone())
+                    .key_stop()
+                    .cursor_pointer()
+                    .text_color(theme::signal())
+                    .hover(gpui::Styled::underline)
+                    .child(shown)
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        crate::workspace::update_page::open_url(&web, cx);
+                    }))
+                    .into_any_element(),
+                None => address
+                    .a11y_row_text(shown.clone())
+                    .text_color(theme::text())
+                    .child(shown)
+                    .into_any_element(),
+            };
+            let value = div()
+                .flex()
+                .flex_col()
+                .gap(theme::s_2())
+                .child(
+                    div()
+                        .text_size(theme::fs_12())
+                        .text_color(theme::text_muted())
+                        .child(remote.name.clone()),
+                )
+                .child(address)
+                .into_any_element();
+            rows.push(field(
+                t!("props.git_remote").into_owned(),
+                value,
+                ROW_H + 18.,
+            ));
+        }
+        Some(card(Icon::GitBranch, t!("props.git").into_owned(), rows))
+    }
+
     fn drive_rows(drive: &Drive) -> Vec<CardRow> {
         let used = drive.total.saturating_sub(drive.free);
         let fraction = if drive.total == 0 {

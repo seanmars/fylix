@@ -397,6 +397,47 @@ pub(crate) fn kind_icon(kind: FileKind, size: Pixels) -> AnyElement {
         .into_any_element()
 }
 
+/// The folder of a Git repository: the folder's own shape in Git's color, with the branch mark
+/// printed on its front.
+pub(crate) fn git_folder_icon(size: Pixels) -> AnyElement {
+    let layer = |icon: Icon, color: gpui::Rgba| {
+        svg()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size(size)
+            .path(icon.path())
+            .text_color(color)
+    };
+    let (back, front, mark) = theme::git_folder_colors();
+    let base = div().relative().size(size).flex_none();
+    let base = if size <= small_icon() {
+        base.child(layer(Icon::FolderBack, back))
+            .child(layer(Icon::FolderFront, front))
+    } else {
+        let (deep, paper, lip) = theme::git_folder_depth_colors();
+        base.child(layer(Icon::FolderLgBack, deep))
+            .child(layer(Icon::FolderLgPaper, paper))
+            .child(layer(Icon::FolderLgFront, front))
+            .child(layer(Icon::FolderLgLip, lip))
+    };
+    // The mark is drawn around the middle of the 16-unit canvas; the front flap's middle is
+    // lower, at about (8, 10), and the mark is a little smaller than the flap is high.
+    base.child(
+        svg()
+            .absolute()
+            .left(size * ((8. - 8.2 * GIT_MARK_ZOOM) / 16.))
+            .top(size * ((10. - 8. * GIT_MARK_ZOOM) / 16.))
+            .size(size * GIT_MARK_ZOOM)
+            .path(Icon::GitBranch.path())
+            .text_color(mark),
+    )
+    .into_any_element()
+}
+
+/// The branch mark's scale on a Git repository's folder
+const GIT_MARK_ZOOM: f32 = 0.8;
+
 /// Icons at or below this size count as small (list, Ctrl+T, menus)
 fn small_icon() -> gpui::Pixels {
     crate::theme::scaled_px(20.)

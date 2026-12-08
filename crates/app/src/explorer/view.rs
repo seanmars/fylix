@@ -239,6 +239,7 @@ impl Explorer {
         self.sync_video(window, cx);
         self.sync_parent_column();
         self.sync_link_targets();
+        self.sync_git_roots();
         self.sync_folder_sizes(cx);
         self.sync_cloud_states(window, cx);
     }

@@ -110,6 +110,7 @@ pub mod folder_shortcut;
 pub mod format;
 pub mod frecency;
 pub mod fs;
+pub mod git;
 pub mod gzip;
 pub mod hash;
 pub mod history;
