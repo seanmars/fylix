@@ -573,7 +573,10 @@ fn the_recycle_bin_card_on_home_adds_and_removes_the_favorite(cx: &mut TestAppCo
     assert!(current(cx).recycle_pinned);
     refresh(cx);
     assert!(drawn(cx, "recycle-drop"));
-    assert!(drawn(cx, &card), "the card stays on Home once it is a favorite");
+    assert!(
+        drawn(cx, &card),
+        "the card stays on Home once it is a favorite"
+    );
 
     side_menus::right_click(cx, &card);
     assert_eq!(side_menus::drawn(cx), menu("sidebar.remove_favorite"));
