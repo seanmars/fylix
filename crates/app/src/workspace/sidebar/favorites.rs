@@ -471,16 +471,7 @@ impl Sidebar {
     /// Pinned-list row for the Recycle Bin. Click opens it here (Ctrl: new tab; middle click: a new tab behind).
     fn render_recycle_row(&self, _cx: &mut Context<Self>) -> AnyElement {
         let open = self.props.recycle_open;
-        let menu = vec![
-            (
-                t!("sidebar.open_in_new_tab").to_string().into(),
-                SidebarAction::OpenRecycleInNewTab,
-            ),
-            (
-                t!("sidebar.remove_favorite").to_string().into(),
-                SidebarAction::SetRecyclePinned(false),
-            ),
-        ];
+        let menu = recycle_menu(true);
         let row_menu = menu.clone();
         let row = div()
             .id("open-recycle")
@@ -567,6 +558,26 @@ pub(in crate::workspace) struct FavoriteRename {
     default: String,
     input: Entity<TextInput>,
     _subscriptions: [Subscription; 2],
+}
+
+/// The Recycle Bin's menu (its sidebar row, its card on Home): open it in a new tab, and take it
+/// off the favorites while `pinned` or add it to them.
+pub(in crate::workspace) fn recycle_menu(pinned: bool) -> Vec<super::SidebarRow> {
+    let favorite = if pinned {
+        t!("sidebar.remove_favorite")
+    } else {
+        t!("sidebar.add_favorite")
+    };
+    vec![
+        (
+            t!("sidebar.open_in_new_tab").to_string().into(),
+            SidebarAction::OpenRecycleInNewTab,
+        ),
+        (
+            favorite.to_string().into(),
+            SidebarAction::SetRecyclePinned(!pinned),
+        ),
+    ]
 }
 
 /// The favorites with their names and icons, in order: the sidebar's tiles and Home's cards

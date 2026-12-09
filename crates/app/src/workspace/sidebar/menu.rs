@@ -92,6 +92,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::OpenInNewTab(_) | A::OpenRecycleInNewTab => "open_tab",
         // "Add" and "Remove" are one row with two texts, and each has its own letter.
         A::TogglePin(_) if label != t!("sidebar.remove_favorite") => "fav_add",
+        A::SetRecyclePinned(true) => "fav_add",
         A::TogglePin(_) | A::SetRecyclePinned(false) => "fav_remove",
         A::MoveToList(_) => "move_list",
         A::MoveToTiles(_) => "move_tiles",
@@ -131,8 +132,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         | A::ShelfClear
         | A::ShelfRemove(_)
         | A::ShelfReveal(_)
-        | A::HistoryJump { .. }
-        | A::SetRecyclePinned(true) => return None,
+        | A::HistoryJump { .. } => return None,
     })
 }
 

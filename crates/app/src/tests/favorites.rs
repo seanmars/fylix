@@ -550,6 +550,40 @@ fn unpinning_the_recycle_bin_says_it_is_on_home(cx: &mut TestAppContext) {
     );
 }
 
+/// The Recycle Bin's card stays on Home next to the drives, a favorite or not, and its menu adds
+/// it to the favorites or takes it off them.
+#[gpui::test]
+fn the_recycle_bin_card_on_home_adds_and_removes_the_favorite(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    let card = format!("home-card {}", t!("recycle.title"));
+    let menu = |favorite: &str| {
+        Some(drawn_rows(&[
+            "sidebar.open_in_new_tab|menu.ctrl_click",
+            "-",
+            favorite,
+        ]))
+    };
+    change(cx, |st| st.recycle_pinned = false);
+    open_home(cx, false);
+    refresh(cx);
+    assert!(!drawn(cx, "recycle-drop"));
+    side_menus::right_click(cx, &card);
+    assert_eq!(side_menus::drawn(cx), menu("sidebar.add_favorite"));
+    side_menus::pick(cx, &t!("sidebar.add_favorite"));
+    assert!(current(cx).recycle_pinned);
+    refresh(cx);
+    assert!(drawn(cx, "recycle-drop"));
+    assert!(drawn(cx, &card), "the card stays on Home once it is a favorite");
+
+    side_menus::right_click(cx, &card);
+    assert_eq!(side_menus::drawn(cx), menu("sidebar.remove_favorite"));
+    side_menus::pick(cx, &t!("sidebar.remove_favorite"));
+    assert!(!current(cx).recycle_pinned);
+    refresh(cx);
+    assert!(!drawn(cx, "recycle-drop"));
+    assert!(drawn(cx, &card));
+}
+
 /// A pinned list entry dragged up over the tiles becomes a tile on the way, its cell left empty
 /// under the pointer as a dragged tile's, and let go it stays there.
 #[gpui::test]

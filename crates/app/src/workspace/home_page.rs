@@ -301,6 +301,12 @@ impl Workspace {
                 self.open_sidebar_menu(*position, items, cx);
                 return;
             }
+            HomeEvent::RecycleMenu { position } => {
+                let pinned = SettingsStore::global(cx).read(cx).settings.recycle_pinned;
+                let items = super::sidebar::recycle_menu(pinned);
+                self.open_sidebar_menu(*position, items, cx);
+                return;
+            }
             HomeEvent::FavoriteMenu { path, position } => {
                 let items = self.folder_menu(path, super::sidebar::MenuFor::HomeFavorite, cx);
                 self.open_sidebar_menu(*position, items, cx);
@@ -359,6 +365,7 @@ impl Workspace {
             HomeEvent::OpenRecycle => self.open_recycle(false, window, cx),
             HomeEvent::OpenInNewTab { .. }
             | HomeEvent::PlaceMenu { .. }
+            | HomeEvent::RecycleMenu { .. }
             | HomeEvent::FavoriteMenu { .. }
             | HomeEvent::FileMenu { .. }
             | HomeEvent::RenameFavorite(_)
@@ -414,6 +421,7 @@ impl Workspace {
             HomeEvent::OpenRecycle
             | HomeEvent::OpenInNewTab { .. }
             | HomeEvent::PlaceMenu { .. }
+            | HomeEvent::RecycleMenu { .. }
             | HomeEvent::FavoriteMenu { .. }
             | HomeEvent::FileMenu { .. }
             | HomeEvent::RenameFavorite(_)

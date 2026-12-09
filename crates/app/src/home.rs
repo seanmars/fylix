@@ -113,11 +113,24 @@ enum Open {
 }
 
 /// The menu Shift+F10 opens on a spot: its right click's.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum MenuOf {
-    Favorite,
-    Place,
-    File,
+    Favorite(PathBuf),
+    Place(PathBuf),
+    File(PathBuf),
+    Recycle,
+}
+
+impl MenuOf {
+    /// The event that asks the workspace for this menu at `position`.
+    fn at(self, position: gpui::Point<gpui::Pixels>) -> HomeEvent {
+        match self {
+            Self::Favorite(path) => HomeEvent::FavoriteMenu { path, position },
+            Self::Place(path) => HomeEvent::PlaceMenu { path, position },
+            Self::File(path) => HomeEvent::FileMenu { path, position },
+            Self::Recycle => HomeEvent::RecycleMenu { position },
+        }
+    }
 }
 
 /// A spot drawn this frame.
@@ -125,13 +138,13 @@ struct KeySpot {
     spot: Spot,
     section: Section,
     open: Open,
-    menu: Option<(MenuOf, PathBuf)>,
+    menu: Option<MenuOf>,
     /// Where it was drawn (set while prepainting).
     at: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl KeySpot {
-    fn new(spot: Spot, section: Section, open: Open, menu: Option<(MenuOf, PathBuf)>) -> Self {
+    fn new(spot: Spot, section: Section, open: Open, menu: Option<MenuOf>) -> Self {
         Self {
             spot,
             section,
@@ -324,13 +337,16 @@ pub(crate) enum HomeEvent {
     OpenInNewTab { path: PathBuf, activate: bool },
     /// Go to the file's folder and select it
     Reveal(PathBuf),
-    /// Open the Recycle Bin page (listed here only while it is unpinned from the sidebar).
+    /// Open the Recycle Bin page (its card next to the drives, a favorite or not).
     OpenRecycle,
     /// Right click on a drive or network card: the workspace opens its menu, as in the sidebar.
     PlaceMenu {
         path: PathBuf,
         position: gpui::Point<gpui::Pixels>,
     },
+    /// Right click on the Recycle Bin card: open it in a new tab, or add it to the sidebar's
+    /// favorites or take it off them.
+    RecycleMenu { position: gpui::Point<gpui::Pixels> },
     /// Right click on a favorite: the same menu as its tile in the sidebar.
     FavoriteMenu {
         path: PathBuf,
@@ -984,7 +1000,7 @@ impl HomePage {
                         Spot::Recent(file.path.clone()),
                         Section::Recent,
                         Open::File(file.path.clone()),
-                        Some((MenuOf::File, file.path.clone())),
+                        Some(MenuOf::File(file.path.clone())),
                     )
                 },
                 cx,
@@ -1167,7 +1183,7 @@ impl HomePage {
                     Spot::Card(card_id),
                     Section::Favorites,
                     Open::Event(HomeEvent::OpenFolder(path.to_path_buf())),
-                    Some((MenuOf::Favorite, path.to_path_buf())),
+                    Some(MenuOf::Favorite(path.to_path_buf())),
                 )
             },
             cx,
@@ -1237,8 +1253,9 @@ impl HomePage {
             CardName::Text(text) => text.clone(),
             CardName::Editing(_) => String::new(),
         };
-        let menu_path = match &event {
-            HomeEvent::OpenFolder(path) => Some(path.clone()),
+        let menu = match &event {
+            HomeEvent::OpenFolder(path) => Some(MenuOf::Place(path.clone())),
+            HomeEvent::OpenRecycle => Some(MenuOf::Recycle),
             _ => None,
         };
         let new_tab = match &event {
@@ -1301,20 +1318,14 @@ impl HomePage {
                             .child(d)
                     })),
             );
-        Self::card_actions(card, card_key(id), event, new_tab, cx).when_some(
-            menu_path,
-            |el, path| {
-                el.on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |_, e: &MouseDownEvent, _, cx| {
-                        cx.emit(HomeEvent::PlaceMenu {
-                            path: path.clone(),
-                            position: e.position,
-                        });
-                    }),
-                )
-            },
-        )
+        Self::card_actions(card, card_key(id), event, new_tab, cx).when_some(menu, |el, menu| {
+            el.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |_, e: &MouseDownEvent, _, cx| {
+                    cx.emit(menu.clone().at(e.position));
+                }),
+            )
+        })
     }
 }
 
@@ -1559,7 +1570,7 @@ impl HomePage {
         }
     }
 
-    /// Shift+F10: the card's menu, where the card is (the Recycle Bin has none).
+    /// Shift+F10: the card's menu, where the card is.
     fn home_menu(&mut self, _: &HomeMenu, _: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.acting_ix() else {
             self.move_cursor(Move::First, cx);
@@ -1572,17 +1583,12 @@ impl HomePage {
             };
             (s.spot.clone(), s.menu.clone(), s.at.get())
         };
-        let (Some((of, path)), Some(at)) = (menu, at) else {
+        let (Some(menu), Some(at)) = (menu, at) else {
             return;
         };
         self.pick(&spot);
         cx.notify();
-        let position = at.center();
-        cx.emit(match of {
-            MenuOf::Favorite => HomeEvent::FavoriteMenu { path, position },
-            MenuOf::Place => HomeEvent::PlaceMenu { path, position },
-            MenuOf::File => HomeEvent::FileMenu { path, position },
-        });
+        cx.emit(menu.at(at.center()));
     }
 
     /// F2: the favorite the keyboard is on gets its rename box; other cards have no name to
@@ -1592,7 +1598,7 @@ impl HomePage {
             return;
         };
         let menu = self.spots.borrow().get(ix).and_then(|s| s.menu.clone());
-        if let Some((MenuOf::Favorite, path)) = menu {
+        if let Some(MenuOf::Favorite(path)) = menu {
             cx.emit(HomeEvent::RenameFavorite(path));
         }
     }
@@ -1675,7 +1681,7 @@ impl Render for HomePage {
                             Spot::Card(card_key(id)),
                             Section::Drives,
                             Open::Event(HomeEvent::OpenFolder(path.clone())),
-                            Some((MenuOf::Place, path)),
+                            Some(MenuOf::Place(path)),
                         )
                     },
                     cx,
@@ -1683,32 +1689,30 @@ impl Render for HomePage {
                 .into_any_element()
             })
             .collect();
-        if !SettingsStore::global(cx).read(cx).settings.recycle_pinned {
-            let id = ("home-recycle", 0);
-            let card = Self::place_card(
-                id,
-                self.card_picked(id),
-                Icon::Trash,
-                CardName::Text(t!("recycle.title").into_owned()),
-                None,
-                None,
-                HomeEvent::OpenRecycle,
-                cx,
-            );
-            let card = self.key_spot(
-                card,
-                || {
-                    KeySpot::new(
-                        Spot::Card(card_key(id)),
-                        Section::Drives,
-                        Open::Event(HomeEvent::OpenRecycle),
-                        None,
-                    )
-                },
-                cx,
-            );
-            drives.push(card.into_any_element());
-        }
+        let id = ("home-recycle", 0);
+        let card = Self::place_card(
+            id,
+            self.card_picked(id),
+            Icon::Trash,
+            CardName::Text(t!("recycle.title").into_owned()),
+            None,
+            None,
+            HomeEvent::OpenRecycle,
+            cx,
+        );
+        let card = self.key_spot(
+            card,
+            || {
+                KeySpot::new(
+                    Spot::Card(card_key(id)),
+                    Section::Drives,
+                    Open::Event(HomeEvent::OpenRecycle),
+                    Some(MenuOf::Recycle),
+                )
+            },
+            cx,
+        );
+        drives.push(card.into_any_element());
         // Network: mapped drives and recently opened shares
         let mut net: Vec<(String, PathBuf)> = self
             .places
@@ -1755,7 +1759,7 @@ impl Render for HomePage {
                             Spot::Card(card_key(id)),
                             Section::Network,
                             Open::Event(HomeEvent::OpenFolder(path.clone())),
-                            Some((MenuOf::Place, path)),
+                            Some(MenuOf::Place(path)),
                         )
                     },
                     cx,

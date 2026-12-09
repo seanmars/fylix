@@ -135,6 +135,7 @@ const WORK: &str = "work";
 const GAMES: &str = "games";
 const DRIVE_C: &str = "Local Disk (C:)";
 const DRIVE_D: &str = "Local Disk (D:)";
+const RECYCLE: &str = "Recycle Bin";
 const RECENT_A: &str = "a.txt";
 const RECENT_B: &str = "b.txt";
 
@@ -176,7 +177,10 @@ fn arrows_move_between_the_home_cards(cx: &mut TestAppContext) {
         // Down: the nearest drive under it.
         ("down", DRIVE_C),
         ("right", DRIVE_D),
-        ("right", DRIVE_D),
+        // The Recycle Bin's card ends the drives, a favorite or not.
+        ("right", RECYCLE),
+        ("right", RECYCLE),
+        ("left", DRIVE_D),
         // Up from D: the favorite above it, not the first one.
         ("up", GAMES),
         ("down", DRIVE_D),
