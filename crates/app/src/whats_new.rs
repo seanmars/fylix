@@ -451,7 +451,7 @@ mod tests {
     fn the_built_in_notes_cover_this_version_in_every_language() {
         let version = env!("CARGO_PKG_VERSION");
         for lang in notes::LANGS {
-            let all = releases(lang);
+            let all = notes::parse_changelog(built_in_changelog(lang));
             assert!(
                 all.iter().any(|r| r.version == version),
                 "{lang}: {version} is in the changelog"
