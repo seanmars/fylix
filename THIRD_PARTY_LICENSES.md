@@ -3549,7 +3549,7 @@ limitations under the License.
 
 Used by:
 
-- ecdsa 0.17.0 (https://github.com/RustCrypto/signatures)
+- ecdsa 0.17.1 (https://github.com/RustCrypto/signatures)
 - ed25519 3.0.0 (https://github.com/RustCrypto/signatures)
 - rfc6979 0.6.0 (https://github.com/RustCrypto/signatures)
 
@@ -5364,7 +5364,7 @@ Used by:
 - module-lattice 0.2.4 (https://github.com/RustCrypto/KEMs)
 - p256 0.14.0 (https://github.com/RustCrypto/elliptic-curves)
 - p384 0.14.0 (https://github.com/RustCrypto/elliptic-curves)
-- p521 0.14.0 (https://github.com/RustCrypto/elliptic-curves)
+- p521 0.14.1 (https://github.com/RustCrypto/elliptic-curves)
 - pbkdf2 0.13.0 (https://github.com/RustCrypto/password-hashes)
 - pem-rfc7468 1.0.0 (https://github.com/RustCrypto/formats)
 - pkcs5 0.8.1 (https://github.com/RustCrypto/formats)
