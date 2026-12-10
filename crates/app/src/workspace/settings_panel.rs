@@ -44,6 +44,7 @@ mod appearance;
 mod backup;
 mod context_menu;
 mod files;
+mod mouse_gestures;
 mod rows;
 mod search;
 mod search_page;
@@ -278,7 +279,7 @@ struct PageDef {
 
 /// The categories, in the order the list shows them. The search notes each page's rows under its
 /// index here (#400).
-const PAGES: [PageDef; 8] = [
+const PAGES: [PageDef; 9] = [
     PageDef {
         title: "settings.appearance",
         icon: Icon::Theme,
@@ -315,6 +316,11 @@ const PAGES: [PageDef; 8] = [
         draw: shortcuts::draw,
     },
     PageDef {
+        title: "settings.mouse_gestures",
+        icon: Icon::Mouse,
+        draw: mouse_gestures::draw,
+    },
+    PageDef {
         title: "settings.about",
         icon: Icon::Info,
         draw: about::draw,
@@ -322,7 +328,7 @@ const PAGES: [PageDef; 8] = [
 ];
 
 /// Index of the About category; the "Import Fylix settings" context menu opens it directly.
-pub(super) const ABOUT: usize = 7;
+pub(super) const ABOUT: usize = 8;
 
 /// A category's name in the UI language.
 fn page_title(def: &PageDef) -> SharedString {

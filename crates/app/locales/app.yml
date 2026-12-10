@@ -3660,6 +3660,22 @@ settings.swipe_nav_desc:
   es: Deslice a izquierda o derecha con dos dedos en el panel táctil
   pt-BR: Deslize para a esquerda ou direita com dois dedos no touchpad
   ja: タッチパッドで 2 本指を左右にスワイプします
+settings.mouse_gestures:
+  en: "Mouse gestures"
+  zh-TW: "滑鼠手勢"
+  zh-CN: "鼠标手势"
+  de: Mausgesten
+  es: Gestos del mouse
+  pt-BR: Gestos do mouse
+  ja: マウス ジェスチャー
+settings.mouse_gestures_desc:
+  en: "Hold the right button in the file list, draw a direction, and let go to run a command. To drag as with the right button, drag with Alt and the left button."
+  zh-TW: "在檔案清單按住右鍵往一個方向畫，放開後執行指令。要像右鍵那樣拖曳，請按住 Alt 用左鍵拖曳。"
+  zh-CN: "在文件列表按住右键朝一个方向画，松开后执行命令。要像右键那样拖动，请按住 Alt 用左键拖动。"
+  de: Rechte Maustaste in der Dateiliste halten, eine Richtung zeichnen und loslassen, um einen Befehl auszuführen. Zum Ziehen wie mit der rechten Maustaste mit Alt und der linken Maustaste ziehen.
+  es: Mantenga pulsado el botón derecho en la lista de archivos, dibuje una dirección y suéltelo para ejecutar un comando. Para arrastrar como con el botón derecho, arrastre con Alt y el botón izquierdo.
+  pt-BR: Mantenha o botão direito pressionado na lista de arquivos, desenhe uma direção e solte para executar um comando. Para arrastar como com o botão direito, arraste com Alt e o botão esquerdo.
+  ja: ファイル一覧で右ボタンを押したまま方向を描き、離すとコマンドを実行します。右ボタンのようにドラッグするには、Alt を押したまま左ボタンでドラッグします。
 settings.fast_recycle:
   en: "Fast Recycle Bin"
   zh-TW: "快速丟回收筒"

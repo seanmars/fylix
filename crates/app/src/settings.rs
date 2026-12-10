@@ -974,6 +974,11 @@ pub(crate) struct Settings {
     pub(crate) nav_scope: NavScope,
     /// A two-finger swipe left or right on a precision touchpad goes back or forward (#70).
     pub(crate) swipe_nav: bool,
+    /// Directional right-button gestures in the file list run commands (back, forward, close tab…).
+    /// Off by default: right drag and the context menu stay as they were.
+    pub(crate) mouse_gestures: bool,
+    /// Mouse gestures turned off one by one (command ids from `commands.rs`). Unknown ids are kept.
+    pub(crate) gestures_off: Vec<String>,
     /// Same-drive Recycle Bin moves done directly instead of through the Windows
     /// engine (`platform/src/windows/fast_recycle.rs`).
     pub(crate) fast_recycle: bool,
@@ -1213,6 +1218,8 @@ impl Default for Settings {
             single_window: true,
             nav_scope: NavScope::AcrossTabs,
             swipe_nav: true,
+            mouse_gestures: false,
+            gestures_off: Vec::new(),
             fast_recycle: true,
             fast_copy: true,
             language: Language::default(),
@@ -1357,6 +1364,19 @@ impl Settings {
         self.insecure_http.retain(|o| o != origin);
         if allowed {
             self.insecure_http.push(origin.to_owned());
+        }
+    }
+
+    pub(crate) fn gesture_off(&self, id: &str) -> bool {
+        self.gestures_off.iter().any(|k| k == id)
+    }
+
+    /// Switch handler of one gesture: off adds its id to `gestures_off`, on removes it.
+    pub(crate) fn toggle_gesture(&mut self, id: &str) {
+        if let Some(at) = self.gestures_off.iter().position(|k| k == id) {
+            self.gestures_off.remove(at);
+        } else {
+            self.gestures_off.push(id.to_owned());
         }
     }
 
@@ -2983,6 +3003,23 @@ mod tests {
         };
         let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
         assert!(!back.status_chip);
+    }
+
+    #[test]
+    fn mouse_gestures_are_off_until_turned_on_and_each_gesture_toggles() {
+        let old: Settings = serde_json::from_str(r#"{"show_checkboxes": true}"#).unwrap();
+        assert!(!old.mouse_gestures);
+        assert!(!old.gesture_off("go_back") && !old.gesture_off("close_tab"));
+        let mut s = Settings {
+            mouse_gestures: true,
+            ..Settings::default()
+        };
+        s.toggle_gesture("close_tab");
+        assert!(s.gesture_off("close_tab") && !s.gesture_off("go_back"));
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        s.toggle_gesture("close_tab");
+        assert!(!s.gesture_off("close_tab") && s.gestures_off.is_empty());
     }
 
     #[test]

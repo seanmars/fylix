@@ -196,6 +196,7 @@ icons![
     Workspaces => "workspaces",
     Explorer => "explorer",
     WindowStart => "window-start",
+    Mouse => "mouse",
 ];
 
 impl Icon {

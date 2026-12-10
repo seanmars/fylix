@@ -61,6 +61,7 @@ mod live_recycle;
 mod menu_customize;
 mod menu_parts;
 mod motion;
+mod mouse_gestures;
 mod open_many;
 mod ops_panel;
 mod page_filter;

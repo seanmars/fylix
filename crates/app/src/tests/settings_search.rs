@@ -102,6 +102,7 @@ fn page_names() -> Vec<String> {
         "settings.search",
         "settings.context_menu",
         "settings.shortcuts",
+        "settings.mouse_gestures",
         "settings.about",
     ]
     .iter()
@@ -158,7 +159,8 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
         (4, t!("settings.global_search")),
         (5, t!("openwith.title")),
         (6, t!("settings.shortcuts")),
-        (7, t!("whats_new.auto")),
+        (7, t!("settings.mouse_gestures")),
+        (8, t!("whats_new.auto")),
     ];
     cx.simulate_keystrokes("ctrl-f");
     for (page, title) in cases {

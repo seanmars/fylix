@@ -295,10 +295,12 @@ impl gpui::Global for RightDrag {}
 
 /// Right button pressed on an item at `at`, not yet moved far enough to count as a drag.
 /// Released in place, it opens the context menu (on release, like Explorer, so it can still
-/// turn into a drag).
-#[derive(Clone, Copy, Debug)]
+/// turn into a drag). With mouse gestures on, a move past the threshold makes it a gesture
+/// instead of a drag: `trail` holds where the pointer went, and the release runs its command.
+#[derive(Clone, Debug)]
 pub(crate) struct RightPress {
     pub(crate) at: Point<Pixels>,
+    pub(crate) trail: Option<Vec<Point<Pixels>>>,
 }
 
 /// Inputs for the drag image, gathered on the UI thread without touching disk.
@@ -1707,23 +1709,32 @@ impl Explorer {
     /// Right button pressed on an item: remember it; the menu opens on release, or it becomes a
     /// drag once the mouse moves.
     pub(crate) fn note_right_press(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.right_press = Some(RightPress { at });
+        self.right_press = Some(RightPress { at, trail: None });
         cx.notify();
     }
 
-    /// Right button released without dragging: the context menu, where it was released.
+    /// Right button released without dragging: the context menu, where it was released, or the
+    /// command of the gesture drawn.
     pub(crate) fn right_press_released(
         &mut self,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.right_press.take().is_some() {
-            self.open_context_menu(at, window, cx);
+        match self.right_press.take() {
+            Some(RightPress { trail: None, .. }) => self.open_context_menu(at, window, cx),
+            Some(RightPress {
+                trail: Some(trail), ..
+            }) => {
+                super::gesture::run(&trail, window, cx);
+                cx.notify();
+            }
+            None => {}
         }
     }
 
-    /// The mouse moved with the right button down: past the threshold, start the drag by replaying
+    /// The mouse moved with the right button down: past the threshold, a gesture with mouse
+    /// gestures on (the trail grows with each move after it), otherwise start the drag by replaying
     /// the press to GPUI as a left press and move, after this event (GPUI's mouse handlers aren't
     /// available while it is dispatching one).
     pub(crate) fn right_press_moved(
@@ -1732,7 +1743,7 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(press) = self.right_press else {
+        let Some(press) = self.right_press.as_mut() else {
             return;
         };
         if event.pressed_button != Some(MouseButton::Right) {
@@ -1742,15 +1753,31 @@ impl Explorer {
             cx.notify();
             return;
         }
+        if let Some(trail) = press.trail.as_mut() {
+            trail.push(event.position);
+            cx.notify();
+            return;
+        }
         // The same distance as every other drag (the system's drag rectangle).
         let moved = event.position - press.at;
         let threshold = cx.drag_threshold();
         if moved.x.abs() <= threshold.width && moved.y.abs() <= threshold.height {
             return;
         }
+        if crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .mouse_gestures
+        {
+            press.trail = Some(vec![press.at, event.position]);
+            self.cancel_early_menu();
+            cx.notify();
+            return;
+        }
+        let press_at = press.at;
         self.right_press = None;
         self.cancel_early_menu();
-        let (from, to, modifiers) = (press.at, event.position, event.modifiers);
+        let (from, to, modifiers) = (press_at, event.position, event.modifiers);
         cx.set_global(RightDrag);
         window.defer(cx, move |window, cx| {
             let _ = window.dispatch_event(

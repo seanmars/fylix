@@ -744,7 +744,7 @@ pub(in crate::workspace) fn expander_spoken(
 
 /// A settings row's switch (the Switch component), a Tab stop, setting `toggle` when flipped.
 pub(crate) fn switch(
-    id: &'static str,
+    id: impl Into<gpui::ElementId>,
     on: bool,
     toggle: impl Fn(&mut Settings) + 'static,
 ) -> AnyElement {
@@ -765,7 +765,7 @@ pub(crate) fn flyout_switch(
 
 /// `stop`: a Tab stop; `claim`: read as focused (see [`flyout_switch`]).
 fn switch_with(
-    id: &'static str,
+    id: impl Into<gpui::ElementId>,
     on: bool,
     toggle: impl Fn(&mut Settings) + 'static,
     (stop, claim): (bool, bool),

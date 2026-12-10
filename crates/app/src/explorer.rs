@@ -42,6 +42,7 @@ mod filters;
 mod fold;
 mod folder_view;
 mod frame;
+pub(crate) mod gesture;
 mod git_roots;
 pub(crate) mod groups;
 mod icons;

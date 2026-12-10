@@ -1411,6 +1411,7 @@ impl Explorer {
                 }),
             )
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_list_right_down))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::on_list_right_up))
             .when_some(self.current_path().map(Path::to_path_buf), |d, here| {
                 accept_drops_into(d, here, cx)
             })

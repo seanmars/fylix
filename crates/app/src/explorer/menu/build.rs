@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use fylix_core::archive::{archive_kind, folder_name_for};
-use gpui::{Context, MouseDownEvent, Pixels, Point, Window, point};
+use gpui::{Context, MouseDownEvent, MouseUpEvent, Pixels, Point, Window, point};
 use rust_i18n::t;
 
 use super::access::{Cues, add_rows, own_access};
@@ -56,7 +56,8 @@ impl Explorer {
         }
     }
 
-    /// Right-click on empty space: clear the selection and show the folder menu.
+    /// Right-click on empty space: clear the selection and show the folder menu. With mouse
+    /// gestures on the menu opens on release instead, so a gesture can start here too.
     pub(crate) fn on_list_right_down(
         &mut self,
         event: &MouseDownEvent,
@@ -69,11 +70,30 @@ impl Explorer {
         if !self.search.mode {
             self.selection.clear();
         }
-        self.open_context_menu(event.position, window, cx);
+        if SettingsStore::global(cx).read(cx).settings.mouse_gestures {
+            window.focus(&self.list_focus, cx);
+            self.note_right_press(event.position, cx);
+        } else {
+            self.open_context_menu(event.position, window, cx);
+        }
         // The list is focusable. Without this GPUI hands focus back to the list afterwards and the
         // menu
         // never sees Esc or arrow keys.
         window.prevent_default();
+    }
+
+    /// Right button released over the list before the window-wide listener exists (a quick
+    /// click on empty space with mouse gestures on). An item's own release came first and took
+    /// its press.
+    pub(crate) fn on_list_right_up(
+        &mut self,
+        event: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !cx.has_global::<crate::explorer::RightDrag>() && !crate::press_guard::is_cancel(event) {
+            self.right_press_released(event.position, window, cx);
+        }
     }
 
     /// Shift+F10: opens the menu from the keyboard, a third of the way down the list.

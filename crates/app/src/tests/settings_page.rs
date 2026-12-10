@@ -700,3 +700,32 @@ fn the_drag_default_dropdown_shows_and_changes_the_setting(cx: &mut TestAppConte
         "Enter closes the list"
     );
 }
+
+/// Settings › Mouse gestures: the switch for all of them turns gestures on; while it is off the
+/// gestures' own switches are covered, and once on a gesture's switch turns only that one off.
+#[gpui::test]
+fn mouse_gesture_switches_change_the_settings(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1400.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.mouse_gestures"));
+    cx.run_until_parked();
+    assert!(!settings(cx).mouse_gestures, "off by default");
+
+    click_drawn(cx, "gesture-close_tab");
+    assert!(
+        settings(cx).gestures_off.is_empty(),
+        "the cover takes the click while gestures are off"
+    );
+
+    click_drawn(cx, "mouse-gestures");
+    assert!(settings(cx).mouse_gestures);
+    click_drawn(cx, "gesture-close_tab");
+    assert_eq!(settings(cx).gestures_off, ["close_tab"]);
+
+    click_drawn(cx, "gesture-close_tab");
+    assert!(settings(cx).gestures_off.is_empty());
+}

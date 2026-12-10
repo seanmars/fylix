@@ -325,6 +325,7 @@ impl Render for Explorer {
             )
             .children(self.render_floating(window, cx))
             .children(self.render_right_drag_listener(cx))
+            .children(self.render_gesture(cx))
     }
 }
 
