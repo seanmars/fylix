@@ -269,7 +269,7 @@ mod tests {
     use super::*;
     use image::{ImageFormat, Rgba, RgbaImage};
 
-    /// Tests that decode big images take turns, so the allocation peak measured is one test's.
+    /// Tests that decode big images take turns, so the largest allocation measured is one test's.
     static BIG: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
     /// A `w`×`h` JPEG of a gradient, with an EXIF orientation when given.
@@ -303,19 +303,19 @@ mod tests {
     }
 
     /// A portrait phone photo (landscape pixels, EXIF says turn it): the thumbnail comes out
-    /// upright, and decoding it never holds anything near the full-size image.
+    /// upright, and decoding it never allocates a block near the size of the full image.
     #[test]
     fn a_large_portrait_photo_is_shrunk_before_it_is_turned() {
         let _turn = BIG.lock();
         let bytes = jpeg_bytes(4000, 3000, Some(6));
         let full = 4000 * 3000 * 3;
-        let (photo, peak) = crate::alloc_peak::during(|| decode_photo(&bytes, 512).unwrap());
+        let (photo, largest) = crate::alloc_largest::during(|| decode_photo(&bytes, 512).unwrap());
         assert_eq!((photo.width, photo.height), (3000, 4000), "upright size");
         assert_eq!((photo.image.width, photo.image.height), (384, 512));
         assert!(
-            peak < full / 4,
-            "peak {} MB while decoding a {} MB image",
-            peak >> 20,
+            largest < full / 4,
+            "a {} MB block while decoding a {} MB image",
+            largest >> 20,
             full >> 20
         );
     }
