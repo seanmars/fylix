@@ -18,10 +18,20 @@ slow-timeout = { period = "10s", terminate-after = 3 }
 [test-groups]
 heavy = { max-threads = 2 }
 
+# Tests that work on the system volume itself. They run one at a time.
+# On an elevated runner `allowed_user_talks_to_the_server` reads the whole MFT of C:. While it
+# does, a waiting journal read on C: is woken or cancelled about 2 s late, which is longer than
+# `waits_for_records_instead_of_polling` allows. Add others to the filter.
+volume = { max-threads = 1 }
+
 [[profile.default.overrides]]
 filter = 'package(fylix-core) & test(overflowing_watch_asks_for_a_rescan_and_keeps_watching)'
 test-group = 'heavy'
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+[[profile.default.overrides]]
+filter = 'package(fylix-indexd) & (test(allowed_user_talks_to_the_server) | test(waits_for_records_instead_of_polling))'
+test-group = 'volume'
 
 
 # The UI tests (`tests::`) run real threads beside GPUI's test clock; on a slow, busy CI runner one
