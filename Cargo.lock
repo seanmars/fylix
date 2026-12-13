@@ -2355,7 +2355,7 @@ dependencies = [
  "flate2",
  "flume",
  "fylix-formats",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
  "image",
  "jiff",
  "jpeg-decoder",
