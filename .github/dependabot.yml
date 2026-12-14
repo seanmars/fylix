@@ -30,3 +30,9 @@ updates:
       # Must match the accesskit that gpui-pre and the patched accesskit_windows build against
       # (two versions don't share types); moves with gpui-pre.
       - dependency-name: "accesskit*"
+      # Must match the windows that gpui-pre and the patched accesskit_windows build against
+      # (two versions don't share types such as HWND); moves with gpui-pre.
+      - dependency-name: "windows"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "windows-core"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
