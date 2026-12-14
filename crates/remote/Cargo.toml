@@ -16,7 +16,7 @@ sha2.workspace = true
 rust-i18n.workspace = true
 # SSH/SFTP in pure Rust (Apache-2.0). `ring` instead of the default aws-lc-rs (no C toolchain
 # needed); no `rsa` feature: the rsa crate has an unfixed timing advisory (RUSTSEC-2023-0071)
-russh = { version = "0.65", default-features = false, features = ["ring", "flate2"] }
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2"] }
 russh-sftp = "4"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
 # PROPFIND responses
