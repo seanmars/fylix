@@ -107,7 +107,7 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
         key: "archive",
         switch_id: Some("menu-pref-archive"),
         icon: Icon::Zip,
-        label: &["menu.compress", "menu.extract_here"],
+        label: &["menu.compress_to", "menu.extract"],
         note: None,
     },
     MenuPref {
@@ -730,13 +730,9 @@ fn app_row(name: String, path: Option<String>, control: AnyElement) -> AnyElemen
         .into_any_element()
 }
 
-/// One label of the real menu, as it reads there (the archive's name is an example one).
+/// One label of the real menu, as it reads there.
 fn menu_label(key: &str, locale: &str) -> String {
-    if key == "menu.compress" {
-        t!("menu.compress", name = "Photos.zip", locale = locale).into_owned()
-    } else {
-        t!(key, locale = locale).into_owned()
-    }
+    t!(key, locale = locale).into_owned()
 }
 
 /// The entry's name in the list: the menu's own words (#655).
@@ -798,11 +794,14 @@ fn preview_rows(s: &Settings) -> Vec<Option<PreviewRow>> {
         row("pin", Icon::Pin, "sidebar.add_favorite"),
         row("terminal", Icon::Terminal, "menu.open_terminal"),
         None,
-        Some(preview_row(
-            Some("archive"),
-            Icon::Zip,
-            t!("menu.compress", name = "Photos.zip").into_owned(),
-        )),
+        Some(PreviewRow {
+            submenu: true,
+            ..preview_row(
+                Some("archive"),
+                Icon::Zip,
+                t!("menu.compress_to").into_owned(),
+            )
+        }),
         row(
             "move_new_folder",
             Icon::FolderPlus,

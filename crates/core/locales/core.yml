@@ -447,14 +447,14 @@ archive.exists:
   es: "%{path} ya existe"
   pt-BR: "%{path} já existe"
   ja: "%{path} は既に存在します"
-archive.zip_failed:
-  en: "Couldn't create the zip file: %{error}"
-  zh-TW: "無法建立 zip 檔：%{error}"
-  zh-CN: "无法创建 zip 文件：%{error}"
-  de: "Die ZIP-Datei konnte nicht erstellt werden: %{error}"
-  es: "No se pudo crear el archivo zip: %{error}"
-  pt-BR: "Não foi possível criar o arquivo zip: %{error}"
-  ja: "zip ファイルを作成できませんでした：%{error}"
+archive.compress_failed:
+  en: "Couldn't create the %{format} file: %{error}"
+  zh-TW: "無法建立 %{format} 檔：%{error}"
+  zh-CN: "无法创建 %{format} 文件：%{error}"
+  de: "Die %{format}-Datei konnte nicht erstellt werden: %{error}"
+  es: "No se pudo crear el archivo %{format}: %{error}"
+  pt-BR: "Não foi possível criar o arquivo %{format}: %{error}"
+  ja: "%{format} ファイルを作成できませんでした：%{error}"
 archive.create_failed:
   en: "Couldn't create %{path}: %{error}"
   zh-TW: "無法建立 %{path}：%{error}"

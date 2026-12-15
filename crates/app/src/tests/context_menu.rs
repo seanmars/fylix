@@ -344,11 +344,20 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     right_click(&view, cx, Some(3));
     assert_eq!(view.update(cx, |v, _| selected_names(v)), ["pack.zip"]);
     let labels = menu_labels(&view, cx).expect("menu should be open");
-    assert!(
-        labels.contains(&t!("menu.extract_to", name = "pack").into_owned()),
-        "{labels:?}"
+    assert_eq!(
+        submenu_labels(&view, cx, &t!("menu.extract")).expect("an Extract submenu"),
+        [
+            t!("menu.extract_to", name = "pack").into_owned(),
+            t!("menu.extract_here").into_owned()
+        ]
     );
-    assert!(labels.contains(&t!("menu.extract_here").into_owned()));
+    assert_eq!(
+        submenu_labels(&view, cx, &t!("menu.compress_to")).expect("a Compress to submenu"),
+        [
+            t!("menu.compress_zip", name = "pack.zip").into_owned(),
+            t!("menu.compress_7z", name = "pack.7z").into_owned()
+        ]
+    );
     // The bottom is a row of icon buttons (like the Windows 11 menu), with "Show more options"
     // above it.
     let icon_row = format!(
@@ -496,7 +505,7 @@ fn hidden_menu_items_leave_the_context_menu(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
     wait_until(cx, &view, "load", loaded(r"C:\m"));
     let new_tab = t!("menu.open_in_new_tab").into_owned();
-    let compress = before_mark(&t!("menu.compress", name = MARK));
+    let compress = format!("{} ›", t!("menu.compress_to"));
     let more_options = t!("menu.more_options").into_owned();
     right_click(&view, cx, Some(0));
     let before = menu_labels(&view, cx).unwrap();
@@ -538,11 +547,10 @@ fn hidden_menu_items_leave_the_context_menu(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     right_click(&view, cx, Some(1));
     let zip = menu_labels(&view, cx).unwrap();
-    let extract = [
-        t!("menu.extract_here").into_owned(),
-        t!("menu.extract_to", name = "pack").into_owned(),
-    ];
-    assert!(!zip.iter().any(|l| extract.contains(l)), "{zip:?}");
+    assert!(
+        !zip.contains(&format!("{} ›", t!("menu.extract"))),
+        "{zip:?}"
+    );
 }
 
 /// User-added apps appear under "Open with" and disappear once removed.

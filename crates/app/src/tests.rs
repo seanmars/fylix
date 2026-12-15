@@ -2373,6 +2373,20 @@ fn menu_labels(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Option<Ve
     view.update(cx, |v, _| v.context_menu.open.as_ref().map(|m| m.labels()))
 }
 
+/// The item labels of the open menu's top-level submenu `label`.
+fn submenu_labels(
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+    label: &str,
+) -> Option<Vec<String>> {
+    view.update(cx, |v, _| {
+        v.context_menu
+            .open
+            .as_ref()
+            .and_then(|m| m.submenu_labels(label))
+    })
+}
+
 fn run_command(view: &Entity<Explorer>, cx: &mut VisualTestContext, command: MenuCommand) {
     cx.update(|window, cx| {
         view.update(cx, |v, cx| v.run_menu_command(command, window, cx));

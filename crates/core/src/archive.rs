@@ -29,6 +29,7 @@ mod bsdtar;
 #[cfg(windows)]
 mod libarchive;
 mod sevenz;
+mod sevenz_write;
 mod system;
 mod zip_parallel;
 mod zstd;
@@ -110,27 +111,36 @@ pub enum ArchiveError {
         source: io::Error,
     },
     /// The zip writer failed while compressing.
-    #[error("{}", t!("archive.zip_failed", error = .source))]
+    #[error("{}", t!("archive.compress_failed", format = "zip", error = .source))]
     Zip {
         /// Underlying error.
         #[source]
         source: zip::result::ZipError,
     },
     /// A source file could not be read while compressing.
-    #[error("{}", t!("archive.zip_failed", error = .source))]
+    #[error("{}", t!("archive.compress_failed", format = .format.extension(), error = .source))]
     ReadSource {
         /// The file being added.
         path: PathBuf,
+        /// The archive being made.
+        format: CompressFormat,
         /// Underlying error.
         #[source]
         source: io::Error,
     },
     /// The zip being created could not be written.
-    #[error("{}", t!("archive.zip_failed", error = .source))]
+    #[error("{}", t!("archive.compress_failed", format = "zip", error = .source))]
     WriteZip {
         /// Underlying error.
         #[source]
         source: io::Error,
+    },
+    /// The 7z writer failed while compressing.
+    #[error("{}", t!("archive.compress_failed", format = "7z", error = .source))]
+    WriteSevenZip {
+        /// Underlying error.
+        #[source]
+        source: sevenz_rust2::Error,
     },
     /// The file is not a valid 7z archive.
     #[error("{}", t!("archive.not_format", format = "7z", error = .source))]
@@ -515,7 +525,26 @@ enum Entry {
     },
 }
 
-/// Compresses `sources` (files and folders in one folder) into `dest` (.zip).
+/// The kind of archive [`compress`] makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompressFormat {
+    /// Zip, deflated (already compressed files are stored).
+    Zip,
+    /// 7z, LZMA2 in solid blocks.
+    SevenZip,
+}
+
+impl CompressFormat {
+    /// The archive's file extension, without the dot.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Zip => "zip",
+            Self::SevenZip => "7z",
+        }
+    }
+}
+
+/// Compresses `sources` (files and folders in one folder) into `dest`, a `format` archive.
 ///
 /// - Writes to `dest.partial` and renames on success; deleted on cancel or failure, so no
 ///   broken archive is left behind.
@@ -524,6 +553,7 @@ enum Entry {
 pub fn compress(
     sources: &[PathBuf],
     dest: &Path,
+    format: CompressFormat,
     opts: &CompressOptions<'_>,
 ) -> Result<CompressSummary, ArchiveError> {
     crate::fs::debug_assert_not_ui_thread("compress", dest);
@@ -551,7 +581,7 @@ pub fn compress(
             path: dest.to_path_buf(),
         });
     }
-    let partial = dest.with_extension("zip.partial");
+    let partial = dest.with_extension(format!("{}.partial", format.extension()));
     let file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -560,7 +590,10 @@ pub fn compress(
             path: partial.clone(),
             source,
         })?;
-    let result = write_zip(file, &entries, total, &mut summary, opts);
+    let result = match format {
+        CompressFormat::Zip => write_zip(file, &entries, total, &mut summary, opts),
+        CompressFormat::SevenZip => sevenz_write::write(file, &entries, total, &mut summary, opts),
+    };
     match result {
         Ok(()) if !summary.cancelled => {
             fs::rename(&partial, dest).map_err(|source| {
@@ -777,6 +810,7 @@ fn write_zip(
                         .read(&mut buf)
                         .map_err(|source| ArchiveError::ReadSource {
                             path: path.clone(),
+                            format: CompressFormat::Zip,
                             source,
                         })?;
                     if n == 0 {
@@ -1568,7 +1602,13 @@ mod tests {
             progress: &progress,
             local_time: &fixed_local_time,
         };
-        let summary = compress(&[src.clone(), sb.0.join("x.txt")], &dest, &opts).unwrap();
+        let summary = compress(
+            &[src.clone(), sb.0.join("x.txt")],
+            &dest,
+            CompressFormat::Zip,
+            &opts,
+        )
+        .unwrap();
         assert_eq!(
             (summary.files, summary.dirs, summary.cancelled),
             (3, 3, false)
@@ -1576,7 +1616,7 @@ mod tests {
         assert!(!sb.0.join("project.zip.partial").exists());
         // No overwrite.
         assert!(matches!(
-            compress(&[sb.0.join("x.txt")], &dest, &opts),
+            compress(&[sb.0.join("x.txt")], &dest, CompressFormat::Zip, &opts),
             Err(ArchiveError::Exists { path }) if path == dest
         ));
 
@@ -1609,9 +1649,93 @@ mod tests {
         // Cancel: leaves no files.
         cancel.store(true, Ordering::Relaxed);
         let dest2 = sb.0.join("cancelled.zip");
-        let summary = compress(&[src], &dest2, &opts).unwrap();
+        let summary = compress(&[src], &dest2, CompressFormat::Zip, &opts).unwrap();
         assert!(summary.cancelled);
         assert!(!dest2.exists() && !sb.0.join("cancelled.zip.partial").exists());
+    }
+
+    #[test]
+    fn compresses_to_7z_and_round_trips() {
+        let sb = Sandbox::new("7z-make");
+        let src = sb.0.join("project");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::create_dir_all(src.join("empty")).unwrap();
+        fs::write(src.join("a.txt"), "aaa".repeat(10_000)).unwrap();
+        fs::write(src.join("blank.txt"), "").unwrap();
+        fs::write(src.join("sub").join("中文.md"), "# Title").unwrap();
+        fs::write(sb.0.join("x.txt"), "xxx").unwrap();
+        let dest = sb.0.join("project.7z");
+        let cancel = AtomicBool::new(false);
+        let progress = |_: ExtractProgress| {};
+        let opts = CompressOptions {
+            cancel: &cancel,
+            progress: &progress,
+            local_time: &fixed_local_time,
+        };
+        let summary = compress(
+            &[src.clone(), sb.0.join("x.txt")],
+            &dest,
+            CompressFormat::SevenZip,
+            &opts,
+        )
+        .unwrap();
+        assert_eq!(
+            (summary.files, summary.dirs, summary.cancelled),
+            (4, 3, false)
+        );
+        assert!(!sb.0.join("project.7z.partial").exists());
+        assert!(fs::metadata(&dest).unwrap().len() < 10_000);
+
+        let out = sb.0.join("out");
+        let noop = |_: ExtractProgress| {};
+        extract(
+            &dest,
+            &out,
+            ArchiveKind::SevenZip,
+            &self::opts(&cancel, &noop),
+        )
+        .unwrap();
+        let project = out.join("project");
+        assert_eq!(
+            fs::read_to_string(project.join("a.txt")).unwrap(),
+            "aaa".repeat(10_000)
+        );
+        assert_eq!(
+            fs::read_to_string(project.join("sub").join("中文.md")).unwrap(),
+            "# Title"
+        );
+        assert_eq!(fs::read(project.join("blank.txt")).unwrap(), b"");
+        assert!(project.join("empty").is_dir());
+        assert_eq!(fs::read_to_string(out.join("x.txt")).unwrap(), "xxx");
+
+        cancel.store(true, Ordering::Relaxed);
+        let dest2 = sb.0.join("cancelled.7z");
+        let summary = compress(&[src], &dest2, CompressFormat::SevenZip, &opts).unwrap();
+        assert!(summary.cancelled);
+        assert!(!dest2.exists() && !sb.0.join("cancelled.7z.partial").exists());
+    }
+
+    #[test]
+    fn cancelling_a_7z_mid_block_leaves_no_files() {
+        let sb = Sandbox::new("7z-cancel");
+        fs::write(sb.0.join("big.bin"), vec![7u8; 4 << 20]).unwrap();
+        let dest = sb.0.join("big.7z");
+        let cancel = AtomicBool::new(false);
+        let progress = |_: ExtractProgress| cancel.store(true, Ordering::Relaxed);
+        let opts = CompressOptions {
+            cancel: &cancel,
+            progress: &progress,
+            local_time: &fixed_local_time,
+        };
+        let summary = compress(
+            &[sb.0.join("big.bin")],
+            &dest,
+            CompressFormat::SevenZip,
+            &opts,
+        )
+        .unwrap();
+        assert!(summary.cancelled);
+        assert!(!dest.exists() && !sb.0.join("big.7z.partial").exists());
     }
 
     fn tree_paths(items: &[(&str, bool)]) -> Vec<String> {

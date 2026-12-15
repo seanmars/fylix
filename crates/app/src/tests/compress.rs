@@ -6,6 +6,7 @@
 //! watcher event, as the file system would.
 
 use super::*;
+use fylix_core::archive::CompressFormat;
 
 /// `%TEMP%\fylix-compress-<tag>-<random>\Report` with `a.txt`, `b.txt` and `c.txt`. The guard
 /// deletes the folder when dropped.
@@ -44,8 +45,14 @@ fn open<'a>(
     (fs, view, cx)
 }
 
-/// Selects `names` and starts compressing them from the context menu of the first one.
-fn start_compress(view: &Entity<Explorer>, cx: &mut VisualTestContext, names: &[&str]) {
+/// Selects `names` and starts compressing them into a `format` archive from the context menu of
+/// the first one.
+fn start_compress(
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+    names: &[&str],
+    format: CompressFormat,
+) {
     let row = view
         .update(cx, |v, _| {
             v.selection
@@ -55,13 +62,23 @@ fn start_compress(view: &Entity<Explorer>, cx: &mut VisualTestContext, names: &[
         .expect("first item is listed");
     right_click(view, cx, Some(row));
     assert_eq!(view.update(cx, |v, _| v.selection.len()), names.len());
-    run_command(view, cx, MenuCommand::Compress);
+    run_command(view, cx, MenuCommand::Compress(format));
 }
 
 /// [`start_compress`], then waits until the job is over.
-fn compress(view: &Entity<Explorer>, cx: &mut VisualTestContext, names: &[&str]) {
-    start_compress(view, cx, names);
+fn compress_as(
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+    names: &[&str],
+    format: CompressFormat,
+) {
+    start_compress(view, cx, names, format);
     wait_until(cx, view, "compressed", |v| v.archives.jobs.is_empty());
+}
+
+/// [`compress_as`] a zip.
+fn compress(view: &Entity<Explorer>, cx: &mut VisualTestContext, names: &[&str]) {
+    compress_as(view, cx, names, CompressFormat::Zip);
 }
 
 /// The archive shows up in the folder listing.
@@ -103,6 +120,17 @@ fn several_items_are_named_after_their_folder(cx: &mut TestAppContext) {
     assert!(!dir.join("a.zip").exists());
     assert_eq!(view.update(cx, |v, _| v.error.clone()), None);
     assert_eq!(selected(&view, cx), ["Report.zip"]);
+}
+
+#[gpui::test]
+fn the_7z_choice_makes_a_7z_archive(cx: &mut TestAppContext) {
+    let (dir, _guard) = sandbox("seven");
+    let (_fs, view, cx) = open(cx, &dir, Vec::new());
+    compress_as(&view, cx, &["a.txt", "b.txt"], CompressFormat::SevenZip);
+    assert!(dir.join("Report.7z").is_file());
+    assert!(!dir.join("Report.zip").exists());
+    assert_eq!(view.update(cx, |v, _| v.error.clone()), None);
+    assert_eq!(selected(&view, cx), ["Report.7z"]);
 }
 
 #[gpui::test]
@@ -182,7 +210,7 @@ fn another_folder_is_left_alone(cx: &mut TestAppContext) {
     fs.insert_dir(&other, vec![file("z.txt", 1)]);
     let other_str = other.to_string_lossy().into_owned();
     // The view leaves before the archive is done.
-    start_compress(&view, cx, &["a.txt", "b.txt"]);
+    start_compress(&view, cx, &["a.txt", "b.txt"], CompressFormat::Zip);
     view.update(cx, |v, cx| v.navigate(other.clone(), NavKind::New, cx));
     wait_until(cx, &view, "other folder", loaded(&other_str));
     wait_until(cx, &view, "compressed", |v| v.archives.jobs.is_empty());
@@ -279,12 +307,8 @@ fn the_sidebar_keeps_the_keyboard(cx: &mut TestAppContext) {
 fn the_menu_names_the_archive_as_the_command_will(cx: &mut TestAppContext) {
     let (dir, _guard) = sandbox("label");
     let (_fs, view, cx) = open(cx, &dir, Vec::new());
-    let label = |view: &Entity<Explorer>, cx: &mut VisualTestContext| {
-        menu_labels(view, cx)
-            .unwrap_or_default()
-            .into_iter()
-            .find(|l| l.contains(".zip"))
-            .expect("a Compress row")
+    let labels = |view: &Entity<Explorer>, cx: &mut VisualTestContext| {
+        submenu_labels(view, cx, &t!("menu.compress_to")).expect("a Compress to submenu")
     };
 
     view.update(cx, |v, _| {
@@ -292,9 +316,21 @@ fn the_menu_names_the_archive_as_the_command_will(cx: &mut TestAppContext) {
             .select_names(["a.txt", "b.txt"].map(Arc::<str>::from));
     });
     right_click(&view, cx, Some(0));
-    assert!(label(&view, cx).contains("Report.zip"));
+    assert_eq!(
+        labels(&view, cx),
+        [
+            t!("menu.compress_zip", name = "Report.zip").into_owned(),
+            t!("menu.compress_7z", name = "Report.7z").into_owned()
+        ]
+    );
 
     view.update(cx, |v, _| v.selection.select_name(Arc::from("b.txt")));
     right_click(&view, cx, Some(1));
-    assert!(label(&view, cx).contains("b.zip"));
+    assert_eq!(
+        labels(&view, cx),
+        [
+            t!("menu.compress_zip", name = "b.zip").into_owned(),
+            t!("menu.compress_7z", name = "b.7z").into_owned()
+        ]
+    );
 }

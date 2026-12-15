@@ -116,14 +116,12 @@ fn several_archives_extract_each_into_its_own_folder(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, &dir, &["one.zip", "two.zip"]);
 
     menu_on(&view, cx, &["one.zip", "two.zip"]);
-    let labels = menu_labels(&view, cx).expect("menu open");
-    assert!(
-        labels.iter().any(|l| l.contains(&*t!("menu.extract_each"))),
-        "{labels:?}"
-    );
-    assert!(
-        labels.iter().any(|l| l.contains(&*t!("menu.extract_here"))),
-        "{labels:?}"
+    assert_eq!(
+        submenu_labels(&view, cx, &t!("menu.extract")).expect("an Extract submenu"),
+        [
+            t!("menu.extract_each").into_owned(),
+            t!("menu.extract_here").into_owned()
+        ]
     );
     run_command(&view, cx, MenuCommand::ExtractToFolder);
     wait_until(cx, &view, "both extracted", |v| v.archives.jobs.is_empty());

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use fylix_core::archive::{archive_kind, folder_name_for};
+use fylix_core::archive::{CompressFormat, archive_kind, folder_name_for};
 use gpui::{Context, MouseDownEvent, MouseUpEvent, Pixels, Point, Window, point};
 use rust_i18n::t;
 
@@ -674,28 +674,40 @@ impl Explorer {
         if single && !*is_dir && archive_kind(&name).is_some() {
             entries.push(MenuEntry::Separator);
             let folder = menu_name(&folder_name_for(&name));
-            entries.push(item(
-                lab_with("extract_to", t!("menu.extract_to", name = folder), &folder),
-                None,
-                C::ExtractToFolder,
-            ));
-            entries.push(item(
-                lab("extract_here", t!("menu.extract_here")),
-                None,
-                C::ExtractHere,
+            entries.push(archive_submenu(
+                "extract",
+                &t!("menu.extract"),
+                vec![
+                    item(
+                        lab_with("extract_to", t!("menu.extract_to", name = folder), &folder),
+                        None,
+                        C::ExtractToFolder,
+                    ),
+                    item(
+                        lab("extract_here", t!("menu.extract_here")),
+                        None,
+                        C::ExtractHere,
+                    ),
+                ],
             ));
         } else if !single && targets.iter().all(|(path, dir)| !dir && is_archive(path)) {
             // Several archives: each into a folder of its own, one after another (#407).
             entries.push(MenuEntry::Separator);
-            entries.push(item(
-                lab("extract_each", t!("menu.extract_each")),
-                None,
-                C::ExtractToFolder,
-            ));
-            entries.push(item(
-                lab("extract_here", t!("menu.extract_here")),
-                None,
-                C::ExtractHere,
+            entries.push(archive_submenu(
+                "extract",
+                &t!("menu.extract"),
+                vec![
+                    item(
+                        lab("extract_each", t!("menu.extract_each")),
+                        None,
+                        C::ExtractToFolder,
+                    ),
+                    item(
+                        lab("extract_here", t!("menu.extract_here")),
+                        None,
+                        C::ExtractHere,
+                    ),
+                ],
             ));
         }
         if single && !*is_dir && is_backdrop_image(&name) {
@@ -719,14 +731,24 @@ impl Explorer {
         // Search results may span folders, so compress is only offered in the normal list.
         if !self.search.mode {
             entries.push(MenuEntry::Separator);
-            let zip = menu_name(&format!(
-                "{}.zip",
-                zip_stem_for_targets(self.current_path(), targets)
-            ));
-            entries.push(item(
-                lab_with("compress", t!("menu.compress", name = zip), &zip),
-                None,
-                C::Compress,
+            let stem = zip_stem_for_targets(self.current_path(), targets);
+            let choice = |format: CompressFormat| {
+                let name = menu_name(&format!("{stem}.{}", format.extension()));
+                let (access, text) = match format {
+                    CompressFormat::Zip => ("compress_zip", t!("menu.compress_zip", name = name)),
+                    CompressFormat::SevenZip => {
+                        ("compress_7z", t!("menu.compress_7z", name = name))
+                    }
+                };
+                item(lab_with(access, text, &name), None, C::Compress(format))
+            };
+            entries.push(archive_submenu(
+                "compress",
+                &t!("menu.compress_to"),
+                vec![
+                    choice(CompressFormat::Zip),
+                    choice(CompressFormat::SevenZip),
+                ],
             ));
             entries.push(item(
                 lab("move_new", t!("menu.move_to_new_folder")),
@@ -1033,7 +1055,7 @@ fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
             C::OpenInNewWindow => Some("new_window"),
             C::TogglePin => Some("pin"),
             C::OpenTerminal => Some("terminal"),
-            C::Compress | C::ExtractToFolder | C::ExtractHere => Some("archive"),
+            C::Compress(_) | C::ExtractToFolder | C::ExtractHere => Some("archive"),
             C::OpenWith(_) | C::ChooseApp => Some("open_with"),
             C::CopyPath => Some("copy_path"),
             C::CopyRelativePath => Some("relative_path"),
@@ -1082,7 +1104,7 @@ const fn local_only(command: &MenuCommand) -> bool {
     matches!(
         command,
         C::OpenTerminal
-            | C::Compress
+            | C::Compress(_)
             | C::ExtractToFolder
             | C::ExtractHere
             | C::SetBackground
@@ -1107,7 +1129,14 @@ pub(crate) fn remote_menu(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
         .into_iter()
         .filter(|e| match e {
             MenuEntry::Item(item) => !local_only(&item.command),
-            MenuEntry::Submenu { shell, .. } => !shell,
+            MenuEntry::Submenu {
+                shell, children, ..
+            } => {
+                !shell
+                    && children
+                        .iter()
+                        .any(|c| matches!(c, MenuEntry::Item(i) if !local_only(&i.command)))
+            }
             MenuEntry::Actions(_) | MenuEntry::Separator => true,
         })
         .collect();
@@ -1164,6 +1193,24 @@ fn add_cloud_items(entries: &mut Vec<MenuEntry>, kept: bool) {
     entries.splice(at..at, [keep, free, MenuEntry::Separator]);
 }
 
+/// "Compress to" or "Extract": the archive commands, under the "archive" entry of Settings ›
+/// Context menu, as Windows 11 groups its own.
+fn archive_submenu(name: &'static str, label: &str, mut children: Vec<MenuEntry>) -> MenuEntry {
+    decorate(&mut children);
+    MenuEntry::Submenu {
+        label: label.to_owned().into(),
+        access: own_access(name, label, None),
+        enabled: true,
+        icon: None,
+        glyph: Some(Icon::Zip),
+        children,
+        shell: false,
+        lazy: None,
+        key: Some("archive"),
+        pin: None,
+    }
+}
+
 fn more_options() -> MenuEntry {
     let label = t!("menu.more_options");
     let access = own_access("more", &label, None);
@@ -1181,8 +1228,6 @@ fn more_options() -> MenuEntry {
     }
 }
 
-/// Zip file stem: a folder's name, or a file's name without extension (`report.docx` becomes
-/// `report.zip`).
 /// A file name inside a menu label: a long one keeps its start and end (the extension) around an
 /// ellipsis, so the menu keeps its usual width (#87).
 fn menu_name(name: &str) -> String {

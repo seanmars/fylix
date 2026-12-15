@@ -254,12 +254,12 @@ mod access_tests {
         (
             "file_archive",
             "open compress move_new choose_app shelf copy_path reveal props more cut copy rename \
-         delete extract_to extract_here copy_rel link keep free",
+         delete extract copy_rel link keep free",
         ),
         (
             "files_archives",
             "open compress move_new shelf copy_path reveal props more cut copy rename delete \
-         extract_each extract_here copy_rel keep free",
+         extract copy_rel keep free",
         ),
         (
             "file_image",
@@ -287,6 +287,9 @@ mod access_tests {
          props more undo",
         ),
         ("view_sub", "view_details view_icons view_columns"),
+        ("compress_sub", "compress_zip compress_7z"),
+        ("extract_sub", "extract_to extract_here"),
+        ("extract_each_sub", "extract_each extract_here"),
         ("new_bg", "new_folder new_text"),
         ("new_in", "new_file_in new_folder_in"),
         ("sort_sub", "asc desc then_by"),
@@ -343,7 +346,8 @@ mod access_tests {
          fav_add=sidebar.add_favorite fav_remove=sidebar.remove_favorite \
          terminal=menu.open_terminal extract_to=menu.extract_to extract_each=menu.extract_each \
          extract_here=menu.extract_here set_bg=menu.set_background \
-         import=menu.import_settings compress=menu.compress move_new=menu.move_to_new_folder \
+         import=menu.import_settings compress=menu.compress_to compress_zip=menu.compress_zip \
+         compress_7z=menu.compress_7z extract=menu.extract move_new=menu.move_to_new_folder \
          new_window=menu.open_new_window link=menu.go_to_link_target \
          file_location=menu.open_file_location choose_app=menu.choose_app \
          shelf=menu.add_to_shelf copy_path=menu.copy_path copy_rel=menu.copy_relative_path \
@@ -471,7 +475,10 @@ mod access_tests {
                 let label = t!(label_key, locale = locale, name = "", dest = "", op = "");
                 let access = access_in(locale, name, &label, None).expect("a letter");
                 assert_eq!(access.at, None, "{locale}: {name}");
-                assert!(access.key.is_ascii_uppercase(), "{locale}: {name}");
+                assert!(
+                    access.key.is_ascii_uppercase() || access.key.is_ascii_digit(),
+                    "{locale}: {name}"
+                );
             }
         }
     }

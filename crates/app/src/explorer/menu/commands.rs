@@ -158,7 +158,7 @@ impl Explorer {
                 });
             }
             C::OpenTerminal => self.open_terminal(&targets),
-            C::Compress => self.start_compress(&targets, cx),
+            C::Compress(format) => self.start_compress(&targets, format, cx),
             C::MoveToNewFolder => self.move_into_new_folder(cx),
             C::CopyToPeer | C::MoveToPeer => self.transfer_to_peer(command == C::MoveToPeer, cx),
             C::OpenInNewWindow => {

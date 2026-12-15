@@ -151,8 +151,8 @@ pub(crate) enum MenuCommand {
     Redo,
     /// Open in terminal (the selected folder, or the current one).
     OpenTerminal,
-    /// Compress the selection into one zip.
-    Compress,
+    /// Compress the selection into one archive of this format.
+    Compress(fylix_core::archive::CompressFormat),
     /// Move the selection into a new folder.
     MoveToNewFolder,
     /// Split view: copy the selection to the other pane's folder (Alt+C).
@@ -274,7 +274,7 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::Undo => Icon::Undo,
         C::Redo => Icon::Redo,
         C::OpenTerminal => Icon::Terminal,
-        C::Compress => Icon::Zip,
+        C::Compress(_) => Icon::Zip,
         C::Refresh => Icon::Refresh,
         C::ViewDetails => Icon::ViewList,
         C::ViewIcons => Icon::ViewGrid,
@@ -385,7 +385,8 @@ pub(crate) enum MenuEntry {
         shell: bool,
         /// A Windows submenu filled only when it is opened (`explorer/menu/lazy.rs`).
         lazy: Option<lazy::LazySubmenu>,
-        /// Fylix's own submenus: which entry of Settings › Context menu it is (`view`, `new`).
+        /// Fylix's own submenus: which entry of Settings › Context menu it is (`view`, `new`,
+        /// `archive`).
         key: Option<&'static str>,
         /// Windows submenus: key used to pin the whole submenu to the main menu (see
         /// [`pin_key`]), as for an item (#88).
@@ -931,6 +932,25 @@ impl ContextMenu {
     #[cfg(test)]
     pub(crate) fn labels(&self) -> Vec<String> {
         self.labels_at(0)
+    }
+
+    /// Test helper: the item labels of the top-level submenu `label`.
+    #[cfg(test)]
+    pub(crate) fn submenu_labels(&self, label: &str) -> Option<Vec<String>> {
+        self.level(0).iter().find_map(|e| match e {
+            MenuEntry::Submenu {
+                label: l, children, ..
+            } if l.as_ref() == label => Some(
+                children
+                    .iter()
+                    .filter_map(|c| match c {
+                        MenuEntry::Item(i) => Some(i.label.to_string()),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        })
     }
 
     /// Test helper: the commands of the items at the top level, in order.

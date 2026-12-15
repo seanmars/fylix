@@ -27,8 +27,8 @@ pub(crate) struct ExtractJob {
     job: u64,
     ops: Arc<crate::shell::OpProgress>,
     pub(crate) progress: ExtractProgress,
-    /// The folder it makes its new folder or zip in, and that name (lowercase): taken for the jobs
-    /// queued after it, before it exists.
+    /// The folder it makes its new folder or archive in, and that name (lowercase): taken for the
+    /// jobs queued after it, before it exists.
     claim: Option<(PathBuf, String)>,
 }
 
@@ -188,17 +188,24 @@ impl Explorer {
         );
     }
 
-    /// Zips into the same folder, named after the first item, or after the folder for several
-    /// items (made unique). Runs in the background with cancellable progress in the banner, after
-    /// this tab's extraction or compression running now, if any (#407).
-    pub(super) fn start_compress(&mut self, targets: &[(PathBuf, bool)], cx: &mut Context<Self>) {
+    /// Compresses into a `format` archive in the same folder, named after the first item, or
+    /// after the folder for several items (made unique). Runs in the background with cancellable
+    /// progress in the banner, after this tab's extraction or compression running now, if any
+    /// (#407).
+    pub(super) fn start_compress(
+        &mut self,
+        targets: &[(PathBuf, bool)],
+        format: archive::CompressFormat,
+        cx: &mut Context<Self>,
+    ) {
         let (Some((first, _)), Some(model)) = (targets.first(), self.model.as_ref()) else {
             return;
         };
         let stem = zip_stem_for_targets(Some(&model.path), targets);
         let parent = model.path.clone();
         let taken = self.taken_names(&parent);
-        let name = fylix_core::path::unique_file_name(&stem, "zip", |n| taken.contains(n));
+        let name =
+            fylix_core::path::unique_file_name(&stem, format.extension(), |n| taken.contains(n));
         let dest = parent.join(&name);
         let sources: Vec<PathBuf> = targets.iter().map(|(p, _)| p.clone()).collect();
         let first_name = first.file_name().map_or_else(
@@ -224,6 +231,7 @@ impl Explorer {
                 let result = archive::compress(
                     &sources,
                     &dest,
+                    format,
                     &archive::CompressOptions {
                         cancel: &ops.cancel,
                         progress,
@@ -241,7 +249,7 @@ impl Explorer {
         );
     }
 
-    /// Names in `folder` (lowercase) that a new folder or zip can't take: the items listed, and
+    /// Names in `folder` (lowercase) that a new folder or archive can't take: the items listed, and
     /// what this tab's queued and running jobs will make there before it shows up.
     fn taken_names(&self, folder: &Path) -> std::collections::HashSet<String> {
         let listed = self
@@ -506,6 +514,8 @@ impl Explorer {
     }
 }
 
+/// Archive file stem: a folder's name, or a file's name without extension (`report.docx` becomes
+/// `report.zip`).
 fn zip_stem_for(path: &std::path::Path, is_dir: bool) -> String {
     let stem = if is_dir {
         path.file_name()
@@ -527,8 +537,8 @@ fn zip_stem_for_selection(dir: &std::path::Path, targets: &[(PathBuf, bool)]) ->
     (!name.trim().is_empty()).then(|| name.into_owned())
 }
 
-/// The archive name (without `.zip`) for `targets` compressed in `dir`: what the menu label says
-/// and what [`Explorer::start_compress`] uses. `targets` is not empty.
+/// The archive name (without its extension) for `targets` compressed in `dir`: what the menu
+/// labels say and what [`Explorer::start_compress`] uses. `targets` is not empty.
 pub(super) fn zip_stem_for_targets(
     dir: Option<&std::path::Path>,
     targets: &[(PathBuf, bool)],

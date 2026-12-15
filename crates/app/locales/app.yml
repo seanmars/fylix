@@ -4498,6 +4498,14 @@ menu.ctrl_click:
   es: Ctrl+clic
   pt-BR: Ctrl+clique
   ja: Ctrl+クリック
+menu.extract:
+  en: Extract
+  zh-TW: 解壓縮
+  zh-CN: 解压
+  de: Extrahieren
+  es: Extraer
+  pt-BR: Extrair
+  ja: 展開
 menu.extract_to:
   en: "Extract to “%{name}\\”"
   zh-TW: 解壓縮到「%{name}\」
@@ -7046,14 +7054,30 @@ menu.open_with:
   es: Abrir con %{name}
   pt-BR: Abrir com %{name}
   ja: "%{name} で開く"
-menu.compress:
-  en: "Compress to “%{name}”"
-  zh-TW: "壓縮成「%{name}」"
-  zh-CN: "压缩为“%{name}”"
-  de: In „%{name}“ komprimieren
-  es: Comprimir en “%{name}”
-  pt-BR: Compactar em “%{name}”
-  ja: "「%{name}」に圧縮"
+menu.compress_to:
+  en: Compress to
+  zh-TW: 壓縮成
+  zh-CN: 压缩为
+  de: Komprimieren in
+  es: Comprimir en
+  pt-BR: Compactar em
+  ja: 圧縮先
+menu.compress_zip:
+  en: "ZIP file “%{name}”"
+  zh-TW: "ZIP 檔案「%{name}」"
+  zh-CN: "ZIP 文件“%{name}”"
+  de: ZIP-Datei „%{name}“
+  es: Archivo ZIP “%{name}”
+  pt-BR: Arquivo ZIP “%{name}”
+  ja: "ZIP ファイル「%{name}」"
+menu.compress_7z:
+  en: "7z file “%{name}”"
+  zh-TW: "7z 檔案「%{name}」"
+  zh-CN: "7z 文件“%{name}”"
+  de: 7z-Datei „%{name}“
+  es: Archivo 7z “%{name}”
+  pt-BR: Arquivo 7z “%{name}”
+  ja: "7z ファイル「%{name}」"
 toast.compressing:
   en: "Compressing %{name}"
   zh-TW: "正在壓縮 %{name}"
@@ -11188,6 +11212,30 @@ access.compress:
   es: "P"
   pt-BR: "E"
   ja: "P"
+access.compress_zip:
+  en: "Z"
+  zh-TW: "Z"
+  zh-CN: "Z"
+  de: "Z"
+  es: "Z"
+  pt-BR: "Z"
+  ja: "Z"
+access.compress_7z:
+  en: "7"
+  zh-TW: "7"
+  zh-CN: "7"
+  de: "7"
+  es: "7"
+  pt-BR: "7"
+  ja: "7"
+access.extract:
+  en: "E"
+  zh-TW: "E"
+  zh-CN: "E"
+  de: "T"
+  es: "X"
+  pt-BR: "T"
+  ja: "E"
 access.move_new:
   en: "F"
   zh-TW: "F"
