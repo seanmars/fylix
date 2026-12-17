@@ -10,7 +10,7 @@ use rust_i18n::t;
 
 use super::rows::{
     Ui, card, card_min_h, choice, group, group_with, needs, row, row_desc, row_icon, row_text, set,
-    sub_row, switch, text_button,
+    sub_row_with, switch, text_button,
 };
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
@@ -149,9 +149,10 @@ fn search_page(s: &Settings, ui: &Ui, cx: &mut Context<SettingsPanel>) -> Vec<An
                         st.global_search = !st.global_search;
                     }),
                 ))
-                // Where Ctrl+F searches (#513).
-                .child(sub_row(
+                // Where an empty search box starts: Ctrl+F, a click into it (#513, #896).
+                .child(sub_row_with(
                     t!("settings.search_default"),
+                    Some(t!("settings.search_default_desc")),
                     choice(
                         "search-default",
                         &[

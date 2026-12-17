@@ -625,7 +625,7 @@ impl Explorer {
                 let typing = this.top_row.search_press.is_none();
                 this.top_row.search_focused_on_press = collapsed || summary || typing;
                 if collapsed {
-                    this.focus_filter_input(window, cx);
+                    this.enter_search_box(typing, window, cx);
                 } else if summary {
                     this.search_summary_pressed(e.position, false, window, cx);
                 }
@@ -652,8 +652,10 @@ impl Explorer {
             )
         })
         .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+            // The press already took the focus into the text box, so "was it in the box" is
+            // what the press recorded: not typing, or this wouldn't be the entering click.
             if !std::mem::take(&mut this.top_row.search_focused_on_press) {
-                this.focus_filter_input(window, cx);
+                this.enter_search_box(false, window, cx);
             }
         }))
     }
