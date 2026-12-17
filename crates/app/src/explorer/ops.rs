@@ -1289,20 +1289,7 @@ impl Explorer {
             paths: targets.into_iter().map(|(p, _)| p).collect(),
             cut,
         };
-        let count = files.paths.len();
-        let shell = Arc::clone(&self.services.shell);
-        let tx = self.events_tx.clone();
-        spawn_thread("clipboard", move || {
-            let result = shell.set_clipboard_files(&files);
-            let _ = tx.send(AppEvent::ClipboardSet {
-                result,
-                cut,
-                count,
-                parent,
-                names,
-            });
-        });
-        cx.notify();
+        self.set_clipboard(files, parent, names, cx);
     }
 
     pub(super) fn handle_clipboard_set(
@@ -1342,6 +1329,15 @@ impl Explorer {
         let Some(dest) = self.current_path().map(PathBuf::from) else {
             return;
         };
+        self.paste_into(dest, cx);
+    }
+
+    /// Pastes the clipboard's files into `dest`, the folder shown; after the copies under way are
+    /// on the clipboard ([`Self::paste_after_copying`]).
+    pub(super) fn paste_into(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
+        if self.paste_after_copying(&dest, cx) {
+            return;
+        }
         let shell = Arc::clone(&self.services.shell);
         let env = self.job_env(true, cx);
         let tx = self.events_tx.clone();

@@ -32,6 +32,7 @@ mod compare;
 mod confirm;
 mod conflict_dialog;
 mod conflicts;
+mod copying;
 mod details;
 mod dnd;
 // The shared drop policy: every place that takes drops asks it (through `dnd.rs`).
