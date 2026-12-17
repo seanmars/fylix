@@ -82,6 +82,7 @@ mod quick_look_video;
 mod quiet_toasts;
 mod quiet_update;
 mod remote;
+mod row_marquee;
 mod scale;
 mod screen;
 mod search_columns;
