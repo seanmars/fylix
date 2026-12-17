@@ -717,6 +717,21 @@ pub struct OpProgress {
     /// Items on their way to the Recycle Bin were deleted for good instead: Windows asked, as
     /// they didn't fit, and the user agreed (#1132).
     pub deleted_for_good: std::sync::atomic::AtomicBool,
+    /// When [`Self::request_cancel`] was first called: the log says how long stopping took.
+    cancelled_at: std::sync::OnceLock<std::time::Instant>,
+}
+
+impl OpProgress {
+    /// When the operation was cancelled through [`Self::request_cancel`], if it was.
+    pub fn cancelled_at(&self) -> Option<std::time::Instant> {
+        self.cancelled_at.get().copied()
+    }
+
+    /// Cancels the operation: it stops before its next item. Timed for the log.
+    pub fn request_cancel(&self) {
+        let _ = self.cancelled_at.set(std::time::Instant::now());
+        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// Parameters for connecting to a share, collected by Fylix's dialog.

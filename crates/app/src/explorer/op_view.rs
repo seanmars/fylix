@@ -724,7 +724,7 @@ fn cancel_button(ix: usize, row: &Row, cx: &mut Context<Explorer>) -> AnyElement
         t!("toast.cancel").into_owned(),
         true,
         cx.listener(move |_, _: &ClickEvent, _, cx| {
-            progress.cancel.store(true, Ordering::Relaxed);
+            progress.request_cancel();
             // A queued job leaves the line right away.
             crate::op_queue::wake();
             cx.notify();

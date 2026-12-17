@@ -541,7 +541,7 @@ impl Explorer {
     /// Cancels the job the banner shows: the first in line, the one running.
     pub(crate) fn cancel_extract(&mut self) {
         if let Some(job) = self.archives.jobs.first() {
-            job.ops.cancel.store(true, Ordering::Relaxed);
+            job.ops.request_cancel();
         }
     }
 }

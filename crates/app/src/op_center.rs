@@ -82,6 +82,9 @@ const HISTORY_MAX: usize = 20;
 const TICK: Duration = Duration::from_millis(200);
 /// Speed averages over this window
 const RATE_WINDOW: Duration = Duration::from_secs(4);
+/// A cancelled job not stopped this long after is let go (see [`OpCenter::tick`]): the drive it
+/// waits on doesn't answer. Windows stops a job that can stop well within it.
+const LET_GO_AFTER: Duration = Duration::from_secs(3);
 /// Estimate time left only past this fraction and running time (early estimates jump around)
 const ETA_MIN_FRACTION: f64 = 0.03;
 const ETA_MIN_ELAPSED: Duration = Duration::from_secs(3);
@@ -119,6 +122,9 @@ pub(crate) struct Job {
     answers: crate::explorer::Answers,
     /// Was waiting in the queue at the last poll; the clock restarts when it starts for real.
     was_queued: bool,
+    /// When Cancel was seen while it ran. A job not stopped [`LET_GO_AFTER`] later is let go
+    /// ([`OpCenter::tick`]).
+    stopping_since: Option<Instant>,
     /// Recent (time, items done, bytes done) samples for speed
     samples: VecDeque<(Instant, u64, u64)>,
 }
@@ -551,8 +557,10 @@ impl OpCenter {
             failures: None,
             answers: Vec::new(),
             was_queued: false,
+            stopping_since: None,
             samples: VecDeque::new(),
         });
+        log::info!("op {id} ({verb}): started");
         // Notify views watching this global that a job was added.
         cx.update_global::<Self, _>(|_, _| {});
         Self::keep_ticking(cx);
@@ -592,6 +600,31 @@ impl OpCenter {
             let Some(job) = center.jobs.iter_mut().find(|job| job.id == id) else {
                 return;
             };
+            let outcome = match result {
+                Ok(OpOutcome::Done) => "done",
+                Ok(OpOutcome::Cancelled) => "cancelled",
+                Err(_) => "failed",
+            };
+            // Timed from the click when the cancel came through it, else from when the periodic
+            // tick first saw it.
+            let after_cancel = job
+                .progress
+                .cancelled_at()
+                .or(job.stopping_since)
+                .map_or_else(String::new, |since| {
+                    format!(", {:?} after cancel", since.elapsed())
+                });
+            // Let go while stuck (`tick`): it stays cancelled, as its card has said since.
+            if !job.running() && job.stopping_since.is_some() {
+                log::info!(
+                    "op {id} ({verb}): let go before, came back at last: {outcome}{after_cancel}"
+                );
+                return;
+            }
+            log::info!(
+                "op {id} ({verb}): {outcome} in {:?}{after_cancel}",
+                job.started.elapsed()
+            );
             job.verb = verb;
             // Run as administrator: the card is answered, whatever came of it.
             if job
@@ -713,6 +746,7 @@ impl OpCenter {
             job.started = Instant::now();
             job.samples.clear();
             job.was_queued = false;
+            job.stopping_since = None;
             Some((op, progress, job.answers.clone()))
         });
         if started.is_some() {
@@ -844,6 +878,26 @@ impl OpCenter {
                     took: job.started.elapsed(),
                 };
                 continue;
+            }
+            // Cancelled, and not stopped a while later: it is stuck in Windows (a drive that
+            // doesn't answer), which may never return. The card says it is cancelled and the
+            // jobs behind it on its drives go on; its thread stays until Windows lets go.
+            if job.progress.cancel.load(Ordering::Relaxed) {
+                let id = job.id;
+                let since = *job.stopping_since.get_or_insert_with(|| {
+                    log::info!("op {id}: cancel asked");
+                    now
+                });
+                if now.duration_since(since) >= LET_GO_AFTER {
+                    log::warn!(
+                        "op {id} ({}): not stopped {:?} after cancel, stuck in Windows: let go",
+                        job.verb,
+                        now.duration_since(since)
+                    );
+                    crate::op_queue::let_go(&job.progress);
+                    job.state = JobState::Cancelled;
+                    continue;
+                }
             }
             // Waiting in the queue: no speed, and time spent waiting doesn't count.
             let queued = job.progress.queued.load(Ordering::Relaxed);
@@ -995,6 +1049,7 @@ mod tests {
             failures: None,
             answers: Vec::new(),
             was_queued: false,
+            stopping_since: None,
             samples: VecDeque::new(),
         };
         assert_eq!(job.detail(), t!("ops.state_preparing"));
@@ -1030,6 +1085,7 @@ mod tests {
             failures: None,
             answers: Vec::new(),
             was_queued: false,
+            stopping_since: None,
             samples: VecDeque::new(),
         };
         progress.work_in_bytes.store(true, Ordering::Relaxed);
@@ -1108,6 +1164,7 @@ mod tests {
             failures: None,
             answers: Vec::new(),
             was_queued: false,
+            stopping_since: None,
             samples: VecDeque::new(),
         };
         let mut center = OpCenter::default();
@@ -1119,6 +1176,41 @@ mod tests {
         assert_eq!(center.jobs.len(), HISTORY_MAX + 1);
         assert!(center.jobs[0].running(), "running jobs are never evicted");
         assert_eq!(center.jobs[1].id, 6, "the oldest are evicted");
+    }
+
+    /// A cancelled job that doesn't stop (stuck in Windows) is let go after a few seconds: its card
+    /// says cancelled and it no longer counts as running (a quit waits no more); one that stops in
+    /// time isn't.
+    #[test]
+    fn a_cancelled_job_stuck_in_windows_is_let_go() {
+        let mut center = OpCenter::default();
+        let progress = Arc::new(OpProgress::default());
+        center.jobs.push(Job {
+            id: 1,
+            verb: "op.copy",
+            subject: None,
+            progress: Arc::clone(&progress),
+            started: Instant::now(),
+            state: JobState::Running,
+            undo: None,
+            redo: None,
+            retry: None,
+            admin: None,
+            failures: None,
+            answers: Vec::new(),
+            was_queued: false,
+            stopping_since: None,
+            samples: VecDeque::new(),
+        });
+        assert!(center.tick(), "running");
+        assert_eq!(center.jobs[0].stopping_since, None, "not cancelled yet");
+        progress.cancel.store(true, Ordering::Relaxed);
+        assert!(center.tick());
+        assert!(center.jobs[0].running(), "just cancelled: still stopping");
+        assert!(center.jobs[0].stopping_since.is_some());
+        center.jobs[0].stopping_since = Instant::now().checked_sub(LET_GO_AFTER);
+        assert!(!center.tick(), "nothing runs once it is let go");
+        assert_eq!(center.jobs[0].state, JobState::Cancelled);
     }
 
     /// Time spent waiting in the queue doesn't count toward the job's duration or speed.
@@ -1142,6 +1234,7 @@ mod tests {
             failures: None,
             answers: Vec::new(),
             was_queued: false,
+            stopping_since: None,
             samples: VecDeque::new(),
         });
         assert!(center.jobs[0].queued());
@@ -1180,6 +1273,7 @@ mod tests {
                 failures: None,
                 answers: Vec::new(),
                 was_queued: false,
+                stopping_since: None,
                 samples: VecDeque::new(),
             });
         }

@@ -164,7 +164,7 @@ impl Explorer {
                 vec![(
                     t!("toast.cancel"),
                     Box::new(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        cancel.cancel.store(true, Ordering::Relaxed);
+                        cancel.request_cancel();
                         cx.notify();
                     })) as Listener,
                 )],
@@ -201,7 +201,7 @@ impl Explorer {
                     (
                         t!("toast.cancel"),
                         Box::new(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                            cancel.cancel.store(true, Ordering::Relaxed);
+                            cancel.request_cancel();
                             cx.notify();
                         })) as Listener,
                     )
