@@ -283,19 +283,7 @@ impl Explorer {
             C::ShellPart { session, id } => {
                 self.invoke_shell_menu(session, id, menu.position, window);
             }
-            C::TogglePin => {
-                let path = match targets.first() {
-                    Some((path, true)) => Some(path.clone()),
-                    Some(_) => None,
-                    None => self.current_path().map(PathBuf::from),
-                };
-                if let Some(path) = path {
-                    let places = Arc::clone(&self.places);
-                    SettingsStore::global(cx).update(cx, |s, cx| {
-                        s.update(|st| st.toggle_pin(&path, &places), cx);
-                    });
-                }
-            }
+            C::TogglePin => self.toggle_favorite(&targets, cx),
         }
         cx.notify();
     }

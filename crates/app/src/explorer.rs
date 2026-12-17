@@ -35,6 +35,7 @@ mod conflicts;
 mod copying;
 mod details;
 mod dnd;
+mod favorite_ops;
 // The shared drop policy: every place that takes drops asks it (through `dnd.rs`).
 pub(crate) mod drop_policy;
 pub(crate) mod elevate;

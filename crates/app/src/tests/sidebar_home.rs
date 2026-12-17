@@ -1,5 +1,7 @@
 //! GPUI tests: the sidebar and the Home page.
 
+use std::rc::Rc;
+
 use super::*;
 
 #[gpui::test]
@@ -52,6 +54,17 @@ fn pin_folders_favorites_and_expand_the_tree(cx: &mut TestAppContext) {
         settings(cx).favorites,
         Some(vec![PathBuf::from(r"C:\home\Desktop")])
     );
+    // As from the sidebar, the notice offers Undo, which puts it back where it was.
+    let undo = view.update(cx, |v, _| v.notice.action.as_ref().map(|a| Rc::clone(&a.run)));
+    let undo = undo.expect("Undo on the notice");
+    cx.update(|_, cx| undo(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        settings(cx).favorites,
+        Some(vec![PathBuf::from(r"C:\home\Desktop"), b.clone()])
+    );
+    right_click(&view, cx, Some(1));
+    run_command(&view, cx, MenuCommand::TogglePin);
 
     // Tree: expanding b lists subfolders (no files) in the background, in case-insensitive natural
     // order. Folders without subfolders are detected up front (no expand chevron).

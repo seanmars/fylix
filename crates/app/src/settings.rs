@@ -35,6 +35,18 @@ pub(crate) enum PinSlot {
     List(usize),
 }
 
+/// A favorite taken off ([`Settings::take_favorite`]): what Undo puts back.
+#[derive(Clone)]
+pub(crate) struct RemovedFavorite {
+    path: PathBuf,
+    /// Its slot on the tiles or in the list.
+    slot: PinSlot,
+    /// The name the user gave it (#259), which removing forgets.
+    name: Option<String>,
+    /// The tiles were the default folders (`Settings::favorites` unset).
+    default_tiles: bool,
+}
+
 /// A sidebar section. Favorites, This PC, WSL and Network collapse to their heading; Home (its row)
 /// never collapses, nor do the tabs. Home, Favorites, the Shelf, This PC, WSL and Network can be hidden
 /// (#323); the tiles belong to Favorites. The Shelf hides but doesn't collapse here: its own row
@@ -1567,6 +1579,45 @@ impl Settings {
         self.favorite_names.remove(&crate::place_names::key(path));
     }
 
+    /// [`Self::unpin`], returning what [`Self::put_back_favorite`] puts back. `None` when `path`
+    /// isn't a favorite.
+    pub(crate) fn take_favorite(
+        &mut self,
+        path: &Path,
+        places: &[crate::shell::Place],
+    ) -> Option<RemovedFavorite> {
+        let tile = self.tiles(places).iter().position(|p| p == path);
+        let row = || self.pinned.iter().position(|p| p == path);
+        let removed = RemovedFavorite {
+            slot: tile.map(PinSlot::Tile).or_else(|| row().map(PinSlot::List))?,
+            path: path.to_path_buf(),
+            name: self.favorite_name(path).map(str::to_owned),
+            default_tiles: self.favorites.is_none(),
+        };
+        self.unpin(path, places);
+        Some(removed)
+    }
+
+    /// Undoes [`Self::take_favorite`]: the favorite goes back to its slot as it was, with its
+    /// name. Tiles that were the defaults, and hold the same again, are unset again.
+    pub(crate) fn put_back_favorite(
+        &mut self,
+        removed: &RemovedFavorite,
+        places: &[crate::shell::Place],
+    ) {
+        self.insert_pin(&removed.path, removed.slot, places);
+        if removed.default_tiles {
+            let tiles = self.favorites.take();
+            if tiles.as_ref() != Some(&self.tiles(places)) {
+                self.favorites = tiles;
+            }
+        }
+        if let Some(name) = removed.name.clone() {
+            self.favorite_names
+                .insert(crate::place_names::key(&removed.path), name);
+        }
+    }
+
     /// Pins or unpins.
     pub(crate) fn toggle_pin(&mut self, path: &Path, places: &[crate::shell::Place]) {
         if !self.pin(path, places) {
@@ -2888,6 +2939,38 @@ mod tests {
         assert_eq!(tiles.len(), 31);
         assert_eq!(tiles[3], p(51));
         assert_eq!(many.pinned, [p(50)]);
+    }
+
+    /// A favorite taken off (from the file list's menu or dragged off the sidebar) comes back
+    /// with Undo where it was, with its name; default tiles stay the defaults.
+    #[test]
+    fn a_removed_favorite_comes_back_where_it_was() {
+        use crate::shell::{KnownFolder, Place, PlaceKind};
+        let places = vec![Place {
+            label: "Desktop".into(),
+            path: PathBuf::from(r"C:\home\Desktop"),
+            kind: PlaceKind::Folder(KnownFolder::Desktop),
+        }];
+        let desktop = PathBuf::from(r"C:\home\Desktop");
+        let mut s = Settings::default();
+        let removed = s.take_favorite(&desktop, &places).expect("a default tile");
+        assert!(!s.is_pinned(&desktop, &places));
+        s.put_back_favorite(&removed, &places);
+        assert_eq!(s.favorites, None, "the defaults again");
+        let p = |n: usize| PathBuf::from(format!(r"D:\p{n}"));
+        let mut s = Settings {
+            favorites: Some(vec![p(0), p(1)]),
+            pinned: vec![p(10), p(11)],
+            ..Settings::default()
+        };
+        s.favorite_names
+            .insert(crate::place_names::key(&p(11)), "Eleven".to_owned());
+        let removed = s.take_favorite(&p(11), &places).expect("in the list");
+        assert_eq!(s.favorite_name(&p(11)), None);
+        s.put_back_favorite(&removed, &places);
+        assert_eq!(s.pinned, [p(10), p(11)]);
+        assert_eq!(s.favorite_name(&p(11)), Some("Eleven"));
+        assert!(s.take_favorite(&p(99), &places).is_none(), "not a favorite");
     }
 
     /// Folders dragged onto the sidebar go in at an insertion point, whether pinned before or not.
