@@ -736,15 +736,39 @@ impl JobEnv {
         }
     }
 
-    /// Waits for this job's turn in the queue; `Err` if cancelled while waiting. Background
-    /// thread.
+    /// Waits for this job's turn in the queue (see `op_queue.rs` for who waits for whom); `Err`
+    /// if cancelled while waiting. `sources`: what a copy or move reads, measured only if it would
+    /// wait. Background thread.
     fn turn(
         &self,
-        paths: &[PathBuf],
+        claim: crate::op_queue::Claim,
+        sources: &[PathBuf],
         progress: &OpProgress,
     ) -> Result<crate::op_queue::Turn<'static>, OpOutcome> {
-        let keys = crate::op_queue::drive_keys(&*self.shell, paths.iter().map(PathBuf::as_path));
-        crate::op_queue::enter(keys, self.serialize, progress).ok_or(OpOutcome::Cancelled)
+        let fs = &*self.fs;
+        crate::op_queue::enter(claim, self.serialize, progress, || {
+            crate::op_queue::transfer_is_small(fs, sources)
+        })
+        .ok_or(OpOutcome::Cancelled)
+    }
+
+    /// [`Self::turn`] for `op`, on the drives of its paths.
+    fn op_turn(
+        &self,
+        op: &FileOp,
+        progress: &OpProgress,
+    ) -> Result<crate::op_queue::Turn<'static>, OpOutcome> {
+        let drives = self.drives(&op_paths(op));
+        let sources: &[PathBuf] = match op {
+            FileOp::Copy { sources, .. } | FileOp::Move { sources, .. } => sources,
+            _ => &[],
+        };
+        self.turn(crate::op_queue::Claim::of_op(op, drives), sources, progress)
+    }
+
+    /// The physical drives `paths` are on ([`crate::op_queue::drive_keys`]).
+    fn drives(&self, paths: &[PathBuf]) -> Vec<String> {
+        crate::op_queue::drive_keys(&*self.shell, paths.iter().map(PathBuf::as_path))
     }
 
     /// Runs an operation: hands copies and moves to the external copy program when set, otherwise
@@ -797,7 +821,7 @@ impl JobEnv {
             }
         }
         let turn = if op.listed() {
-            match self.turn(&op_paths(op), progress) {
+            match self.op_turn(op, progress) {
                 Ok(turn) => Some(turn),
                 Err(outcome) => return (Ok(outcome), None, false, None, None),
             }
@@ -865,13 +889,14 @@ impl JobEnv {
         progress: &Arc<OpProgress>,
     ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let paths = op_paths(&settled.op);
-            let turn = match self.turn(&paths, progress) {
+            let turn = match self.op_turn(&settled.op, progress) {
                 Ok(turn) => turn,
                 Err(outcome) => return (Ok(outcome), None),
             };
             turn.makes(settled);
-            let remote = paths.iter().any(|p| fylix_core::remote::is_remote(p));
+            let remote = op_paths(&settled.op)
+                .iter()
+                .any(|p| fylix_core::remote::is_remote(p));
             let (result, undo) = self.shell.file_op_settled(settled, self.owner, progress);
             let result = self.verified(settled, remote, result, undo.as_ref(), progress);
             (result, undo)
@@ -890,7 +915,7 @@ impl JobEnv {
         earlier: &[(super::conflicts::Conflict, super::conflicts::Choice)],
     ) -> (Result<OpOutcome, ShellError>, Option<Vec<Arc<str>>>) {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let turn = match self.turn(&op_paths(op), progress) {
+            let turn = match self.op_turn(op, progress) {
                 Ok(turn) => turn,
                 Err(outcome) => return (Ok(outcome), None),
             };
@@ -960,7 +985,14 @@ impl JobEnv {
     /// Runs an undo after waiting for its turn on the drives it touches. Background thread.
     fn undo(&self, undo: &Undo, progress: &Arc<OpProgress>) -> Result<OpOutcome, ShellError> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _turn = match self.turn(&crate::op_queue::undo_paths(undo), progress) {
+            let drives = self.drives(&crate::op_queue::undo_paths(undo));
+            // Items going back to another volume are copied there: measured like a copy.
+            let sources: Vec<PathBuf> = match undo {
+                Undo::PutBack(items) => items.iter().map(|i| PathBuf::from(&i.now)).collect(),
+                Undo::Remove(_) => Vec::new(),
+            };
+            let claim = crate::op_queue::Claim::of_undo(undo, drives);
+            let _turn = match self.turn(claim, &sources, progress) {
                 Ok(turn) => turn,
                 Err(outcome) => return Ok(outcome),
             };
@@ -1454,6 +1486,8 @@ fn verify_copies(
         };
         let found = fylix_core::verify::compare(&source, &copy, &progress.cancel, &mut |n| {
             progress.work_done.fetch_add(n, Ordering::Relaxed);
+            // Between two blocks read: a paused job waits here.
+            progress.wait_if_paused();
         });
         for mismatch in found {
             let name = mismatch.path.display().to_string();

@@ -8676,6 +8676,30 @@ ops.state_preparing_items_other:
   es: Preparando %{count} elementos…
   pt-BR: Preparando %{count} itens…
   ja: "%{count} 個の項目を準備中…"
+ops.pause:
+  en: "Pause"
+  zh-TW: "暫停"
+  zh-CN: "暂停"
+  de: Anhalten
+  es: Pausar
+  pt-BR: Pausar
+  ja: 一時停止
+ops.resume:
+  en: "Resume"
+  zh-TW: "繼續"
+  zh-CN: "继续"
+  de: Fortsetzen
+  es: Reanudar
+  pt-BR: Retomar
+  ja: 再開
+ops.state_paused:
+  en: "Paused"
+  zh-TW: "已暫停"
+  zh-CN: "已暂停"
+  de: Angehalten
+  es: En pausa
+  pt-BR: Pausado
+  ja: 一時停止中
 ops.state_stopping:
   en: "Stopping…"
   zh-TW: "正在停止…"
@@ -9287,13 +9311,13 @@ settings.queue_same_drive:
   pt-BR: Uma tarefa por vez em cada unidade
   ja: ドライブごとに 1 つずつ実行
 settings.queue_same_drive_desc:
-  en: "Copies and moves on the same drive wait their turn instead of running at once"
-  zh-TW: "同一個磁碟上的複製和移動會依序進行，不會同時搶著跑"
-  zh-CN: "同一个磁盘上的复制和移动会依次进行，不会同时抢着跑"
-  de: Kopieren und Verschieben auf demselben Laufwerk warten, bis sie an der Reihe sind, statt gleichzeitig zu laufen
-  es: Las copias y los movimientos en la misma unidad esperan su turno en lugar de ejecutarse a la vez
-  pt-BR: Cópias e movimentações na mesma unidade esperam a vez em vez de rodar ao mesmo tempo
-  ja: 同じドライブ上のコピーと移動は、同時に実行せず順番を待ちます
+  en: "Large copies and moves on the same drive wait their turn instead of running at once"
+  zh-TW: "同一個磁碟上的大量複製和移動會依序進行，不會同時搶著跑"
+  zh-CN: "同一个磁盘上的大量复制和移动会依次进行，不会同时抢着跑"
+  de: Große Kopier- und Verschiebevorgänge auf demselben Laufwerk warten, bis sie an der Reihe sind, statt gleichzeitig zu laufen
+  es: Las copias y los movimientos grandes en la misma unidad esperan su turno en lugar de ejecutarse a la vez
+  pt-BR: Cópias e movimentações grandes na mesma unidade esperam a vez em vez de rodar ao mesmo tempo
+  ja: 同じドライブ上の大きなコピーと移動は、同時に実行せず順番を待ちます
 settings.verify_copies:
   en: "Verify after copy"
   zh-TW: "複製後驗證"

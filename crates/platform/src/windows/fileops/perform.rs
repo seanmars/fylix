@@ -77,7 +77,8 @@ pub fn perform_tracked(
             let mut cancelled = false;
             for path in paths {
                 // Like the engine: stop before the next item; what is in the bin stays there,
-                // and undo puts it back.
+                // and undo puts it back. Paused, it waits here.
+                progress.wait_if_paused();
                 if progress.cancel.load(std::sync::atomic::Ordering::Relaxed) {
                     cancelled = true;
                     break;

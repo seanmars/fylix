@@ -125,6 +125,9 @@ pub(crate) struct Job {
     /// When Cancel was seen while it ran. A job not stopped [`LET_GO_AFTER`] later is let go
     /// ([`OpCenter::tick`]).
     stopping_since: Option<Instant>,
+    /// Since when it is paused, as the last poll saw: the time it stays paused counts for neither
+    /// the speed nor the time left ([`OpCenter::tick`]).
+    paused_at: Option<Instant>,
     /// Recent (time, items done, bytes done) samples for speed
     samples: VecDeque<(Instant, u64, u64)>,
 }
@@ -197,6 +200,23 @@ impl Job {
     /// Waiting for its turn in the queue (not started yet).
     pub(crate) fn queued(&self) -> bool {
         self.running() && self.progress.queued.load(Ordering::Relaxed)
+    }
+
+    /// Paused from its card (and not cancelled since).
+    pub(crate) fn paused(&self) -> bool {
+        self.running()
+            && self.progress.pause.is_on()
+            && !self.progress.cancel.load(Ordering::Relaxed)
+    }
+
+    /// Whether its card offers Pause (or Resume): it runs, past its turn in the queue, and isn't
+    /// stopping or waiting on the user's answer about names taken.
+    pub(crate) fn can_pause(&self) -> bool {
+        self.running()
+            && !self.queued()
+            && !self.asks_admin()
+            && !self.progress.cancel.load(Ordering::Relaxed)
+            && !self.progress.asking.load(Ordering::Relaxed)
     }
 
     pub(crate) fn done_items(&self) -> u64 {
@@ -277,6 +297,7 @@ impl Job {
     pub(crate) fn speed_text(&self) -> Option<String> {
         if !self.running()
             || self.progress.cancel.load(Ordering::Relaxed)
+            || self.progress.pause.is_on()
             || self.progress.queued.load(Ordering::Relaxed)
             || self.progress.verifying.load(Ordering::Relaxed)
             || self.progress.checking.load(Ordering::Relaxed)
@@ -294,8 +315,12 @@ impl Job {
         })
     }
 
-    /// Estimated time left.
+    /// Estimated time left; none while paused. The time spent paused doesn't count (`started`
+    /// moves on by it when the job is resumed).
     pub(crate) fn remaining(&self) -> Option<Duration> {
+        if self.paused_at.is_some() || self.progress.pause.is_on() {
+            return None;
+        }
         remaining(f64::from(self.fraction()?), self.started.elapsed())
     }
 
@@ -349,6 +374,25 @@ impl Job {
         (status, pace)
     }
 
+    /// How much of how much is done: "5.6 GB / 15 GB" while bytes are counted, "3 / 10" for
+    /// items; `None` before a total is known.
+    fn amount_text(&self) -> Option<String> {
+        let total = self.progress.work_total.load(Ordering::Relaxed);
+        if total == 0 {
+            return None;
+        }
+        let done = self.progress.work_done.load(Ordering::Relaxed).min(total);
+        Some(if self.progress.work_in_bytes.load(Ordering::Relaxed) {
+            format!(
+                "{} / {}",
+                fylix_core::format::format_size(done),
+                fylix_core::format::format_size(total)
+            )
+        } else {
+            format!("{done} / {total}")
+        })
+    }
+
     /// `done` (the percent or the items so far) with the speed and the time left, as far as they
     /// are known.
     fn pace(&self, done: String) -> Detail {
@@ -370,6 +414,19 @@ impl Job {
         let status = match &self.state {
             JobState::Running if self.progress.cancel.load(Ordering::Relaxed) => {
                 t!("ops.state_stopping").into_owned()
+            }
+            // Paused: said first, with how far it got (the bar, greyed, shows it too), then how
+            // much of how much is done.
+            JobState::Running if self.paused() => {
+                let percent = self
+                    .fraction()
+                    .map(|f| t!("ops.state_percent", percent = Self::percent(f)).into_owned());
+                let parts: Vec<String> = [t!("ops.state_paused").into_owned()]
+                    .into_iter()
+                    .chain(percent)
+                    .chain(self.amount_text())
+                    .collect();
+                parts.join(&t!("ops.separator"))
             }
             // Extractions and compressions wait in a queue of their own, which doesn't pause.
             JobState::Running if self.queued() => {
@@ -621,6 +678,7 @@ impl OpCenter {
             answers: Vec::new(),
             was_queued: false,
             stopping_since: None,
+            paused_at: None,
             samples: VecDeque::new(),
         });
         log::info!("op {id} ({verb}): started");
@@ -810,6 +868,7 @@ impl OpCenter {
             job.started = Instant::now();
             job.samples.clear();
             job.was_queued = false;
+            job.paused_at = None;
             job.stopping_since = None;
             Some((op, progress, job.answers.clone()))
         });
@@ -868,6 +927,34 @@ impl OpCenter {
                 job.admin = None;
             }
         });
+    }
+
+    /// Pause or Resume on the card of the job with `progress` (its row here, or its toast): see
+    /// [`crate::op_queue::pause_job`].
+    pub(crate) fn set_paused(cx: &mut App, progress: &Arc<OpProgress>, paused: bool) {
+        let job = Self::jobs(cx)
+            .iter()
+            .find(|job| Arc::ptr_eq(&job.progress, progress))
+            .filter(|job| job.can_pause())
+            .map(|job| (job.id, job.verb));
+        let Some((id, verb)) = job else {
+            return;
+        };
+        log::info!(
+            "op {id} ({verb}): {}",
+            if paused { "paused" } else { "resumed" }
+        );
+        crate::op_queue::pause_job(progress, paused);
+        // Redraws the views showing it.
+        cx.update_global::<Self, _>(|_, _| {});
+    }
+
+    /// Resumes every paused job: with no window left, nobody could (a quit waiting for them).
+    pub(crate) fn resume_all(cx: &App) {
+        for job in Self::jobs(cx).iter().filter(|job| job.paused()) {
+            log::info!("op {} ({}): resumed, no window is left", job.id, job.verb);
+            crate::op_queue::pause_job(&job.progress, false);
+        }
     }
 
     /// A job's card asks to run items as administrator: the top bar's button shows a dot.
@@ -963,6 +1050,18 @@ impl OpCenter {
                     job.state = JobState::Cancelled;
                     continue;
                 }
+            }
+            // Paused: no speed, and the time it stays paused doesn't count toward the time left,
+            // which counts from `started`: that moves on by the pause once it is resumed.
+            if job.progress.pause.is_on() {
+                job.paused_at.get_or_insert(now);
+                job.samples.clear();
+                continue;
+            }
+            if let Some(since) = job.paused_at.take() {
+                job.started += now.duration_since(since);
+                job.samples.clear();
+                continue;
             }
             // Waiting in the queue: no speed, and time spent waiting doesn't count.
             let queued = job.progress.queued.load(Ordering::Relaxed);
@@ -1133,6 +1232,7 @@ mod tests {
             answers: Vec::new(),
             was_queued: false,
             stopping_since: None,
+            paused_at: None,
             samples: VecDeque::new(),
         };
         assert_eq!(job.detail(), t!("ops.state_preparing"));
@@ -1169,6 +1269,7 @@ mod tests {
             answers: Vec::new(),
             was_queued: false,
             stopping_since: None,
+            paused_at: None,
             samples: VecDeque::new(),
         };
         progress.work_in_bytes.store(true, Ordering::Relaxed);
@@ -1211,6 +1312,7 @@ mod tests {
             was_queued: false,
             samples: VecDeque::new(),
             stopping_since: None,
+            paused_at: None,
         };
         progress.done.store(226, Ordering::Relaxed);
         let done = tn!("ops.state_running", 226).into_owned();
@@ -1311,6 +1413,7 @@ mod tests {
             answers: Vec::new(),
             was_queued: false,
             stopping_since: None,
+            paused_at: None,
             samples: VecDeque::new(),
         };
         let mut center = OpCenter::default();
@@ -1346,6 +1449,7 @@ mod tests {
             answers: Vec::new(),
             was_queued: false,
             stopping_since: None,
+            paused_at: None,
             samples: VecDeque::new(),
         });
         assert!(center.tick(), "running");
@@ -1357,6 +1461,78 @@ mod tests {
         center.jobs[0].stopping_since = Instant::now().checked_sub(LET_GO_AFTER);
         assert!(!center.tick(), "nothing runs once it is let go");
         assert_eq!(center.jobs[0].state, JobState::Cancelled);
+    }
+
+    /// A paused job says so, with neither speed nor time left; resumed, the time it stayed paused
+    /// doesn't count toward the time left.
+    #[test]
+    fn the_time_left_leaves_out_the_time_paused() {
+        let mut center = OpCenter::default();
+        let progress = Arc::new(OpProgress::default());
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
+        center.jobs.push(Job {
+            id: 1,
+            verb: "op.copy",
+            subject: None,
+            progress: Arc::clone(&progress),
+            started: long_ago,
+            state: JobState::Running,
+            undo: None,
+            redo: None,
+            retry: None,
+            admin: None,
+            failures: None,
+            answers: Vec::new(),
+            was_queued: false,
+            stopping_since: None,
+            paused_at: None,
+            samples: VecDeque::new(),
+        });
+        progress.work_total.store(100, Ordering::Relaxed);
+        progress.work_done.store(50, Ordering::Relaxed);
+        center.tick();
+        let before = center.jobs[0].remaining().unwrap();
+        assert!(
+            before >= Duration::from_secs(55),
+            "half in a minute: {before:?}"
+        );
+
+        crate::op_queue::pause_job(&progress, true);
+        center.tick();
+        let job = &center.jobs[0];
+        assert!(job.paused() && job.can_pause(), "Resume is offered");
+        assert_eq!(job.remaining(), None);
+        assert_eq!(job.speed_text(), None);
+        // Paused first, then how far it got, then how much of how much.
+        assert_eq!(
+            job.detail(),
+            [
+                t!("ops.state_paused").into_owned(),
+                t!("ops.state_percent", percent = 50).into_owned(),
+                "50 / 100".to_owned(),
+            ]
+            .join(&t!("ops.separator"))
+        );
+
+        // Paused for half a minute, then resumed: counted from 30 s later, half done in 30 s.
+        center.jobs[0].paused_at = Instant::now().checked_sub(Duration::from_secs(30));
+        crate::op_queue::pause_job(&progress, false);
+        center.tick();
+        let job = &center.jobs[0];
+        assert!(!job.paused());
+        assert!(job.started >= long_ago + Duration::from_secs(30));
+        let after = job.remaining().unwrap();
+        assert!(
+            after <= Duration::from_secs(35),
+            "the pause left out: {after:?} (before {before:?})"
+        );
+
+        // Cancelled while paused: it stops rather than waiting to be resumed.
+        crate::op_queue::pause_job(&progress, true);
+        progress.request_cancel();
+        assert!(!progress.pause.is_on());
+        assert_eq!(center.jobs[0].detail(), t!("ops.state_stopping"));
+        assert!(!center.jobs[0].can_pause());
     }
 
     /// Time spent waiting in the queue doesn't count toward the job's duration or speed.
@@ -1382,6 +1558,7 @@ mod tests {
             answers: Vec::new(),
             was_queued: false,
             stopping_since: None,
+            paused_at: None,
             samples: VecDeque::new(),
         };
         let mut news = crate::op_news::OpNews::default();
@@ -1452,6 +1629,7 @@ mod tests {
             answers: Vec::new(),
             was_queued: false,
             stopping_since: None,
+            paused_at: None,
             samples: VecDeque::new(),
         });
         assert!(center.jobs[0].queued());
@@ -1491,6 +1669,7 @@ mod tests {
                 answers: Vec::new(),
                 was_queued: false,
                 stopping_since: None,
+                paused_at: None,
                 samples: VecDeque::new(),
             });
         }
