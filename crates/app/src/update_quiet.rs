@@ -12,8 +12,8 @@
 //! - It goes in when Fylix quits (tray Exit, or the last window closed without background mode),
 //!   when Windows shuts down (the single exe only: an installer could be cut off halfway, so it
 //!   waits for the next start), and when Fylix runs in the background with no window open: at once
-//!   when the download finishes or the last window closes, else once nothing has been open or
-//!   running for [`IDLE_MINUTES`] (also how an update waiting from before a restart goes in,
+//!   when the download finishes, [`AFTER_LAST_WINDOW`] after the last window closes, else once
+//!   nothing has been open or running for [`IDLE_MINUTES`] (also how an update waiting from before a restart goes in,
 //!   after a background start at sign-in). Never while a window is open or file operations run,
 //!   and never where the installer would ask for administrator approval (an all-users install):
 //!   those wait for "Restart now".
@@ -44,6 +44,10 @@ const RETRY_WAITS: [Duration; 3] = [
 /// update goes in by itself, when it could not go in at once (a copy was still running).
 pub(crate) const IDLE_MINUTES: u32 = 1;
 const MINUTE: Duration = Duration::from_mins(1);
+/// Wait after the last window closes before a downloaded update goes in, so a window opened
+/// again right away (closed by mistake, or a folder opened from elsewhere) doesn't find Fylix
+/// restarting.
+pub(crate) const AFTER_LAST_WINDOW: Duration = Duration::from_mins(1);
 
 // ───────────────────────── The outside world ─────────────────────────
 
@@ -83,6 +87,10 @@ pub(crate) trait Host: Send + Sync {
     fn check(&self, channel: Channel) -> Result<Option<Release>, UpdateError>;
     /// Whether this copy updates itself (it has a releases repo and no package manager owns it).
     fn can_update(&self) -> bool;
+    /// Whether this build was given a releases repo to look for updates in.
+    fn has_source(&self) -> bool {
+        !build_info::RELEASES_REPO.is_empty()
+    }
     /// Downloads `release` off the UI thread at low priority, continuing a partial download, and
     /// reports on `tx`; stops once `stop` is set.
     fn download(&self, release: Release, stop: Arc<AtomicBool>, tx: flume::Sender<Report>);
@@ -114,6 +122,10 @@ pub(crate) fn set_host_for_test(host: Arc<dyn Host>, cx: &mut App) {
 // ───────────────────────── State ─────────────────────────
 
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the update in flight, not one state"
+)]
 pub(crate) struct Quiet {
     /// Downloaded and verified, waiting for a restart.
     ready: Option<(Release, PathBuf)>,
@@ -130,8 +142,17 @@ pub(crate) struct Quiet {
     /// Whether the no-window clock is running.
     idle_watch: bool,
     idle_minutes: u32,
+    /// Bumped each time the last window closes; a wait started by an earlier close ends
+    /// without putting the update in.
+    closes: u64,
+    /// `closes` at the previous minute of the no-window clock: a close since then means the
+    /// minute wasn't a quiet one.
+    closes_seen: u64,
     /// "Restart now" was chosen while file operations ran: it waits for them.
     restart_waiting: bool,
+    /// Putting it in by itself failed this run (the new copy didn't start: blocked by security
+    /// software, say): it isn't tried again by itself, and goes in at the next restart.
+    background_failed: bool,
 }
 
 impl Global for Quiet {}
@@ -601,12 +622,29 @@ fn apply(launch: Launch, cx: &mut App) {
             if installer {
                 update::release_setup();
             }
+            // Put in by itself in the background: kept, not tried again this run; it goes in at
+            // the next restart, or with "Restart now".
+            if launch == Launch::Background {
+                log::warn!(
+                    "update: couldn't put {} in place in the background ({err}); it goes in at \
+                     the next restart",
+                    file.display()
+                );
+                state(cx).background_failed = true;
+                return;
+            }
             log::warn!("update: couldn't put {} in place: {err}", file.display());
             state(cx).ready = None;
             host.discard(&file);
             UpdateState::set(cx, UpdateState::Failed(err.to_string()));
         }
     }
+}
+
+/// Whether putting the update in by itself already failed this run.
+fn background_failed(cx: &App) -> bool {
+    cx.try_global::<Quiet>()
+        .is_some_and(|q| q.background_failed)
 }
 
 /// Whether Fylix is in the background with nothing open or running: no window, no file operation.
@@ -616,10 +654,11 @@ fn quiet_background(cx: &App) -> bool {
 
 /// An update downloaded in the background goes in now when Fylix runs in the background with no
 /// window open and no file operation running, and Fylix starts again in the background: the next
-/// window is the new version. Called when a download finishes and when the last window closes.
+/// window is the new version. Called when a download finishes and [`AFTER_LAST_WINDOW`] after the
+/// last window closes.
 /// Returns whether it went in; otherwise "Restart to update" stays as the fallback.
 pub(crate) fn apply_when_idle(cx: &mut App) -> bool {
-    if !ready_quietly(cx) || !enabled(cx) || !quiet_background(cx) {
+    if !ready_quietly(cx) || !enabled(cx) || !quiet_background(cx) || background_failed(cx) {
         return false;
     }
     let installer = cx
@@ -633,6 +672,26 @@ pub(crate) fn apply_when_idle(cx: &mut App) -> bool {
     log::info!("update: no window open, updating in the background");
     apply(Launch::Background, cx);
     true
+}
+
+/// The last window closed: the update goes in [`AFTER_LAST_WINDOW`] later if no window opened
+/// (and closed again) in between and no file operation runs then.
+pub(crate) fn last_window_closed(cx: &mut App) {
+    if !ready_quietly(cx) {
+        return;
+    }
+    let q = state(cx);
+    q.closes += 1;
+    let close = q.closes;
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(AFTER_LAST_WINDOW).await;
+        cx.update(|cx| {
+            if state(cx).closes == close {
+                apply_when_idle(cx);
+            }
+        });
+    })
+    .detach();
 }
 
 /// Counts minutes with no window open while Fylix runs in the background with an update ready;
@@ -662,7 +721,7 @@ fn watch_idle(cx: &mut App) {
 
 /// One minute of [`watch_idle`]; `false` once it is done.
 fn idle_tick(cx: &mut App) -> bool {
-    let waiting = ready_quietly(cx) && enabled(cx);
+    let waiting = ready_quietly(cx) && enabled(cx) && !background_failed(cx);
     let busy = !RESIDENT.load(Ordering::Relaxed) || !cx.windows().is_empty() || ops_running(cx);
     let silently = host(cx).installs_silently();
     let installer = cx
@@ -674,7 +733,10 @@ fn idle_tick(cx: &mut App) -> bool {
         q.idle_watch = false;
         return false;
     }
-    if busy {
+    // A window that opened and closed within the minute: not a quiet minute either.
+    let closed = q.closes != q.closes_seen;
+    q.closes_seen = q.closes;
+    if busy || closed {
         q.idle_minutes = 0;
         return true;
     }

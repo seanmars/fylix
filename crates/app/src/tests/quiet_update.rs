@@ -25,6 +25,8 @@ struct FakeHost {
     /// An all-users install: the installer would ask for approval.
     needs_approval: AtomicBool,
     shutting_down: AtomicBool,
+    /// The new copy doesn't start when put in place in the background (security software).
+    background_blocked: AtomicBool,
     /// The channels the app asked GitHub about.
     checks: Mutex<Vec<Channel>>,
     downloads: Mutex<Vec<Asked>>,
@@ -39,6 +41,10 @@ impl Host for FakeHost {
     }
 
     fn can_update(&self) -> bool {
+        true
+    }
+
+    fn has_source(&self) -> bool {
         true
     }
 
@@ -60,6 +66,9 @@ impl Host for FakeHost {
 
     fn apply(&self, file: &Path, launch: Launch) -> Result<Applied, UpdateError> {
         self.applied.lock().push((file.to_path_buf(), launch));
+        if launch == Launch::Background && self.background_blocked.load(Ordering::Relaxed) {
+            return Err(UpdateError::NotStarted(std::io::Error::other("blocked")));
+        }
         Ok(Applied::Quit)
     }
 
@@ -518,7 +527,8 @@ fn an_open_window_keeps_it_waiting(cx: &mut TestAppContext) {
     update_quiet::mark_resident(true, false);
     let host = fake_host_app(cx);
     let window = cx.add_empty_window();
-    let channel = window.update(|_, cx| SettingsStore::global(cx).read(cx).settings.update_channel());
+    let channel =
+        window.update(|_, cx| SettingsStore::global(cx).read(cx).settings.update_channel());
     window.update(|_, cx| crate::update::checked(channel, Ok(Some(release("99.0.0"))), cx));
     window.run_until_parked();
     let file = downloaded("99.0.0");
@@ -538,6 +548,71 @@ fn an_open_window_keeps_it_waiting(cx: &mut TestAppContext) {
         cx.update(update_quiet::apply_when_idle),
         "the last window closed"
     );
+    assert_eq!(host.applied(), [(file, Launch::Background)]);
+}
+
+/// The new copy blocked from starting (security software): the download is kept, nothing is
+/// tried again by itself, and it still waits for the next restart.
+#[gpui::test]
+fn a_blocked_background_update_waits_for_the_next_restart(cx: &mut TestAppContext) {
+    update_quiet::mark_resident(true, false);
+    let host = fake_host_app(cx);
+    host.background_blocked.store(true, Ordering::Relaxed);
+    let file = ready_in_background(cx, &host);
+    assert_eq!(host.applied(), [(file, Launch::Background)], "tried once");
+    assert!(host.discarded.lock().is_empty(), "the download is kept");
+    cx.executor().advance_clock(Duration::from_secs(
+        u64::from(update_quiet::IDLE_MINUTES + 3) * 60,
+    ));
+    cx.run_until_parked();
+    assert!(
+        !cx.update(update_quiet::apply_when_idle),
+        "not again by itself"
+    );
+    assert_eq!(host.applied().len(), 1);
+    assert!(matches!(
+        cx.update(|cx| UpdateState::get(cx)),
+        UpdateState::Ready(..)
+    ));
+}
+
+/// Closing the last window puts the update in a minute later, not at once; a window opened and
+/// closed again in that minute starts the wait over.
+#[gpui::test]
+fn it_goes_in_a_minute_after_the_last_window_closes(cx: &mut TestAppContext) {
+    update_quiet::mark_resident(true, false);
+    let host = fake_host_app(cx);
+    let window = cx.add_empty_window();
+    let channel =
+        window.update(|_, cx| SettingsStore::global(cx).read(cx).settings.update_channel());
+    window.update(|_, cx| crate::update::checked(channel, Ok(Some(release("99.0.0"))), cx));
+    window.run_until_parked();
+    let file = downloaded("99.0.0");
+    host.report(Report::Done(Ok(file.clone())));
+    window.run_until_parked();
+    window.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+
+    cx.update(update_quiet::last_window_closed);
+    cx.run_until_parked();
+    assert!(host.applied().is_empty(), "not at once");
+    cx.executor().advance_clock(Duration::from_secs(40));
+    cx.run_until_parked();
+    assert!(host.applied().is_empty(), "40 seconds later");
+
+    // Opened again and closed: the first wait ends without it, the minute starts over.
+    let again = cx.add_empty_window();
+    again.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    cx.update(update_quiet::last_window_closed);
+    cx.executor().advance_clock(Duration::from_secs(30));
+    cx.run_until_parked();
+    assert!(
+        host.applied().is_empty(),
+        "30 seconds after the second close"
+    );
+    cx.executor().advance_clock(Duration::from_secs(31));
+    cx.run_until_parked();
     assert_eq!(host.applied(), [(file, Launch::Background)]);
 }
 
