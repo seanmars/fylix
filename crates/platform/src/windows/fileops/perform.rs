@@ -12,7 +12,7 @@ use super::{Com, HIDE_PROGRESS, WINDOWS_ASKS, run_on_sta};
 use crate::error::PlatformError;
 use crate::types::WindowRef;
 use crate::types::{FileOp, ItemFailure, Landing, OpOutcome, Placed, PutBack, SettledOp, Undo};
-use crate::windows::{fast_copy, fast_move, fast_recycle, purge};
+use crate::windows::{fast_copy, fast_move, fast_recycle, purge, shell_notify};
 
 /// Runs a file operation. `silent` suppresses all dialogs, including the permanent
 /// delete confirmation; tests only.
@@ -455,14 +455,21 @@ fn hold_watches(op: &SettledOp) -> fylix_core::watches::Hold<'static> {
     fylix_core::watches::hold(op.op.leaving().into_iter().chain(emptied))
 }
 
-/// Removes each of `folders` (deepest first) that a move left empty. One that still holds
-/// anything (an item skipped or refused) stays as it is: only an empty folder can be removed.
+/// Removes each of `folders` (deepest first) that a move left empty, and tells the shell which
+/// went. One that still holds anything (an item skipped or refused) stays as it is: only an empty
+/// folder can be removed.
 fn remove_emptied(folders: &[PathBuf]) {
+    let mut removed = Vec::new();
     for folder in folders {
-        if let Err(error) = std::fs::remove_dir(fylix_core::path::verbatim(folder)) {
-            log::debug!("{} stays: {error}", folder.display());
+        match std::fs::remove_dir(fylix_core::path::verbatim(folder)) {
+            Ok(()) => removed.push(shell_notify::Change::Removed {
+                path: folder.clone(),
+                is_dir: true,
+            }),
+            Err(error) => log::debug!("{} stays: {error}", folder.display()),
         }
     }
+    shell_notify::tell(&removed);
 }
 
 /// `result` with the items kept back as too big for the Recycle Bin added to its failures. A
