@@ -188,6 +188,10 @@ impl ParentElement for Dialog {
 }
 
 impl RenderOnce for Dialog {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one element tree: the veil, the card and its parts"
+    )]
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Self {
             title,

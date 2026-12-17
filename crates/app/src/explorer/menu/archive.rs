@@ -173,7 +173,9 @@ impl Explorer {
             "extract",
             move |shell, progress, ops| {
                 let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
-                let made = folder.as_ref().and_then(|_| extract_undo::new_folder(&dest));
+                let made = folder
+                    .as_ref()
+                    .and_then(|_| extract_undo::new_folder(&dest));
                 let result = archive::extract(
                     &archive_path,
                     &dest,

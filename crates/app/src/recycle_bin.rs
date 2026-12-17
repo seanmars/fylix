@@ -945,6 +945,10 @@ impl RecycleBin {
     /// Restore or permanently delete in the background, then reload and report the count in the
     /// command bar. A permanent delete is Fylix's own (no Windows dialogs): it is listed in the
     /// operation center and shows a progress toast with Cancel; failures stay in an error toast.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one job from start to its notice, with the undo of a restore"
+    )]
     fn run(&mut self, job: Job, items: Vec<RecycledItem>, cx: &mut Context<Self>) {
         if items.is_empty() || Self::busy(cx).is_some() {
             return;

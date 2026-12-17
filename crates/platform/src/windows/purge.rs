@@ -131,7 +131,12 @@ pub(crate) fn purge(paths: &[PathBuf], progress: &OpProgress) -> Result<OpOutcom
     let pace = walk::Pace::default();
     for path in paths {
         let failed_before = failed.len();
-        match remove_tree(&fylix_core::path::verbatim(path), progress, &pace, &mut failed) {
+        match remove_tree(
+            &fylix_core::path::verbatim(path),
+            progress,
+            &pace,
+            &mut failed,
+        ) {
             Walked::Cancelled => return Ok(OpOutcome::Cancelled),
             // Something inside it stayed, so it is still there.
             Walked::Done { .. } if failed.len() > failed_before => {}

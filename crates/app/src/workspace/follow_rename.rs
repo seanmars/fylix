@@ -99,11 +99,11 @@ pub(crate) fn follow_own_renames(renamed: &[(PathBuf, PathBuf)], cx: &mut App) {
     if renamed.is_empty() {
         return;
     }
-    let renames = Renames::new(renamed.iter().map(|(from, to)| (&**from, &**to)));
+    let moves = Renames::new(renamed.iter().map(|(from, to)| (&**from, &**to)));
     SettingsStore::global(cx).update(cx, |store, cx| {
-        store.update(|settings| settings.follow_renames(&renames), cx);
+        store.update(|settings| settings.follow_renames(&moves), cx);
     });
-    panes_follow(&renames.without_reused_names(), cx);
+    panes_follow(&moves.without_reused_names(), cx);
 }
 
 #[cfg(test)]

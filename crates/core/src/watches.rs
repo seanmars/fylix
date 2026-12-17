@@ -481,7 +481,11 @@ mod tests {
         assert_eq!(others.closed.load(Ordering::SeqCst), 0);
         assert_eq!(registry.open_on("C:"), 2);
         let _new = watch(&registry, r"C:\Projects\FolderA\new", &inside);
-        assert_eq!(inside.opened.load(Ordering::SeqCst), 2, "waits for the hold");
+        assert_eq!(
+            inside.opened.load(Ordering::SeqCst),
+            2,
+            "waits for the hold"
+        );
 
         drop(hold);
         assert_eq!(registry.open_on("C:"), 5);
@@ -526,10 +530,10 @@ mod tests {
         let _a = watch(&registry, r"E:\a\b", &held);
         let _c = watch(&registry, r"E:\c", &other);
         registry.release("E:");
-        let hold = registry.hold([Path::new(r"E:\a")]);
+        let guard = registry.hold([Path::new(r"E:\a")]);
         assert_eq!(registry.rearm("E:"), 1);
         assert_eq!(registry.open_on("E:"), 1);
-        drop(hold);
+        drop(guard);
         assert_eq!(registry.open_on("E:"), 2);
         assert_eq!(held.rescans.load(Ordering::SeqCst), 1);
 

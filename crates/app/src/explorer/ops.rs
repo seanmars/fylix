@@ -1509,7 +1509,7 @@ impl Explorer {
     /// Pastes the clipboard's files into `dest`, the folder shown; after the copies under way are
     /// on the clipboard ([`Self::paste_after_copying`]).
     pub(super) fn paste_into(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
-        if self.paste_after_copying(&dest, cx) {
+        if Self::paste_after_copying(&dest, cx) {
             return;
         }
         let shell = Arc::clone(&self.services.shell);

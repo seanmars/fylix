@@ -28,9 +28,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 
-use super::{
-    Child, Kind, PARALLEL_MIN, account, list_dir, remove_child, remove_writable, workers,
-};
+use super::{Child, Kind, PARALLEL_MIN, account, list_dir, remove_child, remove_writable, workers};
 use crate::types::OpProgress;
 
 /// How many files a thread takes of a big folder at a time.
