@@ -690,6 +690,9 @@ pub struct OpProgress {
     pub approved: std::sync::atomic::AtomicBool,
     /// Run as administrator: the user said no at the system's permission prompt, so nothing ran.
     pub refused: std::sync::atomic::AtomicBool,
+    /// Items on their way to the Recycle Bin were deleted for good instead: Windows asked, as
+    /// they didn't fit, and the user agreed (#1132).
+    pub deleted_for_good: std::sync::atomic::AtomicBool,
 }
 
 /// Parameters for connecting to a share, collected by Fylix's dialog.

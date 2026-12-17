@@ -2618,6 +2618,11 @@ impl Explorer {
         let (job, progress) = self.track_op(op.verb(), op.subject(), op.listed(), cx);
         spawn_thread("file-op", move || {
             let (result, undo, _, _, lossy) = env.run(&op, &progress);
+            // Windows asked whether to delete them for good: not "moved to the Recycle Bin".
+            let for_good = &progress.deleted_for_good;
+            let announce = follow
+                .announce
+                .filter(|_| !for_good.load(std::sync::atomic::Ordering::Relaxed));
             let _ = tx.send(AppEvent::OpFinished {
                 verb: op.verb(),
                 result,
@@ -2626,6 +2631,7 @@ impl Explorer {
                     job,
                     op: Some(Box::new(op)),
                     lossy,
+                    announce,
                     ..follow
                 }),
             });
