@@ -68,9 +68,8 @@ pub fn file_kind(entry: &Entry) -> FileKind {
 pub fn kind_for_extension(ext: &str) -> FileKind {
     match ext {
         "png" | "jpg" | "jpeg" | "jfif" | "gif" | "bmp" | "webp" | "tif" | "tiff" | "ico"
-        | "svg" | "heic" | "heif" | "avif" | "raw" | "cr2" | "nef" | "arw" | "dng" | "psd" => {
-            FileKind::Image
-        }
+        | "cur" | "svg" | "heic" | "heif" | "avif" | "raw" | "cr2" | "nef" | "arw" | "dng"
+        | "psd" => FileKind::Image,
         "mp4" | "mkv" | "mov" | "avi" | "wmv" | "webm" | "flv" | "m4v" | "mpg" | "mpeg" => {
             FileKind::Video
         }
@@ -395,19 +394,34 @@ fn is_decodable_image_extension(ext: &str) -> bool {
     )
 }
 
-/// Formats we can decode in Rust for thumbnails (`.ico` uses the system icon).
+/// Formats we can decode in Rust for thumbnails (`.ico` uses the system icon). `.cur` has the
+/// layout of `.ico` apart from its type field.
 pub fn can_thumbnail(entry: &Entry) -> bool {
+    let ext = entry.extension();
     entry.kind == EntryKind::File
         // Thumbnailing cloud placeholders would download every photo in the folder.
         && !entry.is_cloud_placeholder()
         && entry.size > 0
         && entry.size <= MAX_THUMBNAIL_SOURCE
-        && is_decodable_image_extension(entry.extension())
+        && (is_decodable_image_extension(ext) || ext == "cur")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cur_gets_thumbnails() {
+        assert!(can_thumbnail(&file("arrow.cur", 4000)));
+        assert_eq!(file_kind(&file("arrow.cur", 1)), FileKind::Image);
+        assert!(!wants_system_icon(&file("arrow.cur", 1)));
+        assert!(!wants_type_icon(&file("arrow.cur", 1)));
+        // Not one Windows is asked for when too big: the picture is the file's own.
+        assert!(!can_oversized_image_thumbnail(&file(
+            "arrow.cur",
+            MAX_THUMBNAIL_SOURCE + 1
+        )));
+    }
 
     /// A `DefaultIcon` of `%1` (quoted or not) means the file holds its own icon.
     #[test]
