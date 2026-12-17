@@ -3620,6 +3620,14 @@ settings.keep_running:
   es: Seguir en ejecución al cerrar las ventanas
   pt-BR: Continuar em execução após fechar as janelas
   ja: ウィンドウを閉じても実行を続ける
+settings.keep_running_takeover:
+  en: "Turning this off also stops opening folders in Fylix"
+  zh-TW: "關閉後，也會停止用 Fylix 開啟資料夾"
+  zh-CN: "关闭后，也会停止用 Fylix 打开文件夹"
+  de: "Ohne diese Option werden Ordner auch nicht mehr in Fylix geöffnet"
+  es: "Si lo desactiva, las carpetas también dejarán de abrirse en Fylix"
+  pt-BR: "Ao desativar, as pastas também deixam de abrir no Fylix"
+  ja: "オフにすると、フォルダーを Fylix で開く機能もオフになります"
 settings.keep_running_desc:
   en: "Opens faster next time"
   zh-TW: "下次開啟更快"

@@ -918,6 +918,51 @@ fn press(cx: &mut VisualTestContext, key: &'static str) {
     cx.run_until_parked();
 }
 
+/// Turning off "Keep running" also stops folders opening in Fylix, which its row says while they
+/// do; once they don't, the row says what it does on its own.
+#[gpui::test]
+fn keep_running_says_it_stops_opening_folders_in_fylix(cx: &mut TestAppContext) {
+    use crate::settings::SettingsStore;
+    let (_ws, cx) = window(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1400.)));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.keep_running = true;
+                    st.open_folders_in_fylix = true;
+                },
+                cx,
+            );
+        });
+    });
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    let t = tree(cx);
+    cx.simulate_a11y_action(
+        node_id(&t, &t!("settings.startup")),
+        gpui::AccessibleAction::Click,
+    );
+    cx.run_until_parked();
+    let warning = t!("settings.keep_running_takeover");
+    assert!(
+        tree(cx).to_string().contains(&*warning),
+        "said before it's off"
+    );
+    let at = cx
+        .debug_bounds("keep-running")
+        .expect("keep-running")
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    let s = cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.clone());
+    assert!(!s.keep_running && !s.open_folders_in_fylix);
+    assert!(
+        !tree(cx).to_string().contains(&*warning),
+        "said only while it would happen"
+    );
+}
+
 /// Opens Settings on the category `down` steps below the first, with the focus on the categories.
 fn settings_at(cx: &mut VisualTestContext, down: usize) {
     cx.dispatch_action(crate::workspace::OpenSettings);
