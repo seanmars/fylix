@@ -1040,13 +1040,29 @@ fn a_tab_pinned_then_closed_with_the_window_comes_back(cx: &mut TestAppContext) 
         settle(cx);
         workspaces(cx)[0]
     };
+    // Each folder is recorded as the last one once it is listed, which is on a thread of its
+    // own: wait for each, or C:\a listed after C:\b would be the last folder.
+    let last_is = |cx: &mut TestAppContext, path: &str| {
+        until(cx, path, |cx| {
+            cx.update(|cx| {
+                SettingsStore::global(cx)
+                    .read(cx)
+                    .settings
+                    .recent
+                    .first()
+                    .cloned()
+            }) == Some(p(path))
+        });
+    };
     let window = open(cx, Some(r"C:\a"));
+    last_is(cx, r"C:\a");
     window
         .update(cx, |ws, window, cx| {
             ws.open_tab(p(r"C:\b"), 1, true, window, cx);
         })
         .unwrap();
     settle(cx);
+    last_is(cx, r"C:\b");
     window.update(cx, |ws, _, cx| ws.toggle_pin(1, cx)).unwrap();
     settle(cx);
     for round in 0..2 {
