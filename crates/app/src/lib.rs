@@ -72,6 +72,7 @@ mod commands;
 mod crashlog;
 mod explorer;
 mod external;
+mod finish_first;
 mod folder_views;
 mod follow_settings;
 mod frame_probe;
@@ -162,9 +163,7 @@ use crate::open_request::{
     bring_forward_to_search, open_target, search_computer, shell_window, unix_ms_now,
 };
 use crate::platform::SystemShell;
-use crate::resident_service::{
-    HandOff, hand_off, quit_with_last_window_unless_resident, start_resident_service,
-};
+use crate::resident_service::{HandOff, hand_off, quit_with_last_window, start_resident_service};
 use crate::tray::install_tray;
 use crate::window_place::use_mica;
 use fylix_core::takeover::Target;
@@ -424,13 +423,11 @@ fn app_main(mut args: Args) {
         }
     );
 
-    let app = application().with_assets(Assets);
-    // gpui on Windows quits when the last window closes; resident mode decides when to quit itself.
-    let app = if resident {
-        app.with_quit_mode(QuitMode::Explicit)
-    } else {
-        app
-    };
+    // gpui on Windows quits when the last window closes; Fylix decides itself: it may stay in the
+    // background, and finishes file operations first (`finish_first.rs`).
+    let app = application()
+        .with_assets(Assets)
+        .with_quit_mode(QuitMode::Explicit);
     app.run(move |cx: &mut App| {
         start_type_names(cx);
         platform::sys::sync_ui_settings(cx);
@@ -557,15 +554,6 @@ fn app_main(mut args: Args) {
                 async {}
             })
             .detach();
-            if !resident {
-                // gpui quits by itself when the last window closes here.
-                cx.on_window_closed(|cx, _| {
-                    if cx.windows().is_empty() {
-                        update_quiet::note_quit(update_quiet::QuitReason::User);
-                    }
-                })
-                .detach();
-            }
             cx.spawn(async move |cx| {
                 cx.background_executor()
                     .timer(Duration::from_secs(15))
@@ -583,6 +571,8 @@ fn app_main(mut args: Args) {
             .detach();
         }
         let benchmarking = bench.is_some();
+        finish_first::init(services.clone(), cx);
+        quit_with_last_window(resident, cx);
         let first_window_opened = if background {
             true
         } else if let Some(page) = start_page {
@@ -599,7 +589,6 @@ fn app_main(mut args: Args) {
         }
         if let Some(listener) = listener {
             start_resident_service(cx, listener, services, api_queue);
-            quit_with_last_window_unless_resident(cx);
             resident::watch(cx);
             if background {
                 resident::enter(cx);

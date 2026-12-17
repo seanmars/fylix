@@ -763,6 +763,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "a write in progress; never drawn",
     ),
     (
+        "finish_first.rs TABLESS",
+        "where operations report once their tab closed; set once, never drawn",
+    ),
+    (
         "op_queue.rs QUEUE",
         "file operation queues; views draw the OpCenter global",
     ),
@@ -1066,6 +1070,10 @@ fn shared_state_is_listed() {
 /// GPUI globals no view follows, each with why: not drawn, or drawn only when the window is
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
+    (
+        "finish_first.rs Waiting",
+        "a quit waiting for file operations; nothing draws from it",
+    ),
     (
         "commands.rs Applied",
         "the shortcuts last applied; read when the settings change",
