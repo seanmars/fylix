@@ -690,6 +690,22 @@ impl Explorer {
         focused: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let mut out = Vec::with_capacity(rows.len());
+        // A collapsed group between two rows leaves a gap: its items, maybe thousands, aren't
+        // drawn and must not be looked up (#1420).
+        for run in rows.chunk_by(|row, next| row.end == next.start) {
+            out.extend(self.render_tile_run(run, focused, cx));
+        }
+        out
+    }
+
+    /// [`Self::render_tile_rows`] for rows that follow one another without a gap.
+    fn render_tile_run(
+        &mut self,
+        rows: &[Range<usize>],
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let Some(entries) = self.view() else {
             return Vec::new();
         };
@@ -710,7 +726,7 @@ impl Explorer {
             .as_ref()
             .map(|r| (Arc::clone(&r.name), (r.input.clone(), r.problem)));
         let tile = self.tile();
-        rows.into_iter()
+        rows.iter()
             .map(|row| {
                 let tiles: Vec<AnyElement> = (row.start..row.end.min(entries.len()))
                     .map(|ix| {
