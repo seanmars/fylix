@@ -732,14 +732,41 @@ impl GlobalSearch {
     }
 }
 
-/// The installed service's version if it isn't this Fylix's (`installed`: what its program says;
-/// `None` when that can't be read, e.g. the file is gone, which an update repairs too).
+/// The oldest service program that still does everything this Fylix needs from it. The service
+/// is a copy of `fylix.exe` made at install, replaced only by an update that asks for
+/// administrator approval, and the pipe protocol keeps working across versions (a new request an
+/// old service doesn't know just makes Fylix fall back, see `fylix_indexd::proto`). So a Fylix
+/// update must not ask for that approval each time: raise this only in a release that changes
+/// what the service does for the index (journal reading, MFT listing), never for other changes.
+/// 0.5.1: cloud placeholder folders are listed from the MFT.
+const MIN_SERVICE_VERSION: (u64, u64, u64) = (0, 5, 1);
+
+/// `major.minor.patch` of a version text (`0.5.1`, `0.5.1-rc.1`, `0.5.1-nightly.20261201`); the
+/// suffix is ignored: a pre-release of a version has what that version's changes brought.
+fn version_core(text: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = text.trim().split('-').next()?.split('.');
+    let mut next = || parts.next()?.parse::<u64>().ok();
+    Some((next()?, next()?, next()?))
+}
+
+/// Whether an installed service program of this version serves this Fylix: the same version, or
+/// one from [`MIN_SERVICE_VERSION`] on.
+fn service_adequate(installed: &str, this_fylix: &str, minimum: (u64, u64, u64)) -> bool {
+    if installed == this_fylix {
+        return true;
+    }
+    version_core(installed).is_some_and(|v| v >= minimum)
+}
+
+/// The installed service's version if it is too old for this Fylix (`installed`: what its program
+/// says; `None` when that can't be read, e.g. the file is gone, which an update repairs too).
 fn service_outdated(installed: Option<String>) -> Option<String> {
     match installed {
-        Some(v) if v == crate::build_info::VERSION => None,
+        Some(v) if service_adequate(&v, crate::build_info::VERSION, MIN_SERVICE_VERSION) => None,
         Some(v) => {
             log::info!(
-                "search service is version {v}, Fylix is {}: Settings › Search offers to update it",
+                "search service is version {v}, too old for Fylix {}: Settings › Search offers to \
+                 update it",
                 crate::build_info::VERSION
             );
             Some(v)
@@ -1111,6 +1138,21 @@ mod tests {
             Some("0.0.1-test".to_owned())
         );
         assert_eq!(service_outdated(None), Some("?".to_owned()));
+    }
+
+    /// A Fylix update doesn't ask to update the service while the installed one is new enough.
+    #[test]
+    fn a_service_new_enough_is_not_outdated_after_a_fylix_update() {
+        let min = (0, 5, 1);
+        assert!(service_adequate("0.5.1", "0.5.3", min));
+        assert!(service_adequate("0.5.2", "0.6.0", min));
+        assert!(service_adequate("0.5.1-rc.1", "0.5.2", min));
+        assert!(service_adequate("0.6.0-nightly.20261201", "0.5.2", min));
+        assert!(service_adequate("0.5.0", "0.5.0", min), "same version");
+        assert!(!service_adequate("0.5.0", "0.5.1", min));
+        assert!(!service_adequate("0.4.10", "0.5.1", min));
+        assert!(!service_adequate("garbage", "0.5.1", min));
+        assert!(!service_adequate("", "0.5.1", min));
     }
     use std::path::Path;
 
