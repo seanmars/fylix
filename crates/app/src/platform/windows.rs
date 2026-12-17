@@ -57,7 +57,8 @@ pub(crate) use fylix_platform::windows::{long_tempdir, set_file_times};
 
 use crate::shell::WindowRef;
 use crate::shell::{
-    ClipboardFiles, CloudPin, FileOp, KnownFolder, OpOutcome, Place, PlaceKind, Shell, ShellError,
+    ClipboardFiles, CloudPin, FileOp, KnownFolder, OpOutcome, Place, PlaceKind, RegionalPart,
+    Shell, ShellError,
 };
 
 const DRIVE_REMOVABLE: u32 = 2;
@@ -1052,17 +1053,19 @@ impl Shell for WinShell {
         let (Some(then), Some(now)) = (local_time(time), local_time(SystemTime::now())) else {
             return String::new();
         };
-        let clock = regional_time(&then)
-            .unwrap_or_else(|| format!("{:02}:{:02}", then.wHour, then.wMinute));
-        let (m, d) = (then.wMonth.to_string(), then.wDay.to_string());
-        match day_number(&now) - day_number(&then) {
-            0 => t!("time.today", time = clock).into_owned(),
-            1 => t!("time.yesterday", time = clock).into_owned(),
-            _ if then.wYear == now.wYear => t!("time.this_year", month = m, day = d).into_owned(),
-            _ => regional_date(&then, false).unwrap_or_else(|| {
-                t!("time.date", year = then.wYear, month = m, day = d).into_owned()
-            }),
-        }
+        let wall = |t: &SYSTEMTIME| crate::shell::WallClock {
+            year: i64::from(t.wYear),
+            month: u32::from(t.wMonth),
+            day: u32::from(t.wDay),
+            hour: u32::from(t.wHour),
+            minute: u32::from(t.wMinute),
+        };
+        // In the user's regional format (#467).
+        crate::shell::short_time_text(wall(&then), wall(&now), |part| match part {
+            RegionalPart::Time => regional_time(&then),
+            RegionalPart::Date => regional_date(&then, false),
+            RegionalPart::MonthDay => regional_month_day(&then),
+        })
     }
 
     fn file_op(&self, op: &FileOp, owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
@@ -2277,6 +2280,33 @@ fn regional_date(local: &SYSTEMTIME, long: bool) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..n - 1]))
 }
 
+/// `local`'s month and day as the user's short date has them, without its year (#1494).
+fn regional_month_day(local: &SYSTEMTIME) -> Option<String> {
+    use windows::Win32::Globalization::{
+        ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetLocaleInfoEx, LOCALE_SSHORTDATE,
+    };
+    let mut short = [0u16; 80];
+    // SAFETY: a null locale name is the user's locale; `short` is a valid out buffer.
+    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SSHORTDATE, Some(&mut short)) };
+    let n = usize::try_from(n).ok().filter(|&n| n > 1)?;
+    let short = String::from_utf16_lossy(&short[..n - 1]);
+    let pattern = wide(crate::shell::month_day_pattern(&short)?);
+    let mut buf = [0u16; 128];
+    // SAFETY: as above; `pattern` is NUL-terminated, and it, `local` and `buf` outlive the call.
+    let n = unsafe {
+        GetDateFormatEx(
+            PCWSTR::null(),
+            ENUM_DATE_FORMATS_FLAGS(0),
+            Some(std::ptr::from_ref(local)),
+            PCWSTR(pattern.as_ptr()),
+            Some(&mut buf),
+            PCWSTR::null(),
+        )
+    };
+    let n = usize::try_from(n).ok().filter(|&n| n > 1)?;
+    Some(String::from_utf16_lossy(&buf[..n - 1]))
+}
+
 /// `local`'s time of day in the user's short time pattern (with seconds when that pattern has
 /// them, as set in Windows' regional settings).
 fn regional_time(local: &SYSTEMTIME) -> Option<String> {
@@ -2303,11 +2333,6 @@ fn regional_time(local: &SYSTEMTIME) -> Option<String> {
     };
     let n = usize::try_from(n).ok().filter(|&n| n > 1)?;
     Some(String::from_utf16_lossy(&buf[..n - 1]))
-}
-
-/// Day number of a local date (proleptic Gregorian, since 1970-01-01; only used for differences).
-fn day_number(t: &SYSTEMTIME) -> i64 {
-    fylix_core::time::days_from_civil(i64::from(t.wYear), i64::from(t.wMonth), i64::from(t.wDay))
 }
 
 fn local_time(time: SystemTime) -> Option<SYSTEMTIME> {
