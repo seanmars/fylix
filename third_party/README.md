@@ -405,6 +405,9 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   The faces are now held, and a face from another file is drawn with itself.
 - `src/directx_renderer.rs`: the tests import the standard `test` attribute, which `gpui::test`
   hid, so the crate's tests build (`cargo test -p gpui-pre-windows --lib`).
+- `src/window.rs` `comes_back_maximized` (and a test): `window_bounds` of a minimized window that
+  was maximized is `Maximized`. Upstream said `Windowed`, so Fylix, which saves it as it changes,
+  opened that window at its restored size after a shutdown, a crash or Task Manager ended it.
 
 ## accesskit_windows 0.34.0
 
