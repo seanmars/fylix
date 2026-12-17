@@ -25,7 +25,7 @@
 
 ## 移植進度（2026-12-17）
 
-分支 `fix/sync-upstream`，共 28 個 commit，每個 commit 訊息都有 `Ported from: Koimsurai/Arke@<hash>`。
+分支 `fix/sync-upstream`，共 68 個 commit（第一輪 28 個，第二輪 40 個），每個移植的 commit 訊息都有 `Ported from: Koimsurai/Arke@<hash>`。
 
 已移植：
 
@@ -35,12 +35,43 @@
 | 資料遺失 | `8c8e20fa`、`98377148` `85462c11`、`c8fc4f53`、`915300f1`（連同 `0aff2012`） |
 | 當機與凍結 | `5da54731`、`069c6f30`、`d1d3a56d`、`a87cd283`、`44811a02`、`542a2af1`、`702a075c`（連同 `5adceeae`）、`a2344f98`、`3c238f29`、`a12b718b`、`98cfb14d`、`7515bf9d` |
 | 更新流程 | `3ce86c39` `35970fa2` `af3b7348`、`92b8327c`、`938d5541` |
+| 中文相關（第二輪） | `71f9a9d3`、`c7e89b9b`、`0d4e89f4`、`5a28f1f2` |
+| 記憶體與效能（第二輪） | `6972f2f5`、`86cda067`、`f3c5729c` |
+| 搜尋與索引（第二輪） | `07b30c82`、`1bb69ae4`、`2d7bdc9c` |
+| 檔案操作（第二輪） | `a8d99749`（連同 `29e293f2`）、`560f332d`、`71e51816`、`7a90b08e` |
+| 選取（第二輪） | `fd283463`、`23b0f0cc` |
+| 右鍵選單與接管（第二輪） | `8b4cc823`、`69363a7f`、`b45892f0`、`15253290`、`ae0a5bfc` |
+| 磁碟、網路與遠端（第二輪） | `58cffb10`、`46757e7d`、`631256f0`、`6f8d862d` |
+| 壓縮檔（第二輪） | `d35a23c1`、`ba040d99`、`086f5b35` |
+| 縮圖與預覽（第二輪） | `f40cf986`、`35e24ec9`、`24d098d1`（連同 `862e3598`） |
+| 視窗與分頁（第二輪） | `4ed8d8d5`、`4a6b9410`、`96ac9893`、`52584ae0`、`21455481`、`72fda54f` |
 
 未處理（標示「難」，相依 Fylix 沒有的上游功能）：
 
 - 資料遺失：`baec61c9` `257c0397`、`c8e4e274`、`4a22262d`、`9c37a713`
 - 當機與凍結：`1ddfd7b7` `022c68b2`
-- 功能修正、效能、外觀與無障礙：整批尚未開始
+- 功能修正、效能：標示「易～中」以上的項目尚未開始
+- 外觀與無障礙：整批尚未開始
+
+第二輪試過但還沒移植的「易」項目（已還原，需要手動處理）：
+
+| 上游 commit | 原因 |
+|---|---|
+| `b57fbb06` | 用到 `Measured::grid_left`，來自 `5c1984cf`（#854 圖示格線置中）。先移植 `5c1984cf`。 |
+| `5f276c50` | 用到 `Press::on_release`，來自另一個上游修正。 |
+| `43f79162` | 可以套用，但它的測試 `the_sync_waits_for_the_places` 失敗。 |
+| `8b8e6058` | 測試用到「新增」類型（`NewFill`、`create_new_of_type`），Fylix 沒有這個功能。程式碼部分要分開帶。 |
+| `6279fca6` | 可以套用，但它的測試 `a_new_folder_shows_without_a_change_notice` 失敗。 |
+| `9e2dbf22` | 衝突區用到 Fylix 沒有引入的 `WPD_OBJECT_ID`。 |
+| `ae11ce53` | 衝突區帶入 `FoldersChanged`、`PathsGone` 等 Fylix 沒有的事件。 |
+| `a0fb32a1` | 可以套用，但既有測試 `several_archives_extract_each_into_its_own_folder` 失敗。 |
+| `8bf21813` | `resident_service.rs` 型別不合。 |
+| `97bdc5c7` | 衝突區帶入「開啟方式」子選單的 `OpenWithInvoke`，Fylix 沒有。 |
+| `83d29cfc` | 用到 `Workspace::page_caption`，Fylix 沒有。 |
+| `4fd14f11`、`3fa2af46` | `windows_menu.rs` 衝突區約 300～400 行。 |
+| `16dd37fb`、`dd6a00f8`、`bb3b933b`、`91203d44`、`40d6d3be` | 衝突區 50～250 行，沒有試。 |
+| `5fb87d9d` | 改到 Fylix 沒有的 `crates/ui/src/linux_popup.rs`，其餘部分要分開帶。 |
+| `a56fcc4f`、`46e5878c`、`6f5c9c00` | 改 gpui 副本，要走 `cargo xtask gpui-patches export`。 |
 
 移植時的發現：
 
@@ -49,11 +80,20 @@
 - `915300f1` 略去「從回收筒貼上」與「貼上圖片成檔案」的部分，Fylix 沒有這兩個功能。
 - `5da54731`、`542a2af1`、`a12b718b` 依 Fylix 的程式結構改寫，不是原樣套用。
 - `702a075c` 之後仍要看 `64f8dafe`（#1336）與 `2cdb624d`（#1003），兩者不在本輪範圍。
+- `c7e89b9b` 為改寫。Fylix 沒有上游的 `GroupKey`（依其他欄位分組），所以依名稱分組時的字母段是經由 `SortSpec.sections` 進入排序。
+- `24d098d1` 在上游當下不能編譯（PNG 簽章存成原始位元組），測試圖也沒有資料。移植時連同 `e4031311` 與 `862e3598` 的修正一起帶入。
+- `5a28f1f2` 連同 `ded8c1c2` 裡 `nucleo-matcher` 副本的 `[lints.rust]`，並在 `crates/core/src/filter.rs` 加了上游沒有的回歸測試。vendor 的副本與 crates.io 的 0.3.1 只差 `exact.rs` 一行。
+- `6972f2f5`、`0d4e89f4` 的 gpui patch 在 Fylix 是 `0017-revoke-drop-target.patch` 與 `0018-glyphs-of-their-font.patch`。`0d4e89f4` 略去 `util.rs` 的測試 import。
+- `4a6b9410` 略去 `tab.name`，Fylix 的分頁沒有自訂名稱。
+- `ae0a5bfc`、`086f5b35` 略去 `SECURITY.md` 與各語系 README 的改動。
+- 第一輪的移植沒有通過 CI 的 `cargo fmt --check` 與 `cargo clippy -- -D warnings`。第二輪用兩個 `chore` commit 修正。
 
 尚未驗證：
 
 - `installer/fylix.iss` 的改動（`92b8327c`、`98cfb14d`、`7515bf9d`）沒有編譯過，本機沒有 Inno Setup。
 - `a12b718b`（拖放到檔案總管時在背景複製）沒有自動測試，需要手動確認。
+- 第二輪沒有跑 `cargo shear`，本機沒有安裝 `cargo-shear`。
+- core 的搜尋測試在 `--stress-count 60` 下有 2 輪各 1 個時序測試失敗（`no_thread_until_the_first_search`、`a_search_below_a_local_drive_takes_the_index`），一般平行執行都通過。沒有和分支點比對，還不能確定是否與 `1bb69ae4` 有關。
 - `windows::fileops::tests` 有 4 個 recycle 測試在開啟 Windows「顯示刪除確認對話方塊」的電腦上會跳出確認框，沒有人回答就 timeout。分支點 `53289e16` 也有同樣的行為，與本次移植無關。
 
 ## 方法與限制
