@@ -254,6 +254,9 @@ pub(crate) struct Previewer {
     pub(crate) look_scroll: gpui::ScrollHandle,
     pub(super) look_scrollbar: ScrollbarDrag,
     pub(super) look_hscrollbar: ScrollbarDrag,
+    /// The picture shown before the item now loading: Quick Look keeps drawing it while the next
+    /// one loads, rather than a blank stage between them (#1184). Until anything else is shown.
+    pub(super) leaving: Option<Preview>,
 }
 
 impl Previewer {
@@ -277,6 +280,7 @@ impl Previewer {
             look_scroll: gpui::ScrollHandle::new(),
             look_scrollbar: ScrollbarDrag::default(),
             look_hscrollbar: ScrollbarDrag::default(),
+            leaving: None,
         }
     }
 

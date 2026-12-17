@@ -751,9 +751,36 @@ impl PreviewPane {
         }));
     }
 
+    /// Lets go of the picture kept while the next item loaded (`Previewer::leaving`), from the
+    /// GPU atlas too.
+    fn release_leaving(&mut self, cx: &mut Context<Self>) {
+        if let Some(Preview {
+            body: PreviewBody::Image { image, .. },
+            ..
+        }) = self.previewer.leaving.take()
+        {
+            crate::media::drop_image_later(image, cx);
+        }
+    }
+
     /// Replace the preview and drop the old image from the GPU atlas so memory doesn't grow while
     /// browsing images.
     pub(super) fn set_preview(&mut self, preview: Option<Preview>, cx: &mut Context<Self>) {
+        // A picture going while the next item loads stays for Quick Look to draw meanwhile
+        // (#1184), also through several items stepped past quickly; anything else shown lets it go.
+        let loading = preview
+            .as_ref()
+            .is_some_and(|p| matches!(p.body, PreviewBody::Loading(_)));
+        let picture_shown = matches!(
+            self.preview.as_ref().map(|p| &p.body),
+            Some(PreviewBody::Image { .. })
+        );
+        if !loading || picture_shown {
+            self.release_leaving(cx);
+        }
+        if loading && picture_shown {
+            self.previewer.leaving = self.preview.take();
+        }
         match self.preview.take() {
             Some(Preview {
                 body: PreviewBody::Image { image, .. },
@@ -803,6 +830,8 @@ impl PreviewPane {
         let Some(data) = self.handle_sheet(data, cx) else {
             return;
         };
+        // What was loading is in: the picture kept on the stage meanwhile goes.
+        self.release_leaving(cx);
         if let Some(preview) = self.preview.as_mut() {
             preview.body = match data {
                 PreviewData::Image {
