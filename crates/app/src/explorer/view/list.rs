@@ -726,6 +726,7 @@ impl Explorer {
             .as_ref()
             .map(|r| (Arc::clone(&r.name), (r.input.clone(), r.problem)));
         let tile = self.tile();
+        let left = self.measured.grid_left;
         rows.iter()
             .map(|row| {
                 let tiles: Vec<AnyElement> = (row.start..row.end.min(entries.len()))
@@ -800,25 +801,27 @@ impl Explorer {
                             .into_any_element()
                     })
                     .collect();
-                div()
-                    .flex()
-                    .px(theme::s_8())
-                    .children(tiles)
-                    .into_any_element()
+                div().flex().pl(left).children(tiles).into_any_element()
             })
             .collect()
     }
 
     fn grid_list(&mut self, len: usize, focused: bool, cx: &mut Context<Self>) -> AnyElement {
-        // Pane width (preview pane already excluded) minus paper margin, list padding and
-        // scrollbar.
-        let avail = self.measured.pane_width
-            - layout::paper_margin()
-            - theme::s_32()
-            - scrollbar_gutter()
-            - layout::list_gutter();
+        // The list's width as it was laid out last (the preview pane and the paper's margin left
+        // out; the pane's width less the margin before the first layout). The columns get what is
+        // left after a scrollbar's width on each side, so the overlay scrollbar never covers a
+        // tile; what they leave over is shared by both sides, centering the grid (#854).
+        let laid_out = self.list_bounds.get().size.width;
+        let width = if laid_out > px(0.) {
+            laid_out
+        } else {
+            self.measured.pane_width - layout::paper_margin()
+        };
         let tile = self.tile();
-        self.measured.grid_cols = ((avail / tile.w).floor() as usize).max(1);
+        let side = scrollbar_gutter();
+        let cols = (((width - side * 2.) / tile.w).floor() as usize).max(1);
+        self.measured.grid_cols = cols;
+        self.measured.grid_left = ((width - tile.w * cols as f32) / 2.).max(px(0.));
         if std::mem::take(&mut self.icons.recenter)
             && let Some(ix) = self.cursor
         {

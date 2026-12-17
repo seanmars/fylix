@@ -168,7 +168,7 @@ impl Explorer {
         let (x0, x1, y0, y1) = (area.left(), area.right(), area.top(), area.bottom());
         let cols = self.measured.grid_cols.max(1);
         let top = theme::s_4();
-        let left = theme::s_8();
+        let left = self.measured.grid_left;
         let tile = self.tile();
         let row = |y: Pixels| ((y - top) / tile.h).floor();
         let col = |x: Pixels| ((x - left) / tile.w).floor();
@@ -276,7 +276,12 @@ impl Explorer {
         let active = self.marquee.is_some();
         let this = cx.entity();
         let capture = canvas(
-            move |b, _, _| bounds.set(b),
+            // A new width draws again: the icon grid's columns come from it (#854).
+            move |b, window, _| {
+                if bounds.replace(b).size.width != b.size.width {
+                    window.refresh();
+                }
+            },
             move |_, (), window, _| {
                 if !active {
                     return;
