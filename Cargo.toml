@@ -231,3 +231,6 @@ gpui-pre-windows = { path = "third_party/gpui-pre-windows" }
 # AccessKit's Windows adapter, which GPUI's uses: a menu item's key and access key reach UI
 # Automation (#795). Re-apply when GPUI moves to another accesskit_windows.
 accesskit_windows = { path = "third_party/accesskit_windows" }
+# The matcher of nucleo: a substring that ends a name with a non-ASCII char in it was not found.
+# Drop this once a nucleo-matcher after 0.3.1 has the fix.
+nucleo-matcher = { path = "third_party/nucleo-matcher" }

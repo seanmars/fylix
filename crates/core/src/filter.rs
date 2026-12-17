@@ -260,6 +260,21 @@ mod tests {
         assert_eq!(filter_fields(&rows, &[], "res"), Some(vec![0, 1]));
     }
 
+    /// Text at the very end of a name is found as typed when the name has a full-width mark or
+    /// an emoji in it (the matcher stopped one place short in a non-ASCII name).
+    #[test]
+    fn text_at_the_end_of_a_non_ascii_name_matches_as_typed() {
+        let rows = [
+            ["plain_x.png"],
+            ["4_🌷_x.png"],
+            ["72_娜维娅！_x.png"],
+            ["報告！.txt"],
+        ];
+        let how = [FieldMatch::Words];
+        assert_eq!(filter_fields(&rows, &how, ".png"), Some(vec![0, 1, 2]));
+        assert_eq!(filter_fields(&rows, &how, "！.txt"), Some(vec![3]));
+    }
+
     fn names(list: &[Entry]) -> Vec<&str> {
         list.iter().map(|e| &*e.name).collect()
     }
