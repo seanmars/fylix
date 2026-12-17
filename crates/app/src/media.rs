@@ -85,7 +85,7 @@ pub(crate) enum MediaKind {
     /// A PDF's first page, rendered by Windows in process (the same renderer as the preview).
     Pdf,
     /// A folder's custom icon, named by its `desktop.ini` (#274), at `px` (up to the 256 px of
-    /// an `.ico`'s largest frame, which then fills a large tile like a thumbnail).
+    /// an `.ico`'s largest frame), drawn at the icon size like a plain folder.
     FolderIcon,
 }
 
@@ -143,9 +143,6 @@ fn remember_no_preview(key: &MediaKey) {
     known.insert((key.path.clone(), key.modified, key.size));
 }
 
-/// Largest side a folder's custom icon is asked at: an `.ico`'s largest frame.
-const FOLDER_ICON_MAX: u32 = 256;
-
 fn icon_is_per_file(ext: &str) -> bool {
     let mut state = PER_FILE_ICONS.lock();
     if let Some(&known) = state.known.get(ext) {
@@ -202,7 +199,7 @@ impl MediaKey {
     /// Key for the file at `path` (whose listing entry is `entry`).
     pub(crate) fn at(path: PathBuf, entry: &Entry, thumbnail_px: Option<u32>) -> Option<Self> {
         if entry.is_dir_like() {
-            return Self::folder_icon(path, entry, thumbnail_px);
+            return Self::folder_icon(path, entry);
         }
         // A design file's own thumbnail (#365), until it turns out to have none: then its type's
         // icon, below. Without thumbnails (Details) that icon at once.
@@ -269,16 +266,16 @@ impl MediaKey {
     /// Key for a folder's custom icon: only folders Windows would read a `desktop.ini` for (the
     /// read-only or system attribute, `localized::may_have_name`), so most folders ask nothing; a
     /// folder whose `desktop.ini` names no icon keeps the theme's. With thumbnails (the icons
-    /// view) it is asked at the thumbnail size, so it fills the tile as Explorer's extra large
-    /// icons do; otherwise at the list icon's size ([`Self::with_icon_px`]).
-    fn folder_icon(path: PathBuf, entry: &Entry, thumbnail_px: Option<u32>) -> Option<Self> {
+    /// view) it is still asked at the icon's size ([`Self::with_icon_px`]), not the thumbnail's: it
+    /// is drawn in the same box as the plain folders beside it.
+    fn folder_icon(path: PathBuf, entry: &Entry) -> Option<Self> {
         (crate::localized::may_have_name(entry.attributes) && !entry.is_cloud_placeholder()).then(
             || Self {
                 path,
                 modified: entry.modified,
                 size: 0,
                 kind: MediaKind::FolderIcon,
-                px: thumbnail_px.map_or(0, |px| px.min(FOLDER_ICON_MAX)),
+                px: 0,
             },
         )
     }
@@ -313,7 +310,7 @@ impl MediaKey {
     /// A system icon key that wants its icon at `px` physical pixels (see [`icon_source_px`]), so
     /// it is drawn 1:1 instead of being shrunk by the GPU. Other kinds are returned as they are.
     pub(crate) fn with_icon_px(mut self, px: u32) -> Self {
-        // A folder icon asked at the thumbnail size keeps it.
+        // A favorite's folder icon already has its size.
         if self.kind == MediaKind::SystemIcon
             || (self.kind == MediaKind::FolderIcon && self.px == 0)
         {
@@ -1408,5 +1405,24 @@ mod network_location_tests {
             Path::new(r"\\?\UNC\nas\photos"),
             &HashMap::new()
         ));
+    }
+}
+
+#[cfg(test)]
+mod folder_icon_tests {
+    use super::{MediaKey, MediaKind};
+    use fylix_core::{Entry, EntryKind};
+    use std::path::PathBuf;
+
+    /// A folder's custom icon is asked at the icon size, never at the thumbnail size: in the icons
+    /// view it is drawn in the same box as the plain folders beside it.
+    #[test]
+    fn a_folder_icon_is_asked_at_the_icon_size() {
+        // Read-only: a folder Windows reads a desktop.ini for.
+        let entry = Entry::new("Covers", EntryKind::Dir, 0, None, 0x11);
+        let key = MediaKey::at(PathBuf::from(r"C:\a\Covers"), &entry, Some(384))
+            .expect("a folder with a desktop.ini asks for its icon");
+        assert_eq!(key.kind, MediaKind::FolderIcon);
+        assert_eq!(key.with_icon_px(128).px, 128);
     }
 }
