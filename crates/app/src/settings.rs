@@ -106,6 +106,7 @@ mod lenient {
 
     fields!(
         tab_layout,
+        tab_width,
         favorites_view,
         new_tab,
         last_tab,
@@ -182,6 +183,17 @@ pub(crate) enum TabLayout {
     Vertical,
     /// Tabs on top (browsers, Windows 11 Explorer).
     Horizontal,
+}
+
+/// How wide an unpinned tab on top is before the strip runs out of room.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TabWidth {
+    /// Every tab the same width, as in Windows 11 Explorer.
+    #[default]
+    Fixed,
+    /// As wide as its title, up to a cap.
+    FitTitle,
 }
 
 /// How the sidebar draws the favorites on the tiles (the switch on the Favorites heading).
@@ -835,6 +847,12 @@ pub(crate) struct Settings {
     pub(crate) recent: Vec<PathBuf>,
     #[serde(deserialize_with = "lenient::tab_layout")]
     pub(crate) tab_layout: TabLayout,
+    /// Tabs on top: all the same width, or each as wide as its title.
+    #[serde(deserialize_with = "lenient::tab_width")]
+    pub(crate) tab_width: TabWidth,
+    /// Tabs on top get narrower to fit the window, down to the icon and the close button, as in
+    /// Windows 11 Explorer. Off: they stay readable and the strip scrolls instead (#533).
+    pub(crate) tab_shrink: bool,
     /// Opening a folder in a new tab switches to a tab already showing it instead.
     pub(crate) one_tab_per_folder: bool,
     /// What Ctrl+T does (#90).
@@ -1162,6 +1180,8 @@ impl Default for Settings {
             recycle_pinned: true,
             recent: Vec::new(),
             tab_layout: TabLayout::default(),
+            tab_width: TabWidth::default(),
+            tab_shrink: true,
             one_tab_per_folder: true,
             new_tab: NewTabAction::default(),
             last_tab: LastTabAction::default(),

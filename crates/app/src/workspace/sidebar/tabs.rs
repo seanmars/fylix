@@ -206,6 +206,8 @@ impl Sidebar {
         // titles keep it (#533). The title doesn't move, its end is cut sooner.
         let floating_close = horizontal && !tab.pinned;
         let close_shown = floating_close && strip_close;
+        let close_room_kept = floating_close
+            && (strip_close || super::super::tabstrip::TabSizing::of(cx).reserves_close_room());
         // Sidebar tabs follow the density like the other sidebar rows (#438); the top strip's
         // tabs fill its bar and keep their height.
         let row_h = if horizontal {
@@ -234,7 +236,7 @@ impl Sidebar {
             .items_center()
             .gap(theme::s_4())
             .pl(if split { theme::s_4() } else { theme::s_8() })
-            .pr(if close_shown {
+            .pr(if close_room_kept {
                 theme::s_6() + super::super::tabstrip::close_room()
             } else {
                 theme::s_6()

@@ -2884,6 +2884,46 @@ settings.one_tab_per_folder:
   es: Una pestaña por carpeta
   pt-BR: Uma guia por pasta
   ja: フォルダーごとに 1 タブ
+settings.tab_width:
+  en: Width of tabs on top
+  zh-TW: 上方分頁的寬度
+  zh-CN: 顶部标签页的宽度
+  de: Breite der Registerkarten oben
+  es: Ancho de las pestañas de arriba
+  pt-BR: Largura das guias na parte superior
+  ja: 上部のタブの幅
+settings.tab_width_fixed:
+  en: Fixed
+  zh-TW: 固定寬度
+  zh-CN: 固定宽度
+  de: Fest
+  es: Fijo
+  pt-BR: Fixa
+  ja: 固定
+settings.tab_width_fit:
+  en: Fit the title
+  zh-TW: 依標題長度
+  zh-CN: 按标题长度
+  de: An Titel anpassen
+  es: Ajustar al título
+  pt-BR: Ajustar ao título
+  ja: タイトルに合わせる
+settings.tab_shrink:
+  en: Shrink tabs on top to fit the window
+  zh-TW: 上方分頁縮窄以配合視窗寬度
+  zh-CN: 顶部标签页缩窄以适应窗口宽度
+  de: Registerkarten oben verkleinern, damit sie ins Fenster passen
+  es: Reducir las pestañas de arriba para que quepan en la ventana
+  pt-BR: Encolher as guias na parte superior para caberem na janela
+  ja: 上部のタブをウィンドウの幅に合わせて縮める
+settings.tab_shrink_desc:
+  en: Titles are cut short when there are many tabs. Off, tabs keep a readable width and the strip scrolls.
+  zh-TW: 分頁很多時標題會被截短。關閉時，分頁保持可閱讀的寬度，分頁列改為左右捲動。
+  zh-CN: 标签页很多时标题会被截短。关闭时，标签页保持可阅读的宽度，标签栏改为左右滚动。
+  de: "Bei vielen Registerkarten werden die Titel gekürzt. Aus: Die Registerkarten bleiben lesbar breit und die Leiste scrollt."
+  es: Con muchas pestañas los títulos se acortan. Desactivado, las pestañas mantienen un ancho legible y la barra se desplaza.
+  pt-BR: Com muitas guias, os títulos são encurtados. Desativado, as guias mantêm uma largura legível e a barra rola.
+  ja: タブが多いとタイトルが短く切られます。オフにすると、タブは読める幅を保ち、タブバーがスクロールします。
 settings.new_tab:
   en: Ctrl+T
   zh-TW: Ctrl+T

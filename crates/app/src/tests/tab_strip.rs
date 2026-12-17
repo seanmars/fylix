@@ -7,6 +7,7 @@ use std::sync::Arc;
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, px, size};
 
 use super::*;
+use crate::settings::TabWidth;
 use crate::theme;
 
 /// Every tab shows this folder name, the title measured in #533.
@@ -46,13 +47,25 @@ fn open_more(ws: &Entity<Workspace>, cx: &mut VisualTestContext, from: usize, to
     }
 }
 
-/// Tabs on top with `tabs` tabs open (of `folders` folders named [`NAME`]) in a window `width`
-/// wide; the first tab is active.
+/// Tabs on top that keep a readable width and scroll (#533), with `tabs` tabs open (of `folders`
+/// folders named [`NAME`]) in a window `width` wide; the first tab is active.
 fn strip_with_tabs(
     cx: &mut TestAppContext,
     folders: usize,
     tabs: usize,
     width: f32,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
+    strip_sized(cx, folders, tabs, width, TabWidth::Fixed, false)
+}
+
+/// [`strip_with_tabs`] with the tabs sized as chosen in Settings.
+fn strip_sized(
+    cx: &mut TestAppContext,
+    folders: usize,
+    tabs: usize,
+    width: f32,
+    tab_width: TabWidth,
+    shrink: bool,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
     let fs = FakeFs::new();
     for ix in 0..folders {
@@ -64,7 +77,11 @@ fn strip_with_tabs(
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(
-                |st| st.tab_layout = crate::settings::TabLayout::Horizontal,
+                |st| {
+                    st.tab_layout = crate::settings::TabLayout::Horizontal;
+                    st.tab_width = tab_width;
+                    st.tab_shrink = shrink;
+                },
                 cx,
             );
         });
@@ -315,5 +332,103 @@ fn a_tab_on_the_strip_shows_its_path_on_hover(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("tooltip-card").is_none(),
         "gone with the pointer"
+    );
+}
+
+/// By default the tabs get narrower to fit the window instead of scrolling, as in Windows 11
+/// Explorer: eight tabs in a 1200 px window all show, each under the readable minimum.
+#[gpui::test]
+fn tabs_shrink_to_fit_the_window(cx: &mut TestAppContext) {
+    let (ws, cx) = strip_sized(cx, 8, 8, 1200., TabWidth::Fixed, true);
+    assert!(
+        ws.update(cx, |ws, _| ws.strip_max_offset_for_test()) <= px(0.5),
+        "the tabs fit: nothing to scroll"
+    );
+    assert!(
+        cx.debug_bounds("strip-scroll-left").is_none()
+            && cx.debug_bounds("strip-scroll-right").is_none(),
+        "no scroll buttons"
+    );
+    let strip = bounds(cx, "tab-strip-tabs");
+    let first = bounds(cx, "tab-0").size.width;
+    for ix in 0..8 {
+        let tab = bounds(cx, tab_part("tab", ix));
+        assert!(
+            tab.size.width < theme::scaled_px(160.) && tab.size.width >= theme::scaled_px(64.),
+            "tab {ix} is narrower than the readable minimum: {tab:?}"
+        );
+        assert!(
+            (tab.size.width - first).abs() < px(0.5),
+            "tab {ix} is as wide as the first: {tab:?}, {first:?}"
+        );
+        assert!(
+            tab.left() >= strip.left() - px(0.5) && tab.right() <= strip.right() + px(0.5),
+            "tab {ix} shows: {tab:?} in {strip:?}"
+        );
+    }
+}
+
+/// While there is room, shrinking tabs keep their full width.
+#[gpui::test]
+fn shrinking_tabs_are_full_width_while_they_fit(cx: &mut TestAppContext) {
+    let (_ws, cx) = strip_sized(cx, 3, 3, 1200., TabWidth::Fixed, true);
+    for ix in 0..3 {
+        let tab = bounds(cx, tab_part("tab", ix)).size.width;
+        assert!(
+            (tab - theme::scaled_px(200.)).abs() < px(0.5),
+            "tab {ix}: {tab:?}"
+        );
+    }
+}
+
+/// Tabs as wide as their titles: a long title shows whole, a short one makes a narrower tab, and
+/// the pointer on a tab doesn't change its width.
+#[gpui::test]
+fn tabs_can_be_as_wide_as_their_titles(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(folder(0), 1);
+    fs.insert_many(r"C:\ab", 1);
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), &folder(0));
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(&folder(0)));
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.tab_layout = crate::settings::TabLayout::Horizontal;
+                    st.tab_width = TabWidth::FitTitle;
+                },
+                cx,
+            );
+        });
+    });
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_tab(PathBuf::from(r"C:\ab"), 1, true, window, cx);
+    });
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\ab"));
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    settle(cx);
+
+    let whole = text_width(cx, NAME);
+    let title = bounds(cx, "tab-title-0").size.width;
+    assert!(
+        title >= whole - px(0.5),
+        "the long title shows whole: {title:?} of {whole:?}"
+    );
+    let long = bounds(cx, "tab-0");
+    let short = bounds(cx, "tab-1").size.width;
+    assert!(
+        short < long.size.width - px(40.),
+        "the short title's tab is narrower: {short:?}, {long:?}"
+    );
+
+    let at = Point::new(long.left() + px(20.), long.center().y);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    settle(cx);
+    let hovered = bounds(cx, "tab-0").size.width;
+    assert!(
+        (hovered - long.size.width).abs() < px(0.5),
+        "the tab keeps its width under the pointer: {hovered:?}, {long:?}"
     );
 }

@@ -395,19 +395,14 @@ impl Workspace {
         // The active tab's highlight travels to the new one when it changes (#605).
         let active = self.tabs.get(self.active).map(|t| t.id);
         self.sidebar.read(cx).tabs_glide.target(active.as_ref());
+        let sizing = tabstrip::TabSizing::of(cx);
         let tabs: Vec<AnyElement> = (0..self.tabs.len())
             .map(|ix| {
                 // Pinned tabs are narrow and don't shrink, like a browser's.
                 let pinned = self.tabs[ix].pinned;
                 div()
                     .when(pinned, |d| d.w(crate::theme::scaled_px(132.)).flex_none())
-                    // Down to a width that keeps the titles apart (#533); past that the strip
-                    // scrolls.
-                    .when(!pinned, |d| {
-                        d.w(crate::theme::scaled_px(200.))
-                            .min_w(crate::theme::scaled_px(tabstrip::TAB_MIN_W))
-                            .flex_shrink(1.)
-                    })
+                    .when(!pinned, |d| sizing.apply(d))
                     .child({
                         let strip_close = self.strip_close_shown(ix);
                         self.sidebar

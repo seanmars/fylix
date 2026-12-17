@@ -14,8 +14,8 @@ use gpui::{
 use rust_i18n::t;
 
 use super::rows::{
-    OptionFont, Ui, card, choice, choice_with, expander, group, row, set, sub_row, switch,
-    text_button,
+    OptionFont, Ui, card, choice, choice_with, expander, group, row, set, sub_row, sub_row_with,
+    switch, text_button,
 };
 use super::tiles::{Held, THEME_TILE, look_tile, pick, radio_group, theme_tiles};
 use super::{Browse, Page, SettingsEvent, SettingsPanel};
@@ -24,7 +24,7 @@ use crate::assets::Icon;
 use crate::keynav::KeyStop as _;
 use crate::settings::{
     Accent, DarkShade, Density, Language, LastTabAction, Material, NewTabAction, Settings,
-    SettingsStore, TabLayout, ThemeMode, Tint,
+    SettingsStore, TabLayout, TabWidth, ThemeMode, Tint,
 };
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
@@ -228,6 +228,26 @@ fn tabs_card(s: &Settings, ui: &Ui) -> AnyElement {
                 |st, v| st.tab_layout = v,
                 ui,
             ),
+        ))
+        .child(sub_row(
+            t!("settings.tab_width"),
+            choice(
+                "tab-width",
+                &[
+                    (TabWidth::Fixed, t!("settings.tab_width_fixed")),
+                    (TabWidth::FitTitle, t!("settings.tab_width_fit")),
+                ],
+                s.tab_width,
+                |st, v| st.tab_width = v,
+                ui,
+            ),
+        ))
+        .child(sub_row_with(
+            t!("settings.tab_shrink"),
+            Some(t!("settings.tab_shrink_desc")),
+            switch("tab-shrink", s.tab_shrink, |st| {
+                st.tab_shrink = !st.tab_shrink;
+            }),
         ))
         .child(sub_row(
             t!("settings.one_tab_per_folder"),

@@ -8,14 +8,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Pixels, Point, ScrollHandle, Window, canvas, div, point,
-    prelude::*, px, svg,
+    AnyElement, App, ClickEvent, Context, Div, Pixels, Point, ScrollHandle, Window, canvas, div,
+    point, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
 use super::Workspace;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::settings::TabWidth;
 use crate::theme;
 
 /// The narrowest an unpinned tab on top gets (logical pixels at 100%) before the strip scrolls
@@ -23,6 +24,55 @@ use crate::theme;
 /// (its close button takes the rest): about 7 and 6 CJK characters at the 14 px UI size, about 16
 /// and 12 Latin ones, so tabs on similar folders still read apart.
 pub(super) const TAB_MIN_W: f32 = 160.;
+
+/// The width of an unpinned tab on top while there is room, when all tabs are the same width.
+const TAB_W: f32 = 200.;
+
+/// The narrowest a tab that shrinks to fit the window gets: its icon and its close button. Only
+/// past that does the strip scroll.
+const TAB_SHRUNK_MIN_W: f32 = 64.;
+
+/// The widest a tab as wide as its title gets.
+const TAB_FIT_MAX_W: f32 = 320.;
+
+/// How the unpinned tabs on top are sized (Settings › Appearance).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TabSizing {
+    pub(super) width: TabWidth,
+    pub(super) shrink: bool,
+}
+
+impl TabSizing {
+    pub(super) fn of(cx: &App) -> Self {
+        let settings = cx
+            .try_global::<crate::settings::GlobalSettings>()
+            .map(|g| &g.0.read(cx).settings);
+        Self {
+            width: settings.map_or_else(TabWidth::default, |s| s.tab_width),
+            shrink: settings.is_none_or(|s| s.tab_shrink),
+        }
+    }
+
+    /// Whether a tab keeps its close button's room while the button is hidden: a tab as wide as
+    /// its title would otherwise change width under the pointer.
+    pub(super) fn reserves_close_room(self) -> bool {
+        self.width == TabWidth::FitTitle
+    }
+
+    /// Sizes the slot of an unpinned tab on the strip.
+    pub(super) fn apply(self, slot: Div) -> Div {
+        let scaled = crate::theme::scaled_px;
+        let slot = match self.width {
+            TabWidth::Fixed => slot.w(scaled(TAB_W)),
+            TabWidth::FitTitle => slot.max_w(scaled(TAB_FIT_MAX_W)),
+        };
+        match (self.shrink, self.width) {
+            (true, _) => slot.min_w(scaled(TAB_SHRUNK_MIN_W)).flex_shrink(1.),
+            (false, TabWidth::Fixed) => slot.min_w(scaled(TAB_MIN_W)).flex_shrink(1.),
+            (false, TabWidth::FitTitle) => slot.flex_none(),
+        }
+    }
+}
 
 /// What rounding may leave of an offset at either end.
 const EDGE: Pixels = px(0.5);
@@ -176,15 +226,15 @@ impl Workspace {
             })
             .child(
                 svg()
-                    .path(Icon::ChevronRight.path())
-                    .size(theme::icon_sm())
+                    .path(Icon::TriangleRight.path())
+                    .size(theme::icon())
                     .when(!forward, |s| {
                         s.with_transformation(gpui::Transformation::rotate(gpui::radians(
                             std::f32::consts::PI,
                         )))
                     })
                     .text_color(if enabled {
-                        theme::text_muted()
+                        theme::text()
                     } else {
                         theme::text_disabled()
                     }),

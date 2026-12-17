@@ -43,6 +43,7 @@ icons![
     Refresh => "refresh",
     Bolt => "bolt",
     ChevronRight => "chevron-right",
+    TriangleRight => "triangle-right",
     Drive => "drive",
     NetDrive => "net-drive",
     Close => "close",
