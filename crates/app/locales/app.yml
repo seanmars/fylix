@@ -5948,6 +5948,14 @@ fail.too_big_for_drive:
   es: "“%{name}” es demasiado grande para esta unidad: FAT32 no admite archivos de más de 4 GB"
   pt-BR: "“%{name}” é grande demais para esta unidade: o FAT32 não aceita arquivos com mais de 4 GB"
   ja: "「%{name}」は大きすぎてこのドライブに保存できません。FAT32 には 4 GB を超えるファイルを保存できません"
+fail.still_busy:
+  en: "“%{name}” is still in use; try again in a moment"
+  zh-TW: "「%{name}」仍在使用中，請稍後再試一次"
+  zh-CN: "“%{name}”仍在使用中，请稍后再试一次"
+  de: „%{name}“ ist noch in Gebrauch; versuchen Sie es gleich noch einmal
+  es: "“%{name}” sigue en uso; vuelva a intentarlo en un momento"
+  pt-BR: "“%{name}” ainda está em uso; tente novamente em instantes"
+  ja: "「%{name}」はまだ使用中です。しばらくしてからもう一度お試しください"
 fail.offline:
   en: "Can't reach the network location of “%{name}”"
   zh-TW: "無法連線到「%{name}」所在的網路位置"
@@ -6092,6 +6100,14 @@ fail.why_too_big_for_drive:
   es: FAT32 no admite archivos de más de 4 GB
   pt-BR: o FAT32 não aceita arquivos com mais de 4 GB
   ja: FAT32 には 4 GB を超えるファイルを保存できません
+fail.why_still_busy:
+  en: still in use, try again in a moment
+  zh-TW: 仍在使用中，請稍後再試
+  zh-CN: 仍在使用中，请稍后再试
+  de: noch in Gebrauch, gleich noch einmal versuchen
+  es: sigue en uso, vuelva a intentarlo en un momento
+  pt-BR: ainda em uso, tente novamente em instantes
+  ja: まだ使用中です。しばらくしてからお試しください
 fail.why_name_taken:
   en: an item with the same name appeared there meanwhile
   zh-TW: 期間那裡出現了同名的項目

@@ -48,6 +48,9 @@ pub enum FailReason {
     /// attributes), as on a FAT or exFAT drive, so the copy engine left it out. File Explorer asks
     /// whether to go on without them; Fylix keeps the item back and asks too.
     PropertiesLost,
+    /// Something is still at work on the item for a moment: a folder to rename that Fylix itself
+    /// is still copying into. Trying again in a moment works.
+    StillBusy,
     /// Anything else; the system message explains it.
     Other,
 }
