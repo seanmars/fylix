@@ -19,6 +19,8 @@ use gpui::{
 };
 
 use super::dnd::Writable;
+use super::extract_undo::Made;
+use super::restore_undo::RestoreUndo;
 use super::{AppEvent, Explorer, spawn_thread};
 use crate::finish_first::deliver;
 use crate::shell::WindowRef;
@@ -103,6 +105,27 @@ pub(crate) struct UndoEntry {
     pub(crate) undo: Undo,
     /// What redoes it once undone (see [`crate::shell::redo_of`]); `None` if it can't be redone.
     redo: Option<FileOp>,
+    /// An extraction: undone only while what it made is as it left it.
+    made: Option<Arc<Made>>,
+    /// See [`OpFollowUp::into_new`].
+    into_new: Option<PathBuf>,
+    /// It can't be undone. It stays in the history so that Ctrl+Z says so, instead of undoing
+    /// the operation before it.
+    blocked: bool,
+}
+
+impl UndoEntry {
+    const fn blocked(id: u64, verb: &'static str) -> Self {
+        Self {
+            id,
+            verb,
+            undo: Undo::Remove(Vec::new()),
+            redo: None,
+            made: None,
+            into_new: None,
+            blocked: true,
+        }
+    }
 }
 
 const UNDO_MAX: usize = 30;
@@ -122,15 +145,63 @@ impl UndoHistory {
         if fresh {
             RedoStack::clear(cx);
         }
+        Self::add(
+            cx,
+            UndoEntry {
+                id: 0,
+                verb,
+                undo,
+                redo,
+                made: None,
+                into_new: None,
+                blocked: false,
+            },
+        )
+    }
+
+    /// The operation just recorded moved items into `folder`, made for them.
+    fn last_moved_into_new(cx: &mut App, folder: PathBuf) {
+        if let Some(entry) = cx.default_global::<Self>().entries.last_mut() {
+            entry.into_new = Some(folder);
+        }
+    }
+
+    /// [`Self::push`] for an operation undone only while what it `made` is as it left it.
+    pub(super) fn push_checked(
+        cx: &mut App,
+        verb: &'static str,
+        undo: Undo,
+        made: Arc<Made>,
+    ) -> u64 {
+        let id = Self::push(cx, verb, undo, None, true);
+        if let Some(entry) = cx.global_mut::<Self>().entries.last_mut() {
+            entry.made = Some(made);
+        }
+        id
+    }
+
+    /// Records an operation that can't be undone: until a newer one is recorded, Ctrl+Z says so
+    /// and undoes nothing older.
+    pub(super) fn push_blocked(cx: &mut App, verb: &'static str) {
+        RedoStack::clear(cx);
+        Self::add(cx, UndoEntry::blocked(0, verb));
+    }
+
+    /// The operation `id`, taken to be undone, turned out not to be: it is back in its place, as
+    /// one that can't be.
+    fn block(cx: &mut App, id: u64, verb: &'static str) {
+        let entries = &mut cx.default_global::<Self>().entries;
+        let at = entries.partition_point(|e| e.id < id);
+        entries.insert(at, UndoEntry::blocked(id, verb));
+    }
+
+    /// Adds `entry` as the newest, with an id of its own.
+    fn add(cx: &mut App, mut entry: UndoEntry) -> u64 {
         let history = cx.default_global::<Self>();
         history.next_id += 1;
         let id = history.next_id;
-        history.entries.push(UndoEntry {
-            id,
-            verb,
-            undo,
-            redo,
-        });
+        entry.id = id;
+        history.entries.push(entry);
         if history.entries.len() > UNDO_MAX {
             history.entries.remove(0);
         }
@@ -140,7 +211,13 @@ impl UndoHistory {
     /// Whether this operation can still be undone (not undone yet, not dropped as too old).
     pub(crate) fn has(cx: &App, id: u64) -> bool {
         cx.try_global::<Self>()
-            .is_some_and(|h| h.entries.iter().any(|e| e.id == id))
+            .is_some_and(|h| h.entries.iter().any(|e| e.id == id && !e.blocked))
+    }
+
+    /// Whether this operation is there only to say that it can't be undone.
+    fn is_blocked(cx: &App, id: u64) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|h| h.entries.iter().any(|e| e.id == id && e.blocked))
     }
 
     /// Removes and returns this operation's entry, wherever it is in the history.
@@ -170,16 +247,23 @@ pub(crate) struct RedoEntry {
     /// Original operation (locale key, `op.*`).
     pub(crate) verb: &'static str,
     op: FileOp,
+    /// See [`OpFollowUp::into_new`].
+    into_new: Option<PathBuf>,
 }
 
 impl Global for RedoStack {}
 
 impl RedoStack {
-    fn push(cx: &mut App, verb: &'static str, op: FileOp) -> u64 {
+    fn push(cx: &mut App, verb: &'static str, op: FileOp, into_new: Option<PathBuf>) -> u64 {
         let stack = cx.default_global::<Self>();
         stack.next_id += 1;
         let id = stack.next_id;
-        stack.entries.push(RedoEntry { id, verb, op });
+        stack.entries.push(RedoEntry {
+            id,
+            verb,
+            op,
+            into_new,
+        });
         if stack.entries.len() > UNDO_MAX {
             stack.entries.remove(0);
         }
@@ -337,6 +421,13 @@ pub(crate) struct OpFollowUp {
     lossy: Option<Box<SettledOp>>,
     /// This undoes a rename: what it renames back ([`renames_undone`]).
     renamed_back: Vec<(PathBuf, PathBuf)>,
+    /// This undoes the operation with this id in [`UndoHistory`], and its verb.
+    undoing: Option<(u64, &'static str)>,
+    /// "Move to new folder": the folder made for the move. Undoing it takes the folder away again
+    /// if nothing else is in it, and redoing it makes it anew.
+    into_new: Option<PathBuf>,
+    /// A restore from the Recycle Bin: how to undo it.
+    restore: Option<RestoreUndo>,
 }
 
 impl OpFollowUp {
@@ -2366,8 +2457,8 @@ impl Explorer {
 
     /// "Move to new folder": creates a folder here, moves the selection into it, then starts
     /// renaming it.
-    /// Both steps run in order on one background thread. Ctrl+Z undoes the move and leaves the
-    /// empty folder.
+    /// Both steps run in order on one background thread. Ctrl+Z undoes the move and takes the
+    /// folder away again.
     pub(super) fn move_into_new_folder(&mut self, cx: &mut Context<Self>) {
         if self.search.mode {
             return;
@@ -2400,7 +2491,7 @@ impl Explorer {
             parent: parent.clone(),
             name: name.clone(),
         };
-        let mv = FileOp::Move {
+        let mut mv = FileOp::Move {
             sources,
             dest: parent.join(&name),
         };
@@ -2412,7 +2503,7 @@ impl Explorer {
         self.notice.text = None;
         let (job, progress) = self.track_op(mv.verb(), mv.subject(), mv.listed(), cx);
         spawn_thread("move-to-new-folder", move || {
-            let (created, _) = shell.file_op_tracked(&create, owner, &progress);
+            let (created, made) = shell.file_op_tracked(&create, owner, &progress);
             if let Err(error) = created {
                 deliver(
                     &tx,
@@ -2427,6 +2518,12 @@ impl Explorer {
                 );
                 return;
             }
+            // Into the folder just made, never one by its name that the list doesn't show.
+            let mut into_new = None;
+            if let FileOp::Move { dest, .. } = &mut mv {
+                *dest = made_item(made.as_ref(), dest);
+                into_new = Some(dest.clone());
+            }
             let (result, undo, _, _, lossy) = env.run(&mv, &progress);
             deliver(
                 &tx,
@@ -2438,6 +2535,7 @@ impl Explorer {
                         job,
                         op: Some(Box::new(mv)),
                         lossy,
+                        into_new,
                         ..follow
                     }),
                 },
@@ -2531,6 +2629,7 @@ impl Explorer {
             dest,
             select,
             redone: Some(entry.verb),
+            into_new: entry.into_new,
             ..OpFollowUp::default()
         };
         self.run_op(entry.op, follow, cx);
@@ -2543,6 +2642,11 @@ impl Explorer {
     }
 
     fn undo_by_id(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
+        if id.is_some_and(|id| UndoHistory::is_blocked(cx, id)) {
+            self.notice.text = Some(t!("undo.blocked").into_owned());
+            cx.notify();
+            return;
+        }
         let Some(entry) = id.and_then(|id| UndoHistory::take(cx, id)) else {
             self.notice.text = Some(t!("undo.nothing").into_owned());
             cx.notify();
@@ -2557,6 +2661,8 @@ impl Explorer {
             select,
             redo: entry.redo.clone().map(|op| Box::new((entry.verb, op))),
             renamed_back: renames_undone(&entry.undo),
+            undoing: Some((entry.id, entry.verb)),
+            into_new: entry.into_new.clone(),
             ..OpFollowUp::default()
         };
         let env = self.job_env(false, cx);
@@ -2567,7 +2673,18 @@ impl Explorer {
         let (job, progress) = self.track_op("op.undo", undo_subject(&entry.undo), true, cx);
         let follow = OpFollowUp { job, ..follow };
         spawn_thread("undo", move || {
-            let result = env.undo(&entry.undo, &progress);
+            let result = match &entry.made {
+                Some(made) if !made.untouched() => {
+                    Err(ShellError::ChangedSince { name: made.name() })
+                }
+                _ => env.undo(&entry.undo, &progress),
+            };
+            // Only goes while it is empty.
+            if let (Some(folder), Ok(OpOutcome::Done)) = (&entry.into_new, &result)
+                && let Err(e) = std::fs::remove_dir(folder)
+            {
+                log::info!("undo: {} stays: {e}", folder.display());
+            }
             deliver(
                 &tx,
                 AppEvent::OpFinished {
@@ -2855,6 +2972,10 @@ impl Explorer {
         self.notice.text = None;
         let (job, progress) = self.track_op(op.verb(), op.subject(), op.listed(), cx);
         spawn_thread("file-op", move || {
+            if let Some(folder) = &follow.into_new {
+                // Redone: the folder went with the undo. Still there, it stayed.
+                let _ = std::fs::create_dir(folder);
+            }
             let (result, undo, _, _, lossy) = env.run(&op, &progress);
             // Windows asked whether to delete them for good: not "moved to the Recycle Bin".
             let for_good = &progress.deleted_for_good;
@@ -2975,14 +3096,24 @@ impl Explorer {
         let undo_id = follow
             .undo
             .clone()
-            .map(|undo| UndoHistory::push(cx, verb, undo, redo, follow.redone.is_none()));
+            .map(|undo| UndoHistory::push(cx, verb, undo, redo, follow.redone.is_none()))
+            .or_else(|| follow.restore.and_then(|restore| restore.record(cx)));
+        if undo_id.is_some()
+            && let Some(folder) = follow.into_new.clone()
+        {
+            UndoHistory::last_moved_into_new(cx, folder);
+        }
         if let (Some(job), Some(undo)) = (follow.job, undo_id) {
             crate::op_center::OpCenter::set_undo(cx, job, undo);
+        }
+        if let (Some((id, verb)), Err(ShellError::ChangedSince { .. })) = (follow.undoing, &result)
+        {
+            UndoHistory::block(cx, id, verb);
         }
         // Undone completely: Ctrl+Y can redo it.
         if let (Some(redo), Ok(OpOutcome::Done)) = (follow.redo.clone(), &result) {
             let (original, op) = *redo;
-            let redo_id = RedoStack::push(cx, original, op);
+            let redo_id = RedoStack::push(cx, original, op, follow.into_new.clone());
             if let Some(job) = follow.job {
                 crate::op_center::OpCenter::set_redo(cx, job, redo_id);
             }
@@ -3136,7 +3267,7 @@ impl Explorer {
 /// answer depends only on the path's root, and asking reads drive info and the registry on the
 /// UI thread, which for a few thousand selected items was a noticeable wait after Delete. Paths
 /// without a root (relative ones) are asked one by one.
-fn split_by_recycle_bin(
+pub(super) fn split_by_recycle_bin(
     paths: Vec<PathBuf>,
     has_bin: impl Fn(&Path) -> bool,
 ) -> (Vec<PathBuf>, Vec<PathBuf>) {
@@ -3192,6 +3323,17 @@ fn batch_names(stem: &str, exts: &[&str]) -> Vec<String> {
             format!("{stem} ({n}){ext}")
         })
         .collect()
+}
+
+/// The file or folder an operation asked to make `asked` made, to put something in it: the one it
+/// reported, since the system gives it another name where `asked` is taken by an item the list
+/// doesn't show, and that one must be left alone.
+fn made_item(undo: Option<&Undo>, asked: &Path) -> PathBuf {
+    let made = match undo {
+        Some(Undo::Remove(made)) => made.first(),
+        _ => None,
+    };
+    made.map_or_else(|| asked.to_path_buf(), Clone::clone)
 }
 
 #[cfg(test)]

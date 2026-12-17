@@ -39,6 +39,7 @@ mod dnd;
 pub(crate) mod drop_policy;
 pub(crate) mod elevate;
 mod events;
+mod extract_undo;
 mod filters;
 mod fold;
 mod folder_view;
@@ -58,6 +59,7 @@ mod path_bar;
 mod path_edit;
 mod preview;
 mod refresh_flash;
+pub(crate) mod restore_undo;
 #[cfg(test)]
 pub(crate) use refresh_flash::TINT as REFRESH_TINT;
 pub(crate) mod scope;
@@ -345,6 +347,12 @@ pub(crate) enum AppEvent {
     ConflictAsk(Box<conflicts::Ask>),
     /// Status bar message (Ok) or error (Err), already as display text.
     Notice(Result<String, String>),
+    /// Items made by something other than a file operation (its name's locale key), recorded for
+    /// Ctrl+Z.
+    Made {
+        verb: &'static str,
+        items: Vec<PathBuf>,
+    },
     /// Open this folder in Fylix (e.g. a shortcut to a folder).
     OpenFolder(PathBuf),
     /// Where the folder shortcut just opened leads; `token` is the pane's `retry_token` when it was
@@ -376,6 +384,7 @@ pub(crate) enum AppEvent {
         job: u64,
         result: Result<fylix_core::archive::ExtractSummary, fylix_core::archive::ArchiveError>,
         folder: Option<String>,
+        undo: extract_undo::ExtractUndo,
     },
     /// The queued extraction or compression with this id was cancelled before it started.
     ArchiveJobDropped(u64),
