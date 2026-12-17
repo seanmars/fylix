@@ -61,7 +61,18 @@ pub fn file_kind(entry: &Entry) -> FileKind {
     ) {
         return FileKind::Folder;
     }
+    if is_go_module_file(&entry.name) {
+        return FileKind::Code;
+    }
     kind_for_extension(entry.extension())
+}
+
+/// Whether `name` is one of the Go tool's text files, `go.mod`, `go.sum`, `go.work` or
+/// `go.work.sum`, which Windows files under a video type or none (any case, as on Windows).
+pub fn is_go_module_file(name: &str) -> bool {
+    ["go.mod", "go.sum", "go.work", "go.work.sum"]
+        .iter()
+        .any(|go| name.eq_ignore_ascii_case(go))
 }
 
 /// Category for a lowercase extension without the dot.
@@ -409,6 +420,23 @@ pub fn can_thumbnail(entry: &Entry) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Go's text files are code by their names, whatever Windows makes of `.mod`; another
+    /// `.mod` keeps going by its extension.
+    #[test]
+    fn go_module_files_are_code() {
+        for name in ["go.mod", "GO.SUM", "go.work", "go.work.sum"] {
+            assert!(is_go_module_file(name), "{name}");
+            assert_eq!(file_kind(&file(name, 10)), FileKind::Code, "{name}");
+        }
+        assert!(!is_go_module_file("clip.mod"));
+        assert!(!is_go_module_file("ago.mod"));
+        assert_eq!(file_kind(&file("clip.mod", 10)), FileKind::Other);
+        assert_eq!(
+            crate::format::type_label(&file("go.mod", 10)),
+            rust_i18n::t!("type.text")
+        );
+    }
 
     #[test]
     fn cur_gets_thumbnails() {
