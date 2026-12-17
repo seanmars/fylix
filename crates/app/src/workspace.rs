@@ -30,6 +30,7 @@ mod dialogs;
 mod drag_watch;
 mod events;
 mod follow_rename;
+mod grain;
 mod home_page;
 mod look;
 pub(crate) mod menuprefs;
