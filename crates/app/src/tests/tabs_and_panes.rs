@@ -62,6 +62,34 @@ fn tabs_open_switch_and_close(cx: &mut TestAppContext) {
     ws.update(cx, |ws, cx| assert_eq!(tab_paths(ws, cx).len(), 3));
 }
 
+/// Ctrl+Enter with several folders selected opens each in a tab of its own, after this one,
+/// the first in front; the files selected with them don't open.
+#[gpui::test]
+fn ctrl_enter_opens_every_selected_folder(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![dir("one"), dir("two"), file("x.txt", 1)]);
+    fs.insert_many(r"C:\t\one", 1);
+    fs.insert_many(r"C:\t\two", 2);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\t"));
+
+    cx.simulate_keystrokes("ctrl-a");
+    cx.dispatch_action(OpenInNewTab);
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            tab_paths(ws, cx),
+            [
+                Some(PathBuf::from(r"C:\t")),
+                Some(PathBuf::from(r"C:\t\one")),
+                Some(PathBuf::from(r"C:\t\two")),
+            ]
+        );
+        assert_eq!(ws.active, 1, "the first folder's tab in front");
+    });
+}
+
 #[gpui::test]
 fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
