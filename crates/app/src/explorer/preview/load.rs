@@ -413,6 +413,7 @@ pub(super) fn picture_data(picture: fylix_core::thumbs::Thumbnail) -> PreviewDat
 pub(super) fn shows_pixel_size(path: &Path, entry: &Entry) -> bool {
     !matches!(known_kind(path, entry), FileKind::Video | FileKind::Audio)
         && entry.extension() != "svg"
+        && !fylix_core::filetype::is_shell_image_extension(entry.extension())
         && fylix_core::filetype::design_file(entry.extension()).is_none()
 }
 
@@ -537,6 +538,14 @@ pub(super) fn load(
     }
     match kind {
         FileKind::Image if entry.extension() == "svg" => load_svg(fs, svg, path, size),
+        // A picture Fylix has no decoder for (HEIC): the picture Windows' provider for it makes
+        // (#1392), at the preview's size, in the thumbnail host. It has no pixel size of its own to
+        // show ([`shows_pixel_size`]); with no provider there is none and the preview is empty.
+        FileKind::Image if fylix_core::filetype::can_shell_image_thumbnail(entry) => shell
+            .video_thumbnail(path, IMAGE_SIDE)
+            .ok()
+            .flatten()
+            .map_or(PreviewData::Nothing, picture_data),
         FileKind::Image if size <= fylix_core::filetype::MAX_THUMBNAIL_SOURCE => {
             let Ok(bytes) = fs.read(path, fylix_core::filetype::MAX_THUMBNAIL_SOURCE) else {
                 return PreviewData::Nothing;
