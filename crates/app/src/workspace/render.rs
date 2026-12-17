@@ -416,10 +416,9 @@ impl Workspace {
         let sizing = tabstrip::TabSizing::of(cx);
         let tabs: Vec<AnyElement> = (0..self.tabs.len())
             .map(|ix| {
-                // Pinned tabs are narrow and don't shrink, like a browser's.
                 let pinned = self.tabs[ix].pinned;
                 div()
-                    .when(pinned, |d| d.w(crate::theme::scaled_px(132.)).flex_none())
+                    .when(pinned, |d| sizing.apply_pinned(d))
                     .when(!pinned, |d| sizing.apply(d))
                     .child({
                         let strip_close = self.strip_close_shown(ix);
