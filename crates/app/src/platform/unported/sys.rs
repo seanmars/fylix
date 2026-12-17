@@ -426,6 +426,11 @@ pub(crate) fn restart_unguarded(_by_policy: impl FnOnce() -> bool) -> bool {
     false
 }
 
+/// The desktop's account's light or dark mode when Fylix runs as another account: not known here.
+pub(crate) fn desktop_user_light_theme() -> Option<bool> {
+    None
+}
+
 /// Marks an Fylix the installer starts; the same as on Windows, so it never reads as a path.
 pub(crate) const FROM_SETUP_ARG: &str = "--from-setup";
 
