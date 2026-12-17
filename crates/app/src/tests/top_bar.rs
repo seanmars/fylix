@@ -1465,6 +1465,31 @@ fn dragging_in_the_search_box_while_typing_selects_text(cx: &mut TestAppContext)
     assert!(!input.read_with(cx, |i, _| i.selection().is_empty()));
 }
 
+/// Settings' search box moves the window when dragged too; once it is being typed in, a drag
+/// there doesn't.
+#[gpui::test]
+fn dragging_settings_search_box_moves_the_window(cx: &mut TestAppContext) {
+    let (_ws, _view, cx) = open_deep(cx, 1600.);
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    settle(cx);
+    cx.set_drag_threshold(size(px(4.), px(4.)));
+    let drag = |cx: &mut VisualTestContext, by: f32| {
+        let at = bounds(cx, "settings-search").center();
+        let to = at + point(px(by), px(0.));
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        settle(cx);
+    };
+    drag(cx, 20.);
+    assert_eq!(cx.window_moves(), 1);
+    drag(cx, 3.);
+    cx.simulate_input("theme");
+    settle(cx);
+    drag(cx, -20.);
+    assert_eq!(cx.window_moves(), 1, "typing, a drag selects text");
+}
+
 /// #806: a split tab whose active side is in the column view previews in that side's own last
 /// column only; no shared preview is drawn beside it to say so. Back in another view, the shared
 /// preview is back.
