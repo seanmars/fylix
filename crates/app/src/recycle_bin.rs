@@ -1209,6 +1209,11 @@ impl RecycleBin {
         }
     }
 
+    /// Whether the page may have notices of its own up ([`Self::render_toasts`]).
+    pub(crate) fn has_toasts(&self, cx: &App) -> bool {
+        Self::progress(cx).is_some() || self.failure.is_some()
+    }
+
     /// Bottom right, like the file list's: the running permanent delete (progress, Cancel) and
     /// what failed (Close).
     fn render_toasts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

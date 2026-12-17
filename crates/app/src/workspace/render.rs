@@ -92,14 +92,14 @@ impl Render for Workspace {
             .child(left)
             // Settings and Recycle Bin pages replace the panes; the sidebar stays.
             .child(match self.render_settings_page(window, cx) {
-                Some(page) => page,
+                Some(page) => self.over_covered_pane(page, cx),
                 None => match self.render_recycle_page(window, cx) {
-                    Some(page) => page,
+                    Some(page) => self.over_covered_pane(page, cx),
                     None => match self.render_home_page(window, cx) {
                         Some(page) => page,
                         None => {
                             if let Some(page) = self.render_whats_new_page(window, cx) {
-                                page
+                                self.over_covered_pane(page, cx)
                             } else {
                                 self.hand_start_clock(start_clock, cx);
                                 self.render_panes(window, cx)
@@ -204,6 +204,15 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, a: &crate::explorer::GoForward, window, cx| {
                 let view = this.active_view().clone();
                 view.update(cx, |e, cx| e.go_forward(a, window, cx));
+            }))
+            // From a page or the sidebar; a pane with the keyboard undoes by itself.
+            .on_action(cx.listener(|this, a: &crate::explorer::UndoFileOp, window, cx| {
+                let view = this.active_view().clone();
+                view.update(cx, |e, cx| e.undo_file_op(a, window, cx));
+            }))
+            .on_action(cx.listener(|this, a: &crate::explorer::RedoFileOp, window, cx| {
+                let view = this.active_view().clone();
+                view.update(cx, |e, cx| e.redo_file_op(a, window, cx));
             }))
             .capture_action(cx.listener(|this, _: &crate::explorer::GoBack, window, cx| {
                 if Self::across_tabs(cx) {
