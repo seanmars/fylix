@@ -131,9 +131,10 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   on (`RUNNING`, `INERTIA`). Before, a two-finger scroll over a window that hadn't been clicked
   read one update and stopped until a click woke the window. (#258)
 - `src/window.rs` `PlatformWindow::start_window_move` (upstream's Windows window leaves the
-  default, which does nothing): posts `WM_NCLBUTTONDOWN` with `HTCAPTION` at the cursor after
-  `ReleaseCapture`, so the system's move loop takes over as if the title bar had been pressed.
-  Arke uses it when the search box is dragged.
+  default, which does nothing): posts `WM_SYSCOMMAND` with `SC_MOVE | HTCAPTION` at the cursor
+  after `ReleaseCapture`, so the system's move loop takes over as if the title bar had been
+  pressed. Arke uses it when the search box is dragged. (A posted `WM_NCLBUTTONDOWN` reached the
+  app as a press first, which the search box took, so the window didn't move.)
 - `src/window.rs` `impl Drop for WindowsWindow`: a window closed from its title bar has already
   been destroyed by Windows when GPUI drops it, so hiding it, revoking its drop target and
   destroying it again each failed and logged an "invalid window handle" error (four per closed
