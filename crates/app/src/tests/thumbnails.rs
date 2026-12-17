@@ -189,10 +189,11 @@ fn png_claiming(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-/// An image whose header claims more pixels than Fylix decodes (#824), or whose file is over its
-/// size limit, gets Windows' thumbnail instead of nothing; a damaged one still gets none.
+/// An image whose header claims more pixels than Fylix decodes (#824), whose file is over its size
+/// limit, or that its decoder doesn't know (#751) gets Windows' thumbnail; one Windows has none
+/// for either is asked about once.
 #[gpui::test]
-fn images_too_big_to_decode_ask_windows(cx: &mut TestAppContext) {
+fn images_fylix_cant_decode_ask_windows(cx: &mut TestAppContext) {
     let big = fylix_core::filetype::MAX_THUMBNAIL_SOURCE + 1;
     let key = MediaKey::sized(Path::new(r"C:\pics824"), &file("scan.png", big), Some(192))
         .expect("a key for an oversized image");
@@ -201,18 +202,30 @@ fn images_too_big_to_decode_ask_windows(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
         r"C:\pics824",
-        vec![file("damaged.png", 100), file("huge.png", 100)],
+        vec![
+            file("broken.png", 100),
+            file("huge.png", 100),
+            file("print.tif", 100),
+        ],
     );
     fs.set_content(r"C:\pics824\huge.png", png_claiming(40_000, 40_000));
-    fs.set_content(r"C:\pics824\damaged.png", b"not an image".to_vec());
+    for name in ["broken.png", "print.tif"] {
+        fs.set_content(
+            format!(r"C:\pics824\{name}"),
+            b"nothing Fylix knows".to_vec(),
+        );
+    }
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\pics824");
     wait_until(cx, &view, "load", loaded(r"C:\pics824"));
 
     cx.simulate_keystrokes("ctrl-shift-2");
-    let expected = vec![(PathBuf::from(r"C:\pics824\huge.png"), MediaKind::Thumbnail)];
+    let expected = vec![
+        (PathBuf::from(r"C:\pics824\huge.png"), MediaKind::Video),
+        (PathBuf::from(r"C:\pics824\print.tif"), MediaKind::Video),
+    ];
     let deadline = Instant::now() + Duration::from_secs(20);
-    while loaded_media(&view, cx) != expected {
+    while loaded_media(&view, cx) != expected || shell.video_thumbs.lock().len() < 3 {
         assert!(
             Instant::now() < deadline,
             "fallback not loaded: {:?}",
@@ -222,11 +235,44 @@ fn images_too_big_to_decode_ask_windows(cx: &mut TestAppContext) {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(
-        *shell.video_thumbs.lock(),
-        [PathBuf::from(r"C:\pics824\huge.png")],
-        "only the too-large image is handed to Windows"
+    draw_frames(cx, 20);
+    assert_eq!(shell.video_thumbs.lock().len(), 3, "each is asked for once");
+}
+
+/// A phone's photos and videos show the small pictures the phone has of them (#1009): no file is
+/// read, other files aren't asked about, and one without a picture is asked about once.
+#[gpui::test]
+fn a_phones_photos_show_its_own_pictures(cx: &mut TestAppContext) {
+    const CAMERA: &str = "mtp://phone/Internal/DCIM";
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        CAMERA,
+        vec![
+            file("a.jpg", 100),
+            file("b.mp4", 100),
+            file("none.heic", 100),
+            file("notes.txt", 100),
+        ],
     );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), CAMERA);
+    wait_until(cx, &view, "load", loaded(CAMERA));
+    draw_frames(cx, 5);
+    assert!(shell.device_thumbs.lock().is_empty(), "not in Details");
+    cx.simulate_keystrokes("ctrl-shift-2");
+    let camera = Path::new(CAMERA);
+    let expected = vec![
+        (camera.join("a.jpg"), MediaKind::Device),
+        (camera.join("b.mp4"), MediaKind::Device),
+    ];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while loaded_media(&view, cx) != expected || shell.device_thumbs.lock().len() < 3 {
+        assert!(Instant::now() < deadline, "{:?}", loaded_media(&view, cx));
+        draw_frames(cx, 1);
+    }
+    draw_frames(cx, 20);
+    assert_eq!(shell.device_thumbs.lock().len(), 3);
+    assert!(shell.video_thumbs.lock().is_empty());
 }
 
 /// Grid view: thumbnails for local images, system icons only for .exe. One hung image doesn't
@@ -1007,4 +1053,13 @@ fn a_tile_shows_the_cloud_state_in_its_corner(cx: &mut TestAppContext) {
         cx.debug_bounds("corner-marks-1").is_none(),
         "a plain file's has nothing"
     );
+}
+
+/// Draws `count` frames, giving background work time to deliver.
+fn draw_frames(cx: &mut VisualTestContext, count: usize) {
+    for _ in 0..count {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
