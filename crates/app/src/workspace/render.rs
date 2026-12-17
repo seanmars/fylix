@@ -193,6 +193,10 @@ impl Render for Workspace {
                 this.page_key(window, cx, |e, window, cx| e.focus_path_bar(a, window, cx));
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::GoUp, window, cx| {
+                // Nothing is above Home (#878).
+                if this.home_open() {
+                    return;
+                }
                 this.page_key(window, cx, |e, window, cx| e.go_up(a, window, cx));
             }))
             // Back and forward on a page, as the mouse buttons there: the pane steps through its
