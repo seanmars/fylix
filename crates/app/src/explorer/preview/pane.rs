@@ -54,6 +54,8 @@ pub(crate) struct PreviewProps {
     pub(crate) search_mode: bool,
     /// What a folder's contents leave out and how they are ordered: the list's own.
     pub(crate) show_hidden: bool,
+    /// The version of the hiding rules the list was made by (dot names, protected files).
+    pub(crate) hidden_rules: u32,
     pub(crate) sort: fylix_core::SortSpec,
     /// The cursor's place in the list and the list's length, for Quick Look's bottom bar.
     pub(crate) position: (Option<usize>, usize),
@@ -132,7 +134,18 @@ impl PreviewPane {
     /// The pane's state the preview draws from changed, or may have: redraws only if it did.
     pub(in crate::explorer) fn set_props(&mut self, props: PreviewProps, cx: &mut Context<Self>) {
         if self.props != props {
+            let hides = |p: &PreviewProps| (p.show_hidden, p.hidden_rules);
+            let hiding_changed = hides(&self.props) != hides(&props);
             self.props = props;
+            // A folder's contents are listed again, as the list itself is.
+            let folder = self
+                .preview
+                .as_ref()
+                .filter(|p| hiding_changed && p.entry.is_dir_like())
+                .map(|p| (p.path.clone(), p.entry.clone()));
+            if let Some((path, entry)) = folder {
+                self.start_preview(path, entry, self.pdf_target(), cx);
+            }
             cx.notify();
         }
     }
