@@ -53,6 +53,7 @@ mod git_folder;
 mod idle;
 mod integration_api;
 mod keyboard_reach;
+mod known_folder_icons;
 mod lazy_submenus;
 mod list_inset;
 #[cfg(windows)]

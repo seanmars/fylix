@@ -27,15 +27,16 @@ use super::super::{
 };
 use super::accept_drops_into;
 use super::cells::{
-    NamePress, cloud_badge, date_cell, entry_visual, hit_location, kind_icon, listed_visual,
-    lists_shares, location_box, name_cell, names_in, rename_box_h, row_wash, size_cell,
-    video_badge,
+    KnownHere, NamePress, cloud_badge, date_cell, entry_visual, hit_location, kind_icon,
+    listed_visual, lists_shares, location_box, name_cell, names_in, rename_box_h, row_wash,
+    size_cell, video_badge,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::media::MediaKey;
 use crate::prefs::Col;
 use crate::press_guard::is_double_click;
+use crate::shell::KnownFolder;
 use crate::text_input::TextInput;
 use crate::theme;
 
@@ -511,6 +512,7 @@ impl Explorer {
         let visible = names_in(&entries, range.clone());
         let cut = self.cut_flags(&visible, cx);
         let images = self.media_for(&entries, range.clone(), false, cx);
+        let known = self.known_folders(self.current_path(), &entries, range.clone(), cx);
         let renaming = self
             .renaming
             .as_ref()
@@ -557,6 +559,7 @@ impl Explorer {
                                     listed_visual(
                                         shares,
                                         entry,
+                                        known.get(k).copied().flatten(),
                                         image,
                                         theme::icon(),
                                         theme::icon(),
@@ -639,6 +642,44 @@ impl Explorer {
         // A thumbnail decoded for another icon size stands in until this size's arrives.
         keys.iter()
             .map(|k| k.as_ref().and_then(|k| media.get_or_nearby(k)))
+            .collect()
+    }
+
+    /// Which of the items in `range` of `dir`'s listing are known folders (Desktop, Downloads...),
+    /// drawn with Fylix's icon for them (#915): the current user's, by path wherever they are
+    /// ([`KnownHere`]), and others (another profile's, an old install's) by what their
+    /// `desktop.ini` says, which the media cache read when it looked for their custom icon.
+    /// Reads nothing itself; empty when none is known.
+    pub(in crate::explorer) fn known_folders(
+        &self,
+        dir: Option<&Path>,
+        entries: &[Entry],
+        range: Range<usize>,
+        cx: &App,
+    ) -> Vec<Option<KnownFolder>> {
+        let Some(dir) = dir else {
+            return Vec::new();
+        };
+        let here = KnownHere::new(dir, &self.places);
+        let media = self.media.read(cx);
+        let by_ini = media.knows_folders();
+        if here.is_empty() && !by_ini {
+            return Vec::new();
+        }
+        range
+            .map(|ix| {
+                let entry = entries.get(ix)?;
+                if let Some(kind) = here.of(entry) {
+                    return Some(kind);
+                }
+                // Only a folder Windows reads a desktop.ini for was looked at.
+                let marked =
+                    entry.is_dir_like() && crate::localized::may_have_name(entry.attributes);
+                if !(by_ini && marked) {
+                    return None;
+                }
+                media.known_folder(&dir.join(&*entry.name))
+            })
             .collect()
     }
 
@@ -793,6 +834,7 @@ impl Explorer {
         let names = names_in(&entries, start..end);
         let cut = self.cut_flags(&names, cx);
         let images = self.media_for(&entries, start..end, true, cx);
+        let known_folders = self.known_folders(self.current_path(), &entries, start..end, cx);
         let cursor = self.cursor;
         let shares = lists_shares(self.current_path());
         let single = self.selection.len() <= 1;
@@ -817,6 +859,7 @@ impl Explorer {
                             .filter(|(name, _)| *name == entry.name)
                             .map(|(_, rename)| rename.clone());
                         let image = images.get(k).cloned().flatten();
+                        let known = known_folders.get(k).copied().flatten();
                         let play = self.play_mark(entry, image.as_deref(), shares, tile);
                         let label = self.tile_label(ix, entry, rename_input, cx);
                         // Compare badge and cloud state (top-right), check box (top-left).
@@ -858,6 +901,7 @@ impl Explorer {
                                             listed_visual(
                                                 shares,
                                                 entry,
+                                                known,
                                                 image,
                                                 tile.image,
                                                 tile.icon,

@@ -394,6 +394,7 @@ impl Explorer {
         } else {
             Vec::new()
         };
+        let known = self.known_folders(Some(&dir), &entries, range.clone(), cx);
         let show_ext = self.display.show_extensions;
         let width = self.parent_column_drawn();
         let parent_row_h = self.parent_row_h();
@@ -443,6 +444,7 @@ impl Explorer {
                     .child(listed_visual(
                         shares,
                         entry,
+                        known.get(ix - start).copied().flatten(),
                         images.get(ix - start).cloned().flatten(),
                         theme::icon(),
                         theme::icon(),
