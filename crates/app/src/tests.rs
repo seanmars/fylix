@@ -461,6 +461,8 @@ struct FakeShell {
     native_properties: Mutex<Vec<Vec<PathBuf>>>,
     /// Drives holding a blank disc.
     blank_discs: Mutex<Vec<PathBuf>>,
+    /// Drives that can be ejected (USB sticks); ejecting one fails as a drive in use does.
+    ejectable: Mutex<Vec<PathBuf>>,
     /// Drives handed to File Explorer (`hand_drive_to_explorer`).
     pub(crate) handed_drives: Mutex<Vec<PathBuf>>,
     /// Extensions (lowercase, no dot) Windows opens with Fylix itself (`opens_with_fylix`, #913).
@@ -1470,6 +1472,10 @@ impl Shell for FakeShell {
 
     fn is_optical(&self, root: &Path) -> bool {
         self.blank_discs.lock().iter().any(|d| d == root)
+    }
+
+    fn is_ejectable(&self, root: &Path) -> bool {
+        self.ejectable.lock().iter().any(|d| d == root)
     }
 
     fn disc_media(&self, root: &Path) -> crate::shell::DiscMedia {

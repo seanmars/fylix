@@ -571,8 +571,8 @@ impl Workspace {
         let view = self.active_view().clone();
         let nav = self.page_nav(cx.entity().downgrade(), cx);
         let path_row = view.update(cx, |e, cx| e.render_home_path_row(focus, nav, window, cx));
-        // The pane's notices, which Home covers: what Ctrl+Z, a favorite taken off or anything
-        // else done from here did shows on Home too.
+        // The pane's notices, which Home covers: what Ctrl+Z did, a drive ejected from its card,
+        // a favorite taken off, or anything else done from here shows on Home too.
         let toasts = view.update(cx, |e, cx| e.render_toast_stack(cx));
         let top_bar = div()
             .h(theme::h_bar())
