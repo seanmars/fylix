@@ -459,6 +459,7 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
     ws.update_in(cx, |ws, window, cx| {
         ws.open_tab(p(r"C:\x"), 2, true, window, cx);
         ws.close_tab(1, window, cx);
+        ws.open_tab(p(r"C:\t\one"), 2, false, window, cx);
     });
     cx.run_until_parked();
     ws.update_in(cx, |ws, window, cx| {
@@ -473,11 +474,14 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
         assert_eq!(pinned_tabs(ws, cx), [true, false]);
         assert_eq!(ws.active, 1, "the tab that was active when saved");
     });
-    // The replaced tab comes back with Ctrl+Shift+T.
+    // One Ctrl+Shift+T brings the replaced tabs back together, the one shown then in front.
     cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
-        assert!(all_pane_paths(ws, cx).contains(&vec![p(r"C:\x")]));
+        let paths = all_pane_paths(ws, cx);
+        assert!(paths.contains(&vec![p(r"C:\x")]), "{paths:?}");
+        assert!(paths.contains(&vec![p(r"C:\t\one")]), "{paths:?}");
+        assert_eq!(paths[ws.active], [p(r"C:\x")], "the tab shown before");
     });
 
     // Ctrl+T lists it by name.
