@@ -176,6 +176,7 @@ impl Explorer {
                 let made = folder
                     .as_ref()
                     .and_then(|_| extract_undo::new_folder(&dest));
+                let local_time = |t: std::time::SystemTime| shell.local_parts(t);
                 let result = archive::extract(
                     &archive_path,
                     &dest,
@@ -184,6 +185,7 @@ impl Explorer {
                         cancel: &ops.cancel,
                         progress,
                         decode_legacy: &decode,
+                        local_time: &local_time,
                         password: password.as_deref(),
                         workers: archive_workers(shell, &archive_path, &parent),
                     },

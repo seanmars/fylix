@@ -730,7 +730,8 @@ impl OpProgress {
     /// Cancels the operation: it stops before its next item. Timed for the log.
     pub fn request_cancel(&self) {
         let _ = self.cancelled_at.set(std::time::Instant::now());
-        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
