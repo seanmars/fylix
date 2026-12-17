@@ -30,6 +30,8 @@ pub(crate) fn follow_drive_removals(cx: &mut App, remotes: Arc<fylix_remote::Rem
                     cx.update(|cx| workspace::leave_drive_everywhere(&drive, cx));
                 }
                 platform::DriveEvent::Changed => {
+                    // Thumbnails go by drive letter: each is asked again (#1380).
+                    cx.update(media::MediaStore::drives_changed);
                     cx.update(workspace::reload_places_everywhere);
                     cx.update(|cx| {
                         if let Some(global) = GlobalSearch::global(cx) {
