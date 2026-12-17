@@ -397,6 +397,14 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   renderer sets its rasterizer state when it is made and binds everything else every frame. The
   log says how long it took (`GPU memory released`). Test:
   `releasing_idle_memory_keeps_the_device`. Worth offering upstream. (#658)
+- `src/direct_write.rs` `DirectWriteState::picked_faces`, `font_drawing` and `same_font_file` (and a
+  test): a glyph is drawn with the font its id is from. Upstream remembers the font of a face
+  DirectWrite picked itself by the face's address, without holding the face: once it was let go, a
+  face of another font could be made at that address and its text was drawn as unrelated
+  characters. It also finds that font by name, which can lead to another file of the same name.
+  The faces are now held, and a face from another file is drawn with itself.
+- `src/directx_renderer.rs`: the tests import the standard `test` attribute, which `gpui::test`
+  hid, so the crate's tests build (`cargo test -p gpui-pre-windows --lib`).
 
 ## accesskit_windows 0.34.0
 
