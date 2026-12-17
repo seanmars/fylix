@@ -8620,6 +8620,14 @@ ops.recycle_many:
   es: Mover “%{name}” y otros a la Papelera de reciclaje (%{count} elementos)
   pt-BR: Mover “%{name}” e outros para a Lixeira (%{count} itens)
   ja: "「%{name}」ほかをごみ箱に移動（%{count} 個の項目）"
+ops.state_finishing:
+  en: "Finishing…"
+  zh-TW: "正在完成…"
+  zh-CN: "正在完成…"
+  de: Wird abgeschlossen…
+  es: Finalizando…
+  pt-BR: Finalizando…
+  ja: 完了処理中…
 ops.state_percent:
   en: "%{percent}% done"
   zh-TW: 已完成 %{percent}%
