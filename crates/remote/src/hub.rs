@@ -287,6 +287,16 @@ impl Remotes {
         self.portable.devices()
     }
 
+    /// The small picture a phone has of one of its photos or videos (#1009), without downloading
+    /// the file; `None` when it has none, and for servers.
+    pub fn thumbnail(&self, url: &RemoteUrl) -> RemoteResult<Option<Vec<u8>>> {
+        if url.scheme.is_mtp() {
+            self.portable.thumbnail(&url.host, &url.path)
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Lists a folder: the items whose names are [`plain_name`]s, the others skipped (and
     /// logged).
     pub fn list(&self, url: &RemoteUrl) -> RemoteResult<Vec<Entry>> {
