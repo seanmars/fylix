@@ -5450,6 +5450,14 @@ net.letter_used:
   es: Esa letra de unidad ya está en uso
   pt-BR: Essa letra de unidade já está em uso
   ja: そのドライブ文字は既に使われています
+net.not_remembered:
+  en: "Connected, but Windows did not save the credentials (error %{code})"
+  zh-TW: "已連線，但 Windows 沒有儲存認證（錯誤 %{code}）"
+  zh-CN: "已连接，但 Windows 没有保存凭据（错误 %{code}）"
+  de: "Verbunden, aber Windows hat die Anmeldedaten nicht gespeichert (Fehler %{code})"
+  es: "Conectado, pero Windows no guardó las credenciales (error %{code})"
+  pt-BR: "Conectado, mas o Windows não salvou as credenciais (erro %{code})"
+  ja: "接続しましたが、Windows が資格情報を保存しませんでした (エラー %{code})"
 net.disconnect_failed:
   en: "Couldn't disconnect %{name}: %{error}"
   zh-TW: "無法中斷 %{name} 的連線：%{error}"

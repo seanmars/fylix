@@ -2040,7 +2040,7 @@ impl Shell for WinShell {
         update_pinned_shortcuts()
     }
 
-    fn net_connect(&self, request: &crate::shell::NetConnect) -> Result<(), ShellError> {
+    fn net_connect(&self, request: &crate::shell::NetConnect) -> Result<Option<u32>, ShellError> {
         debug_assert!(!fylix_core::fs::is_ui_thread());
         Ok(crate::platform::windows::net::connect(request)?)
     }
