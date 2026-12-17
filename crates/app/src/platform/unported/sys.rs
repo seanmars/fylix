@@ -421,6 +421,14 @@ pub(crate) fn restart_unguarded(_by_policy: impl FnOnce() -> bool) -> bool {
     false
 }
 
+/// Marks an Fylix the installer starts; the same as on Windows, so it never reads as a path.
+pub(crate) const FROM_SETUP_ARG: &str = "--from-setup";
+
+/// Starts Fylix again outside the installer: no installer here, so it runs on.
+pub(crate) fn restart_outside_setup(_from_setup: bool) -> bool {
+    false
+}
+
 /// Reaches the terminal that started Fylix: its output already does here.
 pub(crate) fn attach_parent_console() -> bool {
     false

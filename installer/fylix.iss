@@ -142,12 +142,14 @@ Root: HKLM; Subkey: "Software\Classes\CLSID\{{0C83D7CF-C729-48D9-BC10-A03CCC485D
 Root: HKLM; Subkey: "Software\Classes\AppID\{{0C83D7CF-C729-48D9-BC10-A03CCC485DA7}"; ValueType: string; ValueName: "RunAs"; ValueData: "Interactive User"; Flags: uninsdeletekey; Check: IsAdminInstallMode
 
 [Run]
-Filename: "{app}\fylix.exe"; Description: "{cm:LaunchProgram,Fylix}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; Each Fylix started here says so (`--from-setup`, and 0 in `--after-update 0`): it starts itself
+; again through the desktop shell, or the programs it opens stay tied to Setup (#414).
+Filename: "{app}\fylix.exe"; Parameters: "--from-setup"; Description: "{cm:LaunchProgram,Fylix}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 ; After an update Fylix reopens the tabs that were open (`--after-update`; 0: the old process is
 ; already gone, there is nothing to wait for).
 Filename: "{app}\fylix.exe"; Parameters: "--after-update 0"; Check: LaunchAfterUpdate; Flags: nowait runasoriginaluser
 ; Updated while Fylix ran in the background with no window open: back in the background.
-Filename: "{app}\fylix.exe"; Parameters: "--background"; Check: LaunchInBackground; Flags: nowait runasoriginaluser
+Filename: "{app}\fylix.exe"; Parameters: "--from-setup --background"; Check: LaunchInBackground; Flags: nowait runasoriginaluser
 
 [Code]
 var
