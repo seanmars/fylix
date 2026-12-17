@@ -121,6 +121,15 @@ pub fn drag_object_out(
     // SAFETY: SHDoDragDrop runs on the UI thread, which is OLE-initialized.
     let effect = unsafe { SHDoDragDrop(None, data, &source, effects) }?;
     if returned.get() {
+        // Fylix's drag goes on: it takes the mouse back, so it still sees the pointer when it
+        // goes on over another program's window on top of Fylix (the one it was dragged to over
+        // the taskbar) and hands the drag out again there, and sees the release. Without it,
+        // the pointer over that window reached nobody, and the drop went nowhere (#1261).
+        // SAFETY: home is a window of this thread; a button is down, so the capture holds over
+        // other programs' windows too.
+        unsafe {
+            windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(home);
+        }
         return Ok(Some(DragOutcome::Returned));
     }
     Ok(if effect.0 & DROPEFFECT_MOVE.0 != 0 {
@@ -313,6 +322,36 @@ pub fn other_window_at_cursor(home: HWND) -> bool {
     unsafe { GetAncestor(hit, GA_ROOT) != home }
 }
 
+/// For the log: the cursor, the window under it and its top-level window, and `home` (#1261).
+fn cursor_window_note(home: HWND) -> String {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos, WindowFromPoint,
+    };
+    let class = |hwnd: HWND| {
+        let mut buf = [0u16; 64];
+        // SAFETY: a plain window query into a buffer of the given size.
+        let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+        String::from_utf16_lossy(&buf[..usize::try_from(len).unwrap_or(0)])
+    };
+    let mut cursor = POINT::default();
+    // SAFETY: a plain query with a valid out pointer.
+    let _ = unsafe { GetCursorPos(&raw mut cursor) };
+    // SAFETY: plain window queries.
+    let hit = unsafe { WindowFromPoint(cursor) };
+    // SAFETY: as above.
+    let root = unsafe { GetAncestor(hit, GA_ROOT) };
+    format!(
+        "cursor {},{}; window {:?} {}; top-level {:?} {}; home {:?}",
+        cursor.x,
+        cursor.y,
+        hit.0,
+        class(hit),
+        root.0,
+        class(root),
+        home.0
+    )
+}
+
 /// The top-level window under the cursor and the cursor in its client area (physical pixels).
 pub fn window_at_cursor() -> Option<(isize, (i32, i32))> {
     use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -396,6 +435,10 @@ mod drag_source {
         after_lost_press: bool,
         /// Windows has reported the button down in this drag.
         seen_down: Cell<bool>,
+        /// The pointer has been seen off Fylix in this drag.
+        been_away: Cell<bool>,
+        /// Windows has asked whether to go on at least once (for the log).
+        asked: Cell<bool>,
     }
 
     impl ReturnAware {
@@ -405,13 +448,19 @@ mod drag_source {
                 returned: Rc::default(),
                 after_lost_press,
                 seen_down: Cell::new(false),
+                been_away: Cell::new(false),
+                asked: Cell::new(false),
             }
         }
 
         /// What to do with the button state Windows reports. Released: drop, unless the drag
         /// was handed over after a lost press and the button was never seen down in it (then
         /// it may have been released before the hand-over, and nothing was aimed: cancel).
-        /// Held over Fylix: hand back to Fylix's own drag, which a lost press has ended.
+        /// Held over Fylix again after being off it: hand back to Fylix's own drag (not after a
+        /// lost press, which has ended it). Fylix hands the drag over as the pointer leaves, and
+        /// Windows may ask before the pointer is off the window (on its edge, a maximized window
+        /// above the taskbar): handing it back then would end the drag where Fylix no longer sees
+        /// the pointer, and the drop would go nowhere (#1261).
         pub(super) fn answer(&self, button_down: bool, over_home: impl FnOnce() -> bool) -> Answer {
             if !button_down {
                 return if self.after_lost_press && !self.seen_down.get() {
@@ -421,11 +470,17 @@ mod drag_source {
                 };
             }
             self.seen_down.set(true);
-            if !self.after_lost_press && over_home() {
-                Answer::Home
-            } else {
-                Answer::Go
+            if self.after_lost_press {
+                return Answer::Go;
             }
+            if over_home() {
+                if self.been_away.get() {
+                    return Answer::Home;
+                }
+            } else {
+                self.been_away.set(true);
+            }
+            Answer::Go
         }
 
         /// Whether the cursor is inside the Fylix client area, on Fylix itself rather than on
@@ -462,10 +517,28 @@ mod drag_source {
                 return DRAGDROP_S_CANCEL;
             }
             let down = keys.0 & (MK_LBUTTON.0 | MK_RBUTTON.0) != 0;
-            match self.answer(down, || self.cursor_home()) {
+            let (asked, away) = (self.asked.replace(true), self.been_away.get());
+            if !asked {
+                log::info!(
+                    "drag out: first asked ({})",
+                    super::cursor_window_note(self.home)
+                );
+            }
+            let answer = self.answer(down, || self.cursor_home());
+            if !away && self.been_away.get() {
+                log::info!(
+                    "drag out: off Fylix ({})",
+                    super::cursor_window_note(self.home)
+                );
+            }
+            match answer {
                 Answer::Drop => DRAGDROP_S_DROP,
                 Answer::Cancel => DRAGDROP_S_CANCEL,
                 Answer::Home => {
+                    log::info!(
+                        "drag out: the pointer is back over Fylix ({}), handing back",
+                        super::cursor_window_note(self.home)
+                    );
                     self.returned.set(true);
                     DRAGDROP_S_CANCEL
                 }
@@ -841,5 +914,13 @@ mod drag_tests {
         assert_eq!(ordinary.answer(true, || false), Answer::Go);
         assert_eq!(ordinary.answer(true, || true), Answer::Home);
         assert_eq!(ordinary.answer(false, || false), Answer::Drop);
+
+        // #1261: handed over with the pointer still on Fylix's edge, the drag stays Windows'
+        // until the pointer has been off Fylix; then coming back hands it back.
+        let edge = ReturnAware::new(HWND::default(), false);
+        assert_eq!(edge.answer(true, || true), Answer::Go, "not off Fylix yet");
+        assert_eq!(edge.answer(true, || true), Answer::Go);
+        assert_eq!(edge.answer(true, || false), Answer::Go, "off Fylix");
+        assert_eq!(edge.answer(true, || true), Answer::Home, "back over Fylix");
     }
 }
