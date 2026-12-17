@@ -8722,7 +8722,7 @@ ops.eta:
   zh-CN: "剩余约 %{time}"
   de: noch etwa %{time}
   es: quedan aprox. %{time}
-  pt-BR: faltam cerca de %{time}
+  pt-BR: faltam aprox. %{time}
   ja: 残り約 %{time}
 ops.separator:
   en: " · "
