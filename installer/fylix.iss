@@ -23,13 +23,17 @@
 ; (the search service, "Open folders in Fylix", saved passwords, its data folders). Settings are
 ; kept or removed as asked; /KEEPSETTINGS or /REMOVESETTINGS answer for the in-app "Remove Fylix".
 ;
-; When an update fails (#1723): Setup deletes the old fylix.exe before the new one takes its name,
-; and rolling back doesn't bring it back. So the old one is kept as fylix.exe.kept until the new one is
-; in place and starts; otherwise it goes back and is started again. If no fylix.exe can be had at
-; all, folders are handed back to File Explorer. Setup's log is kept as setup-failed.log beside
-; Fylix's own log, and the download's signature is renamed to .failed: no Fylix runs a download
-; without its signature, and one that knows the mark doesn't put that version in by itself again
-; (crates/app/src/update.rs, `failed_setups`).
+; The program file goes in as fylix.exe.new, is started once to see that it runs, and takes the name
+; fylix.exe by two renames, the old one becoming fylix.exe.kept (`PutNewIn`). Left to Inno Setup, the
+; old file is deleted before the new one takes its name, and rolling back doesn't bring it back, so
+; a rename that failed left no Fylix at all (#1723); and whatever runs from fylix.exe had to be ended
+; first, with the windows of the programs in Fylix's menu helper (#1739). A running program can be
+; renamed, and goes on with the file it started from.
+; When an update fails, the old version is there or goes back, and is started again. If no fylix.exe
+; can be had at all, folders are handed back to File Explorer. Setup's log is kept as
+; setup-failed.log beside Fylix's own log, and the download's signature is renamed to .failed: no
+; Fylix runs a download without its signature, and one that knows the mark doesn't put that version
+; in by itself again (crates/app/src/update.rs, `failed_setups`).
 
 ; 6.7.0 to 6.7.3 pass RedirectionGuard on to the programs [Run] starts (see above).
 #if Ver < EncodeVer(6,7,4)
@@ -94,9 +98,8 @@ WizardImageBackColor=$fbfbfb
 WizardImageBackColorDynamicDark=$272727
 Compression=lzma2/max
 SolidCompression=yes
-; Fylix is asked to quit first (PrepareToInstall); whatever is left is closed by Windows.
-CloseApplications=force
-CloseApplicationsFilter=fylix.exe
+; Fylix is asked to quit first (PrepareToInstall). Nothing else is closed: see above.
+CloseApplications=no
 RestartApplications=no
 ; A log in the temp folder every time: an update runs unseen, and its log says why it failed.
 SetupLogging=yes
@@ -132,11 +135,12 @@ zhcn.KeepSettings=要保留 Fylix 的设置、固定的文件夹和工作区，�
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "fylix.exe"; Flags: ignoreversion; AfterInstall: CheckNew
+Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "fylix.exe.new"; Flags: ignoreversion; AfterInstall: PutNewIn
 
 [UninstallDelete]
-; Left by a failed update whose files couldn't be put back.
-Type: files; Name: "{app}\fylix.exe.kept"
+; Setup only knows fylix.exe.new.
+Type: files; Name: "{app}\fylix.exe"
+Type: files; Name: "{app}\fylix.exe.kept*"
 
 [Icons]
 ; The installed copy's AppUserModelID (`crates/platform/src/windows/app_id.rs`): pinned from
@@ -173,16 +177,12 @@ const
 
 var
   KeepSettings: Boolean;
-  { The program file, the copy kept of it while it is replaced ('' without one), and the version
-    Windows lists for it. }
+  { The program file, the name the old one gets, and the version Windows lists for it. }
   Exe, Kept, KeptVersion: String;
   { The new program file is in place and starts. }
   Installed: Boolean;
   { [Run] starts whatever fylix.exe is there, the old one too. }
   StartedByRun: Boolean;
-
-function CreateHardLink(Name, Existing: String; Security: UINT_PTR): Boolean;
-  external 'CreateHardLinkW@kernel32.dll stdcall setuponly';
 
 function HasParam(Name: String): Boolean;
 begin
@@ -208,47 +208,41 @@ begin
     WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
 end;
 
-{ Keeps the program file there is as fylix.exe.kept: a second name for the same file where the disk
-  has them (nothing is copied, and the program may be running), else a copy. Not fylix.exe.old:
-  every Fylix that starts deletes that one, and opening a folder can start one meanwhile. False
-  when there is a program file and it couldn't be kept. }
-function KeepOld: Boolean;
-var
-  Old: String;
-begin
-  Result := True;
-  Old := Exe + '.kept';
-  if FileExists(Exe) then
-  begin
-    DeleteFile(Old);
-    Result := CreateHardLink(Old, Exe, 0);
-    if not Result then
-      Result := FileCopy(Exe, Old, False);
-  end;
-  { Without a program file: what an earlier failed update left, if anything. }
-  if FileExists(Old) then
-    Kept := Old;
-  Log(Format('The old version is kept: %d (%s)', [Ord(Result), Kept]));
-end;
-
-{ Puts the old program file back when there is none. The name can stay taken for a moment after the
-  old file was deleted (a program that still has it open), so this tries for a while. Returns
-  whether there is a program file now. }
-function PutOldBack: Boolean;
+{ Renames a file, trying for up to 10 s: security software may have it open for a moment. }
+function RenamePatiently(From, Target: String): Boolean;
 var
   I: Integer;
 begin
-  Result := FileExists(Exe);
-  if Result or (Kept = '') then
-    Exit;
   for I := 1 to 20 do
   begin
-    Result := RenameFile(Kept, Exe) or FileCopy(Kept, Exe, True);
+    Result := RenameFile(From, Target);
     if Result then
       Break;
     Sleep(500);
   end;
-  Log(Format('The old version is back: %d', [Ord(Result)]));
+  Log(Format('%s to %s: %d', [ExtractFileName(From), ExtractFileName(Target), Ord(Result)]));
+end;
+
+{ Frees the name fylix.exe.kept. What an update before left there is deleted, or moved aside while
+  something still runs from it; the next Fylix that starts deletes those too
+  (crates/app/src/update.rs, `clean_up_old`). }
+procedure FreeKept;
+var
+  I: Integer;
+begin
+  for I := 1 to 99 do
+    DeleteFile(Kept + IntToStr(I));
+  if not FileExists(Kept) or DeleteFile(Kept) then
+    Exit;
+  for I := 1 to 99 do
+    if not FileExists(Kept + IntToStr(I)) and RenameFile(Kept, Kept + IntToStr(I)) then
+      Break;
+end;
+
+{ Puts the old program file back when there is none. Returns whether there is one now. }
+function PutOldBack: Boolean;
+begin
+  Result := FileExists(Exe) or (FileExists(Kept) and RenamePatiently(Kept, Exe));
 end;
 
 { Deletes `Key`\command when it starts this program file, and the keys above it once they are
@@ -279,53 +273,52 @@ begin
     'Software\Classes\CLSID');
 end;
 
-{ Keep the old version, then ask a running Fylix to quit before its exe is replaced. Nothing
-  happens when none is running. }
+{ Ask a running Fylix to quit. Nothing happens when none is running. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
 begin
   Result := '';
   Exe := ExpandConstant('{app}\fylix.exe');
+  Kept := Exe + '.kept';
   if not RegQueryStringValue(HKA, UninstallKey, 'DisplayVersion', KeptVersion) then
     KeptVersion := '';
-  { An update without a way back doesn't start: the Fylix that runs stays as it is. Someone
-    installing by hand sees what happens and goes on. }
-  if not KeepOld and WizardSilent then
-  begin
-    Result := 'The installed version could not be kept.';
-    Exe := '';
-    Exit;
-  end;
   if FileExists(Exe) then
   begin
-    { Returns once Fylix is gone (up to 10 s); whatever is left is closed by Windows. }
+    { Returns once Fylix is gone (up to 10 s). What still runs keeps the old file. }
     Exec(Exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
   end;
 end;
 
-{ The new program file is in (before [Run]). The old one goes only when the new one is there and
-  starts: security software may delete it or keep it from starting. }
-procedure CheckNew;
+{ The new program file is there as fylix.exe.new (before [Run]): it takes the place of the old one if
+  it starts, which security software may prevent. On a first install there is nothing to lose. }
+procedure PutNewIn;
 var
+  New: String;
   Code: Integer;
 begin
   StartedByRun := True;
-  if Kept = '' then
+  New := Exe + '.new';
+  if Exec(New, '--version', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0)
+    or not FileExists(Exe) and not FileExists(Kept) then
   begin
-    Installed := FileExists(Exe);
-    Exit;
-  end;
-  Installed := Exec(Exe, '--version', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
-  if not Installed then
-  begin
+    if not FileExists(Exe) then
+      Installed := RenamePatiently(New, Exe)
+    else
+    begin
+      FreeKept;
+      Installed := RenamePatiently(Exe, Kept) and RenamePatiently(New, Exe);
+    end;
+  end
+  else
     Log(Format('The new version does not start: %d', [Code]));
-    DeleteFile(Exe);
-    PutOldBack;
-    { By hand: the last page says Fylix was installed. }
-    if not WizardSilent then
-      MsgBox(SetupMessage(msgSetupAborted), mbError, MB_OK);
-  end;
+  if Installed then
+    Exit;
+  PutOldBack;
+  DeleteFile(New);
+  { By hand: the last page says Fylix was installed. }
+  if not WizardSilent then
+    MsgBox(SetupMessage(msgSetupAborted), mbError, MB_OK);
 end;
 
 { What is done after a failure, with the old version back or not. }
@@ -373,7 +366,8 @@ begin
     StartedByRun := False;
   end;
   Back := PutOldBack;
-  if Installed and Back and FileExists(Kept) then
+  { Stays while something still runs from it. }
+  if Installed and Back then
     DeleteFile(Kept);
   if not Installed or not Back then
     AfterFailure(Back);
@@ -382,7 +376,7 @@ end;
 function GetCustomSetupExitCode: Integer;
 begin
   Result := 0;
-  if not Installed then
+  if not Installed or not FileExists(Exe) then
     Result := ExitPutBack;
 end;
 
