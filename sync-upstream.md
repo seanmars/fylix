@@ -9,6 +9,7 @@
 | 檢查日期 | 2026-12-17 |
 | 分支點 | 上游 `fff996f`（2026-12-05，介於 0.11.2 與 0.12.0 之間） |
 | 上游檢查到 | `2488504b`（2026-12-16，0.13.2 之後 3 個 commit） |
+| 上游目前 | `668e68e0`（2026-12-17 重抓時）；`2488504b` 之後的 commit 不在本次範圍 |
 | Fylix 檢查時 | `53289e1`（0.5.0 之後） |
 | 上游新增 commit | 1148 個（0.12.0、0.12.1、0.12.2、0.12.3、0.13.0、0.13.1、0.13.2） |
 | 本次檢查範圍 | 495 個 `fix` / `perf` / `revert` commit（不含 merge） |
@@ -25,9 +26,9 @@
 
 ## 移植進度（2026-12-17）
 
-分支 `fix/sync-upstream`，共 68 個 commit（第一輪 28 個，第二輪 40 個），每個移植的 commit 訊息都有 `Ported from: Koimsurai/Arke@<hash>`。
+分支 `fix/sync-upstream`，共 241 個 commit（第一輪 28 個，第二輪 40 個，第三輪 173 個）。每個移植的 commit 訊息都有 `Ported from: Koimsurai/Arke@<hash>`。
 
-已移植：
+### 第一、二輪
 
 | 類別 | 上游 commit |
 |---|---|
@@ -35,66 +36,114 @@
 | 資料遺失 | `8c8e20fa`、`98377148` `85462c11`、`c8fc4f53`、`915300f1`（連同 `0aff2012`） |
 | 當機與凍結 | `5da54731`、`069c6f30`、`d1d3a56d`、`a87cd283`、`44811a02`、`542a2af1`、`702a075c`（連同 `5adceeae`）、`a2344f98`、`3c238f29`、`a12b718b`、`98cfb14d`、`7515bf9d` |
 | 更新流程 | `3ce86c39` `35970fa2` `af3b7348`、`92b8327c`、`938d5541` |
-| 中文相關（第二輪） | `71f9a9d3`、`c7e89b9b`、`0d4e89f4`、`5a28f1f2` |
-| 記憶體與效能（第二輪） | `6972f2f5`、`86cda067`、`f3c5729c` |
-| 搜尋與索引（第二輪） | `07b30c82`、`1bb69ae4`、`2d7bdc9c` |
-| 檔案操作（第二輪） | `a8d99749`（連同 `29e293f2`）、`560f332d`、`71e51816`、`7a90b08e` |
-| 選取（第二輪） | `fd283463`、`23b0f0cc` |
-| 右鍵選單與接管（第二輪） | `8b4cc823`、`69363a7f`、`b45892f0`、`15253290`、`ae0a5bfc` |
-| 磁碟、網路與遠端（第二輪） | `58cffb10`、`46757e7d`、`631256f0`、`6f8d862d` |
-| 壓縮檔（第二輪） | `d35a23c1`、`ba040d99`、`086f5b35` |
-| 縮圖與預覽（第二輪） | `f40cf986`、`35e24ec9`、`24d098d1`（連同 `862e3598`） |
-| 視窗與分頁（第二輪） | `4ed8d8d5`、`4a6b9410`、`96ac9893`、`52584ae0`、`21455481`、`72fda54f` |
+| 中文相關 | `71f9a9d3`、`c7e89b9b`、`0d4e89f4`、`5a28f1f2` |
+| 記憶體與效能 | `6972f2f5`、`86cda067`、`f3c5729c` |
+| 搜尋與索引 | `07b30c82`、`1bb69ae4`、`2d7bdc9c` |
+| 檔案操作 | `a8d99749`（連同 `29e293f2`）、`560f332d`、`71e51816`、`7a90b08e` |
+| 選取 | `fd283463`、`23b0f0cc` |
+| 右鍵選單與接管 | `8b4cc823`、`69363a7f`、`b45892f0`、`15253290`、`ae0a5bfc` |
+| 磁碟、網路與遠端 | `58cffb10`、`46757e7d`、`631256f0`、`6f8d862d` |
+| 壓縮檔 | `d35a23c1`、`ba040d99`、`086f5b35` |
+| 縮圖與預覽 | `f40cf986`、`35e24ec9`、`24d098d1`（連同 `862e3598`） |
+| 視窗與分頁 | `4ed8d8d5`、`4a6b9410`、`96ac9893`、`52584ae0`、`21455481`、`72fda54f` |
 
-未處理（標示「難」，相依 Fylix 沒有的上游功能）：
+### 第三輪
 
-- 資料遺失：`baec61c9` `257c0397`、`c8e4e274`、`4a22262d`、`9c37a713`
-- 當機與凍結：`1ddfd7b7` `022c68b2`
-- 功能修正、效能：標示「易～中」以上的項目尚未開始
-- 外觀與無障礙：整批尚未開始
+分成 4 條線，各在自己的 worktree 移植，再依 C、A、B、D 的順序 cherry-pick 回本分支。
 
-第二輪試過但還沒移植的「易」項目（已還原，需要手動處理）：
-
-| 上游 commit | 原因 |
+| 類別 | 上游 commit |
 |---|---|
-| `b57fbb06` | 用到 `Measured::grid_left`，來自 `5c1984cf`（#854 圖示格線置中）。先移植 `5c1984cf`。 |
-| `5f276c50` | 用到 `Press::on_release`，來自另一個上游修正。 |
-| `43f79162` | 可以套用，但它的測試 `the_sync_waits_for_the_places` 失敗。 |
-| `8b8e6058` | 測試用到「新增」類型（`NewFill`、`create_new_of_type`），Fylix 沒有這個功能。程式碼部分要分開帶。 |
-| `6279fca6` | 可以套用，但它的測試 `a_new_folder_shows_without_a_change_notice` 失敗。 |
-| `9e2dbf22` | 衝突區用到 Fylix 沒有引入的 `WPD_OBJECT_ID`。 |
-| `ae11ce53` | 衝突區帶入 `FoldersChanged`、`PathsGone` 等 Fylix 沒有的事件。 |
-| `a0fb32a1` | 可以套用，但既有測試 `several_archives_extract_each_into_its_own_folder` 失敗。 |
-| `8bf21813` | `resident_service.rs` 型別不合。 |
-| `97bdc5c7` | 衝突區帶入「開啟方式」子選單的 `OpenWithInvoke`，Fylix 沒有。 |
-| `83d29cfc` | 用到 `Workspace::page_caption`，Fylix 沒有。 |
-| `4fd14f11`、`3fa2af46` | `windows_menu.rs` 衝突區約 300～400 行。 |
-| `16dd37fb`、`dd6a00f8`、`bb3b933b`、`91203d44`、`40d6d3be` | 衝突區 50～250 行，沒有試。 |
-| `5fb87d9d` | 改到 Fylix 沒有的 `crates/ui/src/linux_popup.rs`，其餘部分要分開帶。 |
-| `a56fcc4f`、`46e5878c`、`6f5c9c00` | 改 gpui 副本，要走 `cargo xtask gpui-patches export`。 |
+| 資料遺失與凍結（難） | `4a22262d`、`1ddfd7b7` `022c68b2`、`baec61c9` `257c0397`、`9c37a713` |
+| 檔案操作與復原 | `8b8e6058`、`6279fca6`、`33e6f8a9` `d91d0478`、`728592b5`、`ec1ee4e7` `b874b315`、`a53e85f5`、`8b95af83`、`60a61835`、`30bfdcc9`、`d232b72d`（連同測試 `b9d40a30`）、`905341be`、`fddd1c9d`、`c3d8f7b5`（連同測試 `4180b01b` `70d70cdf`）、`f97d72a4` `7687d7dc`、`6bf94c30`、`91231c65` `9d07a0eb`、`86788c79` `b0862679`（部分） |
+| 壓縮檔 | `a0fb32a1`、`55c5db96`、`1c497d33` |
+| 選取與框選 | `5c1984cf` `08a48bb6`、`b57fbb06`、`c14d1ea7`、`99e2cdfc` `0927a129`（連同 `c8236445`）`aea0e234` `818d406e`、`807e67e2`、`5f276c50`、`d696fde3` `7fd1f86a`、`83706912` |
+| 搜尋與索引 | `ccb8bdc2`、`d32de90f`、`3871a0cb`、`32a6486b`、`1f9611c7` `a1e986cd`、`883f8b25`（取代 `2c6a7892`）、`acf81e90` |
+| 右鍵選單與 shell | `4fd14f11`、`3fa2af46`、`a2467004` `dd1e8d57`（連同 `61f044e4`）、`5fb87d9d`、`97bdc5c7`（部分）、`224f53ec`、`f4d70bb5`、`2a1a41f3`、`8c743679`、`6fb925f2`（部分）、`a3517892` `2db9369b`、`6ec7c929` `493cbcfb` `7bdc7064`（部分） |
+| 接管與 Win+E | `64f8dafe`、`6b9473dd` `e90e3037` `9d45529b`（連同 `607105af` `a72d8ba4` `302fc2e2` `76587b56`）、`2cdb624d` |
+| 磁碟、網路與遠端 | `b2ff66ab`、`9e2dbf22`、`ae11ce53`、`b060c963` `f84944a5`、`71211a94`、`2120ca93` `b7f01d1b`（連同 `37c7413b`）、`b6fdf179`、`8000f1f9` `cfbff699` `bb5157fd`、`1e725b5a`、`7ff687bb`（部分）、`60c4525e` `f481e3ce` `b8bb53ce`、`8f59c9ed`、`1f191c46` `792b2c08`（部分） |
+| 縮圖與預覽 | `16dd37fb`、`dd6a00f8`（連同測試 `3ea94b99`）、`cadc9a11`、`835ed805`、`4455ef2d`、`55150367`、`75e8ae82`、`c2dc0b53` `bdfdf221` `dc73028b`（部分）、`fd303962`、`2dd695ad` `f391dda9` `f8312e9f` `452fc9bd` `ed81e208` |
+| 視窗、分頁與側邊欄 | `43f79162`、`bb3b933b`、`91203d44`、`83d29cfc`、`0ab77494` `ab6657dc`、`40d6d3be`、`67ad350c`、`8d89c76a`、`9670aea3`、`fc5f5fd7`、`b64418aa`、`42485c79` `9980045a` `588613f4` `72daf7d1`、`7c0286ec` `c7bc6cd1`、`42bf0899` `df5d5e92`（連同 `aa85bc24`）、`7a1ebee7`、`47f7c9a1` `d96d1ab4`、`93dc9384`、`25859f16`、`cb6a2214`、`a56fcc4f`、`46e5878c`、`6f5c9c00` |
+| 效能 | `8bf21813`、`8bc1c14b`（連同 `e06431d6`）、`3f08fc6a`、`acf71169` `8e4fba1f` `49eddd90` |
+| 外觀 | `dfeda6b8`、`f20be397`、`7c9c4f8b`、`ec9b1c04`、`89afddb9` `05457aab`、`bb56e92e`、`f114f781`、`6a0b9091`、`787eed99`、`0d58a4c9`、`97632038`、`e2f21474`、`4c0f6f28`、`a528c1a4`、`be62271e`、`e8f2b9f8`、`0fb1e8d6`、`f575318c`、`e81d2b9e`、`5741e91f`、`f060eb62`、`fe86a31e`、`b134df3b`、`deb27243`、`99d670bc` `266d12c9`（dnd 部分）、`6c816b87`、`0eccce3b`、`196c830b`、`a053b533`、`c65985b1`、`d02e99af`、`94577c1d`、`56e0a574`、`49f7b872`、`ae90afbd`、`8c1f89a8`、`b03e3088`、`020aa260` |
+| 無障礙 | `a05f882a`、`0b3b13b8`、`b824b5a0`、`e99caa73`、`8599948c`、`99cc7c62`、`de2289ba`、`ffcbff18`、`519529e9` |
 
-移植時的發現：
+第二輪「試過但還沒移植」的項目，第三輪全部處理完畢：
+- `43f79162`、`6279fca6`、`a0fb32a1` 的測試失敗查出原因。`43f79162` 是測試驗證錯的症狀；`6279fca6` 是測試在背景操作完成前推進測試時鐘；`a0fb32a1` 是 Fylix 舊測試預期多包一層資料夾。
+- `8bf21813` 的型別不合已解決。
+- `b57fbb06`、`5f276c50` 先移植了前置的 `5c1984cf`、`818d406e`。
+- `83d29cfc` 不需要 `page_caption`。
+
+### 尚未移植
+
+需要先移植 Fylix 沒有的上游功能（要不要移植由維護者決定）：
+
+| 上游 commit | 缺少的上游功能 |
+|---|---|
+| `c8e4e274` | `explorer/late_files.rs`（`aacac839` 系列）與暫停／繼續 |
+| `aacac839` `c85750a8` → `b16164a8` `681dc5ac` `60d155ec` `46188d51` | 約 1,300 行，跨 `shell_drop`、`op_center`、側邊欄樹狀；#955 需要標題列程式碼 |
+| `b2e9b2ce` | 回收筒頁的系統管理員對話框（367 行），且與 Fylix 的回收筒清除程式碼衝突 |
+| `c2ef51f5` | 「在新分頁開啟檔案位置」（`OpenLocations`） |
+| `f584faeb` | `explorer/menu/side.rs` |
+| `492edd48`、`c2dc0b53` `bdfdf221` 的 HEIC 預覽、`1f191c46` 的手機縮圖 | 上游 `media.rs` 的 handler 縮圖、raw、`asks_windows` 架構 |
+| `5154b215` | 上游較新的 `exif.rs`（TIFF 與 raw） |
+| `74155419` | HDD 輪流讀取（`DiskTurns`），`media.rs` 衝突大 |
+| `86788c79` 的 #951、#985 | `preview/select.rs`；側邊欄頂列的導覽按鈕 |
+| `0c586db1` | 標題列分頁（不適用） |
+
+未嘗試：`40400003`（可選）。
+
+第四輪處理中：外觀的易～中、中、難項目，`266d12c9` 的框選部分、`0fdbf8b5`、`e50b6955`、`459cbdc8`、`6e799c70`，無障礙的 `67bb4983` `545da354`、`bc836121`、`ce21a524`、`eff31c2e`，以及無法判定的 `5dc8fc50`、`e6e3de55`。
+
+### 移植時的發現
+
+第一、二輪：
 
 - `785b0edc` 不移植。它與 `a87cd283` 是同一問題的兩個平行修正，上游 `main` 只保留 `a87cd283` 的做法。下方表格寫的順序 `a87cd283` → `785b0edc` 不正確。
 - `98377148` 為手動移植。Fylix 沒有暫停／繼續、`CancelWindow` 與 #1213 的雲端檢查，所以略去 `cancel_anytime`，雲端項目只依檔案屬性判斷，雲端相關測試沒有移植。
 - `915300f1` 略去「從回收筒貼上」與「貼上圖片成檔案」的部分，Fylix 沒有這兩個功能。
 - `5da54731`、`542a2af1`、`a12b718b` 依 Fylix 的程式結構改寫，不是原樣套用。
-- `702a075c` 之後仍要看 `64f8dafe`（#1336）與 `2cdb624d`（#1003），兩者不在本輪範圍。
 - `c7e89b9b` 為改寫。Fylix 沒有上游的 `GroupKey`（依其他欄位分組），所以依名稱分組時的字母段是經由 `SortSpec.sections` 進入排序。
 - `24d098d1` 在上游當下不能編譯（PNG 簽章存成原始位元組），測試圖也沒有資料。移植時連同 `e4031311` 與 `862e3598` 的修正一起帶入。
 - `5a28f1f2` 連同 `ded8c1c2` 裡 `nucleo-matcher` 副本的 `[lints.rust]`，並在 `crates/core/src/filter.rs` 加了上游沒有的回歸測試。vendor 的副本與 crates.io 的 0.3.1 只差 `exact.rs` 一行。
 - `6972f2f5`、`0d4e89f4` 的 gpui patch 在 Fylix 是 `0017-revoke-drop-target.patch` 與 `0018-glyphs-of-their-font.patch`。`0d4e89f4` 略去 `util.rs` 的測試 import。
 - `4a6b9410` 略去 `tab.name`，Fylix 的分頁沒有自訂名稱。
 - `ae0a5bfc`、`086f5b35` 略去 `SECURITY.md` 與各語系 README 的改動。
-- 第一輪的移植沒有通過 CI 的 `cargo fmt --check` 與 `cargo clippy -- -D warnings`。第二輪用兩個 `chore` commit 修正。
 
-尚未驗證：
+第三輪：
 
-- `installer/fylix.iss` 的改動（`92b8327c`、`98cfb14d`、`7515bf9d`）沒有編譯過，本機沒有 Inno Setup。
-- `a12b718b`（拖放到檔案總管時在背景複製）沒有自動測試，需要手動確認。
-- 第二輪沒有跑 `cargo shear`，本機沒有安裝 `cargo-shear`。
-- core 的搜尋測試在 `--stress-count 60` 下有 2 輪各 1 個時序測試失敗（`no_thread_until_the_first_search`、`a_search_below_a_local_drive_takes_the_index`），一般平行執行都通過。沒有和分支點比對，還不能確定是否與 `1bb69ae4` 有關。
-- `windows::fileops::tests` 有 4 個 recycle 測試在開啟 Windows「顯示刪除確認對話方塊」的電腦上會跳出確認框，沒有人回答就 timeout。分支點 `53289e16` 也有同樣的行為，與本次移植無關。
+- `2c6a7892` 不單獨移植。上游 merge 時用 `883f8b25` 的 lanes 取代了它的 `WorkStack`。
+- `a1e986cd` 的 `MIN_SERVICE_VERSION` 設為 `(0, 5, 1)`，假設下一版是 0.5.1。發佈其他版號時要跟著改。
+- `4a22262d` 依 Fylix 的佇列改寫：Fylix 的佇列只保留磁碟，不保留個別項目，所以略去「讓後續工作等候『兩者都保留』改名的資料夾」。新增 `FailReason::StillBusy`。
+- `1ddfd7b7` 整個帶入 Fylix 沒有的 `EngineWatch`；略去喚醒暫停的工作。
+- `baec61c9` 的暫存資料夾前綴改為 `.fylix-tar-`；`a0fb32a1` 的 `.arke-flatten` 改為 `.fylix-flatten`。
+- `f97d72a4` 系列另外把新資料夾的路徑交給復原，這部分上游到 `d43de941` 才加。
+- `67ad350c` 順便修正上游的一個錯誤：之前顯示的分頁沒有被標記，所以不會回到最前面。
+- `47f7c9a1` 的重繪 bit 用 `1 << 14`，因為 Fylix 的 13 已被使用。
+- `cb6a2214` 的 IME 範圍修正了上游誤用內容 offset 的地方。
+- `6b9473dd` 系列直接採用上游 `2488504b` 的 `e_hook.rs`。無法判定的 `a72d8ba4` 確認適用，已包含在內。
+- `83d29cfc` 的首頁通知被 A 線（`33e6f8a9`）與 B 線各帶一次，整合時只保留一份程式碼。
+- 新的 gpui patch：gpui-pre 到 0022，gpui-pre-windows 到 0029。兩條線各加了一個 0019，整合後重新編號（`d5458ae7`），套用順序不變。
+- 兩條線合在一起才出現的失敗有兩個，都已修正：`keyboard_reach::every_surface_is_listed`（`c3d8f7b5` 的對話框要列進 `NOT_SURFACES`），以及 `quick_look::up_and_down_in_quick_look_keep_the_columns_the_pane_leaves`（`5c1984cf` 讓欄數延後一個 frame 才量到，測試改依上游 `3ea94b99`）。
+- 測試 fixture `"Arke reads this back unchanged."` 不可以改名，改了會讓壓縮檔測試失敗。
+- 第一輪的移植沒有通過 CI 的 `cargo fmt --check` 與 `cargo clippy -- -D warnings`。第二輪起每輪以 `chore` commit 修正。
+
+### 驗證結果
+
+第三輪整合後（`e05d9b82`）：`cargo fmt --all --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings` 都通過；`cargo nextest run --workspace --no-fail-fast` 3,275 個全部通過。
+
+### 尚未驗證
+
+- `installer/fylix.iss` 的改動（`92b8327c`、`98cfb14d`、`7515bf9d`、`94577c1d`）沒有編譯過，本機沒有 Inno Setup。
+- 沒有跑 `cargo shear`，本機沒有安裝 `cargo-shear`。
+- 沒有自動測試，需要手動確認：
+  - 檔案操作：拖放到檔案總管時在背景複製（`a12b718b`）、取消卡在無回應磁碟的操作（`1ddfd7b7`）、WeChat 拖放（`60a61835`）、Splashtop 貼上（`6bf94c30`）、拖到工作列按鈕（`91231c65`）、桌面殘影圖示（`905341be`）。
+  - 磁碟：VHD／ISO 退出與光碟結束寫入（上游也未在真的燒錄機上測試）、BitLocker 隨身碟熱插拔、NoDrives 原則、Windows Terminal、「記住我的認證」、手機批次讀取。
+  - 視窗：精確式觸控板滑動、顯示語言與地區格式不同時的語言、最大化後最小化的視窗、多螢幕新視窗位置、拖曳搜尋框移動視窗、Ditto／CopyQ 貼上、阿拉伯文／希伯來文點擊。
+  - shell：Win+E hook 重裝與 Raycast、分享面板、`control fonts` 接管、即時環境變數。
+- 已知的環境問題，與移植無關：
+  - `windows::fileops::tests` 有 4 個 recycle 測試，在開啟 Windows「顯示刪除確認對話方塊」的電腦上會 timeout。分支點也一樣。
+  - `tests::windows::a_tab_pinned_then_closed_with_the_window_comes_back` 在負載下會間歇失敗，在第二輪的 `b1f3fa2` 也會。
+  - 其他 GPUI 計時測試在多個 build 平行時偶爾失敗，單獨重跑都通過。
 
 ## 方法與限制
 
@@ -408,7 +457,7 @@
 | 上游 commit | 說明 |
 |---|---|
 | `5dc8fc50` | 視窗在繪製中關閉後記錄錯誤。程式碼存在，但上游描述的症狀只在 Wayland。若 Fylix 的 log 出現「window not found」才值得移植。 |
-| `a72d8ba4` | Win+E hook 回應過慢後被 Windows 移除。Fylix 的 hook 較簡單，沒有上游的重裝機制，弱點是否存在未確認。 |
+| `a72d8ba4` | **已確認並移植（第三輪）**：與 `6b9473dd` 系列一起帶入上游的 `e_hook.rs`。 |
 | `e6e3de55` | `go.mod` 被當成影片（#1607）。Fylix 沒有該判斷路徑，但「類型」欄的文字若來自 registry 仍可能顯示成影片。 |
 
 ## 其他發現
