@@ -744,6 +744,14 @@ impl GlobalSearch {
             service.rebuild();
         }
     }
+
+    /// Drives came, went or were unlocked: one the index had to be built without may be readable
+    /// now. Looks in the background.
+    pub(crate) fn drives_changed(&self) {
+        if let Some(service) = &self.service {
+            service.drives_changed();
+        }
+    }
 }
 
 /// The oldest service program that still does everything this Fylix needs from it. The service
