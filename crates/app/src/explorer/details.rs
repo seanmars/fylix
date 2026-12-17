@@ -658,8 +658,8 @@ impl Explorer {
                     &super::view::cells::hit_location(base.as_deref(), hit),
                     theme::fs_list_detail(),
                 ),
-                Col::Size if !entry.is_dir_like() => text_w(
-                    &fylix_core::format::format_size(entry.size),
+                Col::Size => text_w(
+                    &super::view::cells::size_text(entry, self.hit_size(hit)).0,
                     theme::fs_list(),
                 ),
                 _ => px(0.),
