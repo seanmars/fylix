@@ -780,6 +780,15 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "the icon probe thread's queue; never drawn",
     ),
     (
+        "media.rs THUMBNAIL_HANDLERS",
+        "which extensions have a Windows thumbnail handler, read once in the background; the \
+         window draws again when the answer comes",
+    ),
+    (
+        "media.rs HANDLER_PROBE",
+        "whether the thumbnail handler probe has started; never drawn",
+    ),
+    (
         "menu_order.rs RANKS",
         "memo of the ranks of the stored order, which comes from the settings",
     ),
