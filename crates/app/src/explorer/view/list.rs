@@ -1021,6 +1021,7 @@ impl Explorer {
                         None,
                         t!("list.burn_in_explorer"),
                         cx.listener(|this, _: &ClickEvent, _, _| this.burn_in_file_explorer()),
+                        cx,
                     ))
                     .into_any_element(),
             ),
@@ -1101,6 +1102,7 @@ impl Explorer {
                         cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.press_failed(0, window, cx);
                         }),
+                        cx,
                     ))
                     .when(has_parent, |d| {
                         d.child(outline_button(
@@ -1108,6 +1110,7 @@ impl Explorer {
                             Some(&self.failed_keys[1]),
                             t!("nav.up"),
                             cx.listener(|this, _: &ClickEvent, w, cx| this.press_failed(1, w, cx)),
+                            cx,
                         ))
                     })
                     .child(outline_button(
@@ -1117,6 +1120,7 @@ impl Explorer {
                         cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.press_failed(2, window, cx);
                         }),
+                        cx,
                     )),
             )
             .into_any_element()
@@ -1432,8 +1436,7 @@ impl Explorer {
                     window.focus(&this.list_focus, cx);
                     // Double click on empty space goes up (setting, off by default); presses on
                     // items are handled by the row.
-                    let up = is_double_click(e.click_count)
-                        && !this.press.row
+                    let up = this.press.twice_on_empty(is_double_click(e.click_count))
                         && crate::settings::SettingsStore::global(cx)
                             .read(cx)
                             .settings
@@ -1512,14 +1515,16 @@ fn outline_button(
     focus: Option<&FocusHandle>,
     label: impl std::fmt::Display,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &mut Context<Explorer>,
 ) -> impl IntoElement {
     let button = crate::components::Button::new(id, label.to_string());
-    match focus {
+    let button = match focus {
         Some(focus) => button.track_focus(focus).key_stop(),
         None => button,
     }
     .into_div()
-    .on_click(on_click)
+    .on_click(on_click);
+    Explorer::own_press(button, cx)
 }
 
 /// Scrolls the list only along the axis of the gesture: a sideways swipe on a touchpad is back

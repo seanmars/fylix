@@ -501,6 +501,55 @@ fn double_click_on_empty_space_goes_up_when_enabled(cx: &mut TestAppContext) {
     wait_until(cx, &view, "back up one level", loaded(r"C:\p"));
 }
 
+/// Retry on the error page is not empty space: a quick second press there, which lands on empty
+/// space while the folder is read again, is no double click that goes up (#1675).
+#[gpui::test]
+fn a_quick_second_press_on_retry_does_not_go_up(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\home", 1);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), r"C:\home\missing");
+    wait_until(cx, &view, "error page", |v| v.failed.is_some());
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.double_click_up = true, cx));
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let retry = cx
+        .debug_bounds("failed-retry")
+        .expect("Retry drawn")
+        .center();
+    fs.hang(r"C:\home\missing");
+    for click_count in [1, 2] {
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: retry,
+            modifiers: Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            button: MouseButton::Left,
+            position: retry,
+            modifiers: Modifiers::none(),
+            click_count,
+        });
+        // While the folder is read again the page and its button are gone, so the second press
+        // lands on empty space.
+        if click_count == 1 {
+            wait_until(cx, &view, "reads it again", |v| v.failed.is_none());
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("failed-retry"), None, "no button meanwhile");
+        }
+    }
+    fs.release_all();
+    // Going up would list the parent, and the page wouldn't come back.
+    wait_until(cx, &view, "refused as before", |v| v.failed.is_some());
+    assert!(!view.update(cx, |v, _| loaded(r"C:\home")(v)));
+}
+
 #[gpui::test]
 fn marquee_selects_rows(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, point, px};
