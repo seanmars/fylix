@@ -1064,6 +1064,10 @@ pub(crate) struct Settings {
     /// Share of the preview pane's height the dragged preview content takes above its details, in
     /// thousandths (`None`: automatic, from the content's shape).
     pub(crate) preview_split: Option<u16>,
+    /// The volume videos and audio files were last played at in Quick Look, in percent, and
+    /// whether they were muted: the next one starts the same way (#1482).
+    pub(crate) video_volume: u8,
+    pub(crate) video_muted: bool,
     /// Column view: the parent and current folder columns' widths.
     pub(crate) column_view_widths: ColumnViewWidths,
     pub(crate) show_type: bool,
@@ -1265,6 +1269,8 @@ impl Default for Settings {
             column_widths: ColumnWidths::default(),
             preview_width: None,
             preview_split: None,
+            video_volume: 100,
+            video_muted: false,
             column_view_widths: ColumnViewWidths::default(),
             show_type: true,
             show_size: true,
