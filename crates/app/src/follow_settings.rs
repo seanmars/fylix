@@ -31,6 +31,7 @@ pub(crate) fn follow_drive_removals(cx: &mut App, remotes: Arc<fylix_remote::Rem
                 }
                 platform::DriveEvent::Changed => {
                     // Thumbnails go by drive letter: each is asked again (#1380).
+                    #[cfg(windows)]
                     cx.update(media::MediaStore::drives_changed);
                     cx.update(workspace::reload_places_everywhere);
                     cx.update(|cx| {
