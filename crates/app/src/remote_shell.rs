@@ -1145,6 +1145,15 @@ fn outcome(result: Result<(), ShellError>) -> Result<OpOutcome, ShellError> {
 }
 
 impl Shell for RemoteShell {
+    fn hand_drive_to_explorer(&self, root: &Path) {
+        self.inner.hand_drive_to_explorer(root);
+    }
+    fn run_path_verb(&self, path: &Path, verb: &str) -> Result<(), ShellError> {
+        if remote(path).is_some() {
+            return Err(ShellError::NotOnRemote);
+        }
+        self.inner.run_path_verb(path, verb)
+    }
     fn load_places(&self) -> Vec<Place> {
         let mut places = self.inner.load_places();
         places.extend(phone_places());
@@ -1171,6 +1180,26 @@ impl Shell for RemoteShell {
             }
             None => self.inner.open(path, sort),
         }
+    }
+    fn open_many(
+        &self,
+        paths: &[PathBuf],
+        sort: Option<fylix_core::SortSpec>,
+    ) -> Vec<(PathBuf, ShellError)> {
+        // Remote files are downloaded and opened one by one.
+        let (remote, local): (Vec<PathBuf>, Vec<PathBuf>) =
+            paths.iter().cloned().partition(|p| remote(p).is_some());
+        let mut failed = if local.is_empty() {
+            Vec::new()
+        } else {
+            self.inner.open_many(&local, sort)
+        };
+        failed.extend(
+            remote
+                .into_iter()
+                .filter_map(|path| self.open(&path, sort).err().map(|e| (path, e))),
+        );
+        failed
     }
     fn opens_with_fylix(&self, path: &Path) -> bool {
         // By its type: a downloaded copy of it would open the same way.
