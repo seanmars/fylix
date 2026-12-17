@@ -435,7 +435,7 @@ impl Explorer {
                     // The folder shown on the right: neutral selection (focus is there).
                     .when(current, |d| d.bg(theme::selection()))
                     .when(!current, |d| d.hover(|s| s.bg(theme::wash())))
-                    .text_color(if entry.is_hidden() {
+                    .text_color(if entry.dimmed() {
                         theme::text_subtle()
                     } else {
                         theme::text()

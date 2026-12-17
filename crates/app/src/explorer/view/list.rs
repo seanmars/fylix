@@ -515,7 +515,7 @@ impl Explorer {
                         self.item_a11y_label(entry)
                     })
                     .map(|row| self.tree_a11y(ix, entry, row, cx))
-                    .text_color(if entry.is_hidden() {
+                    .text_color(if entry.dimmed() {
                         theme::text_subtle()
                     } else {
                         theme::text()
@@ -785,7 +785,7 @@ impl Explorer {
                             .pt(theme::s_4())
                             .px(theme::s_4())
                             .gap(theme::s_4())
-                            .when(entry.is_hidden(), |d| d.text_color(theme::text_subtle()))
+                            .when(entry.dimmed(), |d| d.text_color(theme::text_subtle()))
                             .when(cut.get(k).copied().unwrap_or(false), |d| d.opacity(0.5))
                             .child(
                                 div()

@@ -963,7 +963,7 @@ impl PreviewPane {
                     .items_center()
                     .gap(theme::s_8())
                     .rounded(theme::r_8())
-                    .when(entry.is_hidden(), |d| d.text_color(theme::text_subtle()))
+                    .when(entry.dimmed(), |d| d.text_color(theme::text_subtle()))
                     .child(kind_icon(file_kind(entry), theme::icon() * scale))
                     .child(
                         div()
