@@ -56,6 +56,7 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::DiskCleanup(_) => Icon::Trash,
         A::DisconnectDrive(_) => Icon::Power,
         A::MapDrive => Icon::NetDrive,
+        A::MoreOptions(..) => Icon::Menu,
         A::ToggleSearchNetwork(_) => Icon::Search,
         A::RequireSecure(_) => Icon::Globe,
         A::ForgetShare(_)
@@ -90,6 +91,8 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
     use SidebarAction as A;
     Some(match action {
         A::OpenInNewTab(_) | A::OpenRecycleInNewTab => "open_tab",
+        // The file list's own letter for it.
+        A::MoreOptions(..) => "more",
         // "Add" and "Remove" are one row with two texts, and each has its own letter.
         A::TogglePin(_) if label != t!("sidebar.remove_favorite") => "fav_add",
         A::SetRecyclePinned(true) => "fav_add",
@@ -151,6 +154,7 @@ const fn pref_key(action: &SidebarAction) -> Option<&'static str> {
     use SidebarAction as A;
     match action {
         A::OpenFile(_) => Some("open"),
+        A::MoreOptions(..) => Some("more_options"),
         A::OpenInNewTab(_) => Some("new_tab"),
         A::TogglePin(_) => Some("pin"),
         A::OpenTerminal(_) => Some("terminal"),
@@ -225,7 +229,11 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::ForgetRemote(_)
         | A::RequireSecure(_)
         | A::MapDrive => 2,
-        A::OpenTerminal(_) | A::OpenInExplorer(_) | A::CopyPath(_) | A::Properties(..) => 3,
+        A::OpenTerminal(_)
+        | A::OpenInExplorer(_)
+        | A::CopyPath(_)
+        | A::Properties(..)
+        | A::MoreOptions(..) => 3,
         A::TogglePinTab(_) | A::DuplicateTab(_) => 4,
         A::CloseTab(_) | A::CloseOtherTabs(_) | A::CloseAllTabs | A::ReopenClosedTab => 5,
         A::Unsplit(_) | A::CloseSide(_) => 6,
@@ -264,13 +272,18 @@ pub(in crate::workspace) fn file_menu(path: &Path) -> Vec<SidebarRow> {
         row(t!("menu.copy_path"), SidebarAction::CopyPath(path.clone())),
         row(
             t!("menu.properties"),
-            SidebarAction::Properties(path, false),
+            SidebarAction::Properties(path.clone(), false),
+        ),
+        row(
+            t!("menu.more_options"),
+            SidebarAction::MoreOptions(path, false),
         ),
     ]
 }
 
 pub(in crate::workspace) struct SidebarMenu {
-    position: Point<Pixels>,
+    /// Where it was opened; "More options" opens the file list's menu there.
+    pub(super) position: Point<Pixels>,
     items: Vec<(SharedString, SidebarAction)>,
     /// The tabs when it opened: rows name tabs by index, so a tab opened or closed meanwhile
     /// would make them act on the wrong one; the menu closes instead.
@@ -462,7 +475,20 @@ impl Workspace {
         if !remote && !server {
             items.push(row(
                 t!("menu.properties"),
-                SidebarAction::Properties(place, true),
+                SidebarAction::Properties(place.clone(), true),
+            ));
+        }
+        // The file list's menu with Windows' items, after the rows above, as the file list's menu
+        // ends with them: for a drive, and for a folder of the tree or a favorite, so the parent
+        // folder needn't be opened first. Not for places Windows has no menu for (remote, a bare
+        // server).
+        let drive = places
+            .iter()
+            .any(|p| p.path == path && matches!(p.kind, PlaceKind::Drive { .. }));
+        if !remote && !server && (drive || !top || favorite) {
+            items.push(row(
+                t!("menu.more_options"),
+                SidebarAction::MoreOptions(place, true),
             ));
         }
         items

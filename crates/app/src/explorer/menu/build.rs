@@ -134,6 +134,9 @@ impl Explorer {
     }
 
     pub(in crate::explorer) fn menu_targets(&self) -> Vec<(PathBuf, bool)> {
+        if let Some(place) = &self.context_menu.place_menu {
+            return place.clone();
+        }
         if self.search.mode {
             return self.selected_hit_items();
         }
@@ -177,6 +180,26 @@ impl Explorer {
         for event in early_events {
             self.handle_shell_menu_event(event, cx);
         }
+    }
+
+    /// The file list's menu for `place` (a folder when `is_dir`) at `position`, with Windows' items
+    /// under its "More options": what "More options" in the sidebar's and Home's menus opens, for
+    /// the commands Windows and other programs add. The selection stays as it was.
+    pub(crate) fn open_place_menu(
+        &mut self,
+        place: PathBuf,
+        is_dir: bool,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_early_menu();
+        self.context_menu.place_menu = Some(vec![(place, is_dir)]);
+        let menu = self.make_context_menu(position, false, cx);
+        self.context_menu.place_menu = None;
+        window.focus(&menu.focus, cx);
+        self.release_shell_menu();
+        self.show_menu(menu, window, cx);
     }
 
     /// A right press on items: makes their menu now, reading the Windows menu while the button

@@ -751,6 +751,9 @@ pub(crate) struct Menus {
     /// The menu for a right press on an item, made on the press so the Windows menu is read
     /// while the button is still down; shown on release (#278).
     pub(crate) early: Option<EarlyMenu>,
+    /// While the menu of a place is being made for the sidebar or Home ("More options" there): the
+    /// place, as the menu's target in place of the selection. Set and cleared within one call.
+    pub(crate) place_menu: Option<Vec<(PathBuf, bool)>>,
     /// A dismissed context menu fading out (drawn inert, see `motion::Leaving`).
     pub(crate) closing: Option<crate::motion::Leaving<ContextMenu>>,
 }

@@ -83,8 +83,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let menu_at = self.menu.as_ref().map(|m| m.position);
         self.menu = None;
         match action {
+            SidebarAction::MoreOptions(path, is_dir) => {
+                // Where the menu it came from was.
+                let at = menu_at.unwrap_or_default();
+                self.active_view()
+                    .update(cx, |e, cx| e.open_place_menu(path, is_dir, at, window, cx));
+            }
             SidebarAction::ShelfToHere { .. }
             | SidebarAction::ShelfClear
             | SidebarAction::ShelfRemove(_)

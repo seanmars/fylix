@@ -65,6 +65,9 @@ pub(super) use tree::place_default_name;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SidebarAction {
     OpenInNewTab(PathBuf),
+    /// The file list's menu for a place (a folder when `true`), with Windows' items under its
+    /// "More options", where this menu was.
+    MoreOptions(PathBuf, bool),
     TogglePin(PathBuf),
     /// Move a tile down to the pinned list.
     MoveToList(PathBuf),
