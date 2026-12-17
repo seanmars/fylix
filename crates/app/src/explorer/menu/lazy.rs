@@ -20,7 +20,7 @@ use std::sync::Arc;
 use gpui::Context;
 use rust_i18n::t;
 
-use super::windows_menu::{find_pinned, pin_key};
+use super::windows_menu::{classic_labels, find_pinned, pin_key, repeats_rows};
 use super::{ContextMenu, MenuEntry, ShellMenuEvent, error_line, placeholder};
 use crate::explorer::{AppEvent, Explorer, spawn_thread};
 use crate::settings::SettingsStore;
@@ -399,9 +399,23 @@ impl Explorer {
             let mut open_path = vec![slot];
             open_path.extend(&path);
             // Left filling and now in with nothing Fylix can show (owner-drawn items): it goes,
-            // unless it is open.
-            let nothing = matches!(&filled.result, Ok(rows) if rows.is_empty());
-            if nothing
+            // unless it is open. So does a submenu that only repeats rows beside it (Bandizip's,
+            // still filling when the menu came).
+            let goes = match &filled.result {
+                Ok(rows) if rows.is_empty() => true,
+                Ok(rows) => match (path.as_slice(), menu.entries.get(slot)) {
+                    ([ix], Some(MenuEntry::Submenu { children, .. })) => match children.get(*ix) {
+                        Some(MenuEntry::Submenu { label, .. }) => {
+                            let pinned = &SettingsStore::global(cx).read(cx).settings.menu_pinned;
+                            repeats_rows(label, rows, &classic_labels(children), pinned)
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                },
+                Err(_) => false,
+            };
+            if goes
                 && menu.left_filling.contains(&filled.index)
                 && !menu.open.starts_with(&open_path)
             {

@@ -965,6 +965,20 @@ impl ContextMenu {
             .collect()
     }
 
+    /// Test helper: the command of the row labelled `label` under "Show more options".
+    #[cfg(test)]
+    pub(crate) fn more_options_command(&self, label: &str) -> Option<MenuCommand> {
+        let MenuEntry::Submenu { children, .. } =
+            self.shell_slot.and_then(|ix| self.entries.get(ix))?
+        else {
+            return None;
+        };
+        children.iter().find_map(|e| match e {
+            MenuEntry::Item(i) if &*i.label == label => Some(i.command),
+            _ => None,
+        })
+    }
+
     /// Test helper: the items of Windows submenu `label` under "Show more options", and whether
     /// it is still left to fill when opened.
     #[cfg(test)]
