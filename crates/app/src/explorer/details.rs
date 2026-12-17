@@ -114,6 +114,18 @@ impl Render for HeaderGhost {
 }
 
 impl Explorer {
+    /// The columns after Name the list shows, left to right: the folder's in Details, those of
+    /// the search results, none in the views that show names alone.
+    pub(super) fn shown_columns(&self) -> Vec<Col> {
+        if self.search.mode {
+            vec![Col::Location, Col::Modified, Col::Size]
+        } else if self.view_mode == ViewMode::Details {
+            self.detail_columns().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// The Details columns after Name that are switched on, left to right. A split pane is half
     /// as wide: Type gives way there only when the columns don't leave Name its minimum, so a
     /// wide screen's panes show it as the setting says and a narrow one's don't (the other
@@ -797,17 +809,10 @@ impl Explorer {
     }
 
     /// The Link target column's text for `entry`, which a screen reader reads with its row as it
-    /// reads the other columns: the target once read, while the column is shown.
+    /// reads the other columns: the target once read.
     pub(super) fn link_target_text(&self, entry: &Entry) -> Option<SharedString> {
-        if !Col::LinkTarget.shown()
-            || self.view_mode != ViewMode::Details
-            || self.search.mode
-            || !entry.is_link()
-        {
-            return None;
-        }
         match self.details.link_targets.targets.get(&entry.name) {
-            Some(LinkState::Known(target)) => Some(target.clone()),
+            Some(LinkState::Known(target)) if entry.is_link() => Some(target.clone()),
             _ => None,
         }
     }
@@ -942,7 +947,7 @@ pub(super) fn text_width(
 
 /// The extension as written in the name, with its dot (".JPG"); empty for folders and names
 /// without one.
-fn shown_extension(entry: &Entry) -> SharedString {
+pub(super) fn shown_extension(entry: &Entry) -> SharedString {
     if entry.extension().is_empty() {
         return SharedString::default();
     }

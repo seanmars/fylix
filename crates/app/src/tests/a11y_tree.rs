@@ -2430,3 +2430,42 @@ fn the_page_of_a_folder_that_cant_be_opened_has_the_keyboard(cx: &mut TestAppCon
         "back on the list: {on:?}"
     );
 }
+
+/// A file is read as its view shows it: the name and the shown columns in Details, the name
+/// alone in the icon views, which show nothing else.
+#[gpui::test]
+fn an_item_is_read_as_its_view_shows_it(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\r", vec![file("a.txt", 2048)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\r");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\r"));
+    cx.simulate_a11y_activation();
+    let read = |cx: &mut VisualTestContext, done: &dyn Fn(&str) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            let t = tree(cx);
+            let row = nodes(&t)
+                .find(|n| role(n) == "ListBoxOption")
+                .map(|n| label(n).to_owned());
+            if row.as_deref().is_some_and(done) || Instant::now() > deadline {
+                break row;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let details = read(cx, &|r| r.starts_with("a.txt, ")).expect("the file's row");
+    assert!(
+        details.contains(&fylix_core::format::format_size(2048)),
+        "Details reads the Size column: {details}"
+    );
+    cx.simulate_keystrokes("ctrl-shift-3");
+    let icons = read(cx, &|r| r == "a.txt");
+    assert_eq!(
+        icons.as_deref(),
+        Some("a.txt"),
+        "the icon view shows the name alone"
+    );
+}
