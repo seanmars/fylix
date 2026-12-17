@@ -824,6 +824,10 @@ impl Shell for WinShell {
                 wanted
             })
             .and_then(|sort| crate::platform::windows::viewsite::site(path, &sort));
+        let class = item
+            .is_none()
+            .then(|| previous_version_class(path))
+            .flatten();
         let mut info = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             // NOASYNC: return only when done, since this thread exits right after.
@@ -839,7 +843,15 @@ impl Shell for WinShell {
                     SEE_MASK_INVOKEIDLIST
                 } else {
                     0
+                }
+                | if class.is_some() {
+                    windows::Win32::UI::Shell::SEE_MASK_CLASSNAME
+                } else {
+                    0
                 },
+            lpClass: class
+                .as_ref()
+                .map_or(PCWSTR::null(), |c| PCWSTR(c.as_ptr())),
             lpFile: if item.is_some() {
                 PCWSTR::null()
             } else {
@@ -870,6 +882,9 @@ impl Shell for WinShell {
             // SAFETY: file is a NUL-terminated wide path, and the item an ID list, that live past
             // the call.
             unsafe { SHAddToRecentDocs(kind as u32, Some(what)) };
+        }
+        if class.is_some() {
+            log::info!("opened {} by its type", path.display());
         }
         // Freed before COM goes.
         drop(item);
@@ -2522,6 +2537,19 @@ mod tests {
         assert!(!s.contains('%'), "{s}");
         assert!(WinShell.expand_env("~").len() > 3);
     }
+}
+
+/// The file type (`.pdf`) to open a file of a share's previous version as
+/// (`\\nas\share\@GMT-...\plan.pdf`, #1125): Windows takes such a path for a folder and hands it
+/// to the folders' program (Fylix, when it opens folders), which can't list it, so its type's
+/// program is named instead. `None` for any other file.
+fn previous_version_class(path: &Path) -> Option<Vec<u16>> {
+    if !fylix_core::index::in_previous_version(path) {
+        return None;
+    }
+    let mut dotted = std::ffi::OsString::from(".");
+    dotted.push(path.extension()?);
+    Some(wide(&dotted))
 }
 
 /// Whether a file Fylix just opened goes into the Shell's recent documents: not folders and not
