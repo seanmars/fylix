@@ -3,5 +3,7 @@
 # limit for the shipped exe is checked in release.yml. Raise both together, in the pull request
 # that adds the weight, with a reason in the commit message.
 # Set from this build as CI makes it: 0.9.2 is 50,441,728 bytes, 0.10 52,287,488, 0.10.3
-# 53,026,304, 0.11 55,000,064, and Fylix 0.1.0 with russh-sftp 4 55,515,136.
-56000000
+# 53,026,304, 0.11 55,000,064, and Fylix 0.1.0 with russh-sftp 4 55,515,136. The fixes ported
+# from Arke 0.12 to 0.13.2, with the features they need (pause and resume, Windows thumbnail
+# handlers, raw and EXIF, RAR5 checks), bring it to 57,203,200.
+57500000
