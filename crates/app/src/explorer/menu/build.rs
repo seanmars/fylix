@@ -431,10 +431,10 @@ impl Explorer {
 
     /// "Sort by › Then by": the Sort flyout's second key choices, None first; its directions only
     /// while there is a second key.
-    fn then_submenu(sort: fylix_core::SortSpec) -> MenuEntry {
+    fn then_submenu(sort: fylix_core::SortSpec, columns: &[fylix_core::SortColumn]) -> MenuEntry {
         use MenuCommand as C;
         let second = sort.then[0];
-        let mut children: Vec<MenuEntry> = crate::explorer::sortopts::then_columns(sort)
+        let mut children: Vec<MenuEntry> = crate::explorer::sortopts::then_columns(sort, columns)
             .map(|column| {
                 let label = column.map_or_else(
                     || t!("settings.then_by_none"),
@@ -486,8 +486,10 @@ impl Explorer {
     fn sort_submenu(&self) -> MenuEntry {
         use MenuCommand as C;
         let sort = self.sort;
-        let mut children: Vec<MenuEntry> = crate::explorer::sortopts::SORT_COLUMNS
-            .into_iter()
+        let offered = self.sort_columns();
+        let mut children: Vec<MenuEntry> = offered
+            .iter()
+            .copied()
             .map(|column| {
                 checked_item(
                     crate::explorer::sortopts::column_label(column),
@@ -512,7 +514,7 @@ impl Explorer {
                 !sort.ascending,
             ),
             MenuEntry::Separator,
-            Self::then_submenu(sort),
+            Self::then_submenu(sort, &offered),
         ]);
         let label = t!("settings.sort_by");
         let access = own_access("sort_by", &label, None);

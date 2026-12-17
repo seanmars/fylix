@@ -92,24 +92,30 @@ const fn column_key(column: SortColumn) -> &'static str {
 
 /// The flyout's choices in order: the columns and the directions, then the second key's (its
 /// directions only while there is one).
-pub(super) fn sort_choices(sort: SortSpec) -> Vec<Choice> {
-    let mut choices: Vec<Choice> = SORT_COLUMNS
-        .into_iter()
+/// `columns` are the ones the folder offers ([`Explorer::sort_columns`]).
+pub(super) fn sort_choices(sort: SortSpec, columns: &[SortColumn]) -> Vec<Choice> {
+    let mut choices: Vec<Choice> = columns
+        .iter()
+        .copied()
         .map(Choice::SortBy)
         .chain([Choice::SortOrder(true), Choice::SortOrder(false)])
         .collect();
-    choices.extend(then_columns(sort).map(Choice::ThenBy));
+    choices.extend(then_columns(sort, columns).map(Choice::ThenBy));
     if sort.then[0].is_some() {
         choices.extend([Choice::ThenOrder(true), Choice::ThenOrder(false)]);
     }
     choices
 }
 
-/// The "Then by" choices: none, then every column but the primary one.
-pub(super) fn then_columns(sort: SortSpec) -> impl Iterator<Item = Option<SortColumn>> {
+/// The "Then by" choices: none, then every column of `columns` but the primary one.
+pub(super) fn then_columns(
+    sort: SortSpec,
+    columns: &[SortColumn],
+) -> impl Iterator<Item = Option<SortColumn>> + use<'_> {
     std::iter::once(None).chain(
-        SORT_COLUMNS
-            .into_iter()
+        columns
+            .iter()
+            .copied()
             .filter(move |c| *c != sort.column)
             .map(Some),
     )
@@ -138,11 +144,26 @@ impl SortOptions {
 }
 
 impl Explorer {
+    /// The columns this folder can be sorted by, in the order of [`SORT_COLUMNS`]. A server lists
+    /// no created time, so there it is left out of the flyout, the menus and the headers.
+    pub(super) fn sort_columns(&self) -> Vec<SortColumn> {
+        SORT_COLUMNS
+            .into_iter()
+            .filter(|column| self.sort_offered(*column))
+            .collect()
+    }
+
+    /// Whether the folder can be sorted by `column` (see [`Self::sort_columns`]).
+    pub(super) fn sort_offered(&self, column: SortColumn) -> bool {
+        !(self.on_remote() && column == SortColumn::Created)
+    }
+
     /// Opens or closes the flyout from the keyboard or a screen reader: open, it takes the focus
     /// on the column sorted by.
     fn toggle_sort_options_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_sort_options(cx);
-        let at = SORT_COLUMNS
+        let at = self
+            .sort_columns()
             .iter()
             .position(|c| *c == self.sort.column)
             .unwrap_or(0);
@@ -310,11 +331,13 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let sort = self.sort;
-        let choices = sort_choices(sort);
+        let offered = self.sort_columns();
+        let choices = sort_choices(sort, &offered);
         let mark =
             |choice: Choice| self.flyout_mark(choices.iter().position(|c| *c == choice), window);
-        let columns: Vec<AnyElement> = SORT_COLUMNS
-            .into_iter()
+        let columns: Vec<AnyElement> = offered
+            .iter()
+            .copied()
             .map(|column| {
                 choice_row(
                     ("sort-by", column as usize).into(),
@@ -379,7 +402,8 @@ impl Explorer {
         let mark =
             |choice: Choice| self.flyout_mark(choices.iter().position(|c| *c == choice), window);
         let second = self.sort.then[0];
-        let columns = then_columns(self.sort).map(|column| {
+        let offered = self.sort_columns();
+        let columns = then_columns(self.sort, &offered).map(|column| {
             let (ix, key, label) = column.map_or_else(
                 || (0, "none", t!("settings.then_by_none")),
                 |c| (c as usize + 1, column_key(c), column_label(c)),

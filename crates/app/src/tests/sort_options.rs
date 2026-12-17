@@ -326,3 +326,24 @@ fn the_sort_flyout_sets_the_second_key(cx: &mut TestAppContext) {
     pick(&view, cx, MenuCommand::ThenBy(None));
     assert_eq!(keys(&view, cx).len(), 1);
 }
+
+/// A server lists no created time: a folder on one offers no sort by it, neither in the flyout
+/// nor in the "Then by" choices (a local folder does: `the_sort_flyout_sorts_the_list`).
+#[gpui::test]
+fn a_server_folder_offers_no_created_sort(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("sftp://u@nas/docs", vec![file("a.txt", 5)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), "sftp://u@nas/docs");
+    wait_until(cx, &view, "load", loaded("sftp://u@nas/docs"));
+    assert!(view.update(cx, |v, _| v.on_remote()));
+    click(cx, "sort-options");
+    assert!(is_open(&view, cx));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    for id in ["sort-by-modified", "then-by-modified"] {
+        assert!(cx.debug_bounds(id).is_some(), "{id} in the flyout");
+    }
+    for id in ["sort-by-created", "then-by-created"] {
+        assert!(cx.debug_bounds(id).is_none(), "{id} not on a server");
+    }
+}
