@@ -678,9 +678,40 @@ pub(crate) fn clean_up_old() -> Option<PathBuf> {
         let _ = std::fs::remove_file(old_path(&me));
     }
     let current = Version::parse(build_info::VERSION)?;
-    let pending = keep_pending(&updates_dir()?, &current, &asset_suffix())?;
+    let (dir, suffix) = (updates_dir()?, asset_suffix());
+    *FAILED_SETUPS.lock() = failed_setups(&dir, &current, &suffix);
+    let pending = keep_pending(&dir, &current, &suffix)?;
     // Waits for a restart only if it is still what was downloaded.
     check_download(&pending).ok().map(|_| pending)
+}
+
+/// The versions newer than this one whose installer failed here, as found at startup.
+static FAILED_SETUPS: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+
+/// Whether the installer of `version` failed before this Fylix started.
+pub(crate) fn setup_failed_on(version: &str) -> bool {
+    FAILED_SETUPS.lock().iter().any(|v| v == version)
+}
+
+/// The version a mark in the updates folder says the installer failed on: the download's name and
+/// `.failed` (`installer/fylix.iss`, `AfterFailure`).
+fn failed_number<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
+    downloaded_number(name.strip_suffix(".failed")?, suffix)
+}
+
+/// The versions newer than `current` with such a mark in `dir`.
+fn failed_setups(dir: &Path, current: &Version, suffix: &str) -> Vec<String> {
+    let versions: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some(failed_number(e.file_name().to_str()?, suffix)?.to_owned()))
+        .filter(|n| Version::parse(n).is_some_and(|v| v > *current))
+        .collect();
+    for version in &versions {
+        log::warn!("update: the installer of {version} failed, see setup-failed.log");
+    }
+    versions
 }
 
 /// The asset name suffix this copy updates from: the installer's when the installer put it here.
@@ -712,7 +743,7 @@ pub(crate) fn downloaded_number<'a>(name: &'a str, suffix: &str) -> Option<&'a s
 }
 
 /// [`clean_up_old`] in `dir`: keeps the newest finished download newer than `current` and its
-/// partial download, and deletes the rest.
+/// partial download, and the marks of newer versions that failed; deletes the rest.
 fn keep_pending(dir: &Path, current: &Version, suffix: &str) -> Option<PathBuf> {
     let entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
@@ -738,7 +769,13 @@ fn keep_pending(dir: &Path, current: &Version, suffix: &str) -> Option<PathBuf> 
                 .and_then(|s| downloaded_version(&format!("{s}.exe"), suffix))
                 .is_some_and(|v| v > *current);
         let kept_signature = newest.as_ref().is_some_and(|n| *path == signature_path(n));
-        if newest.as_ref() != Some(path) && !partial_newer && !kept_signature {
+        let failed_newer = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| failed_number(n, suffix))
+            .and_then(Version::parse)
+            .is_some_and(|v| v > *current);
+        if newest.as_ref() != Some(path) && !partial_newer && !kept_signature && !failed_newer {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -1734,9 +1771,13 @@ mod tests {
             "fylix-0.7.0.part",
             "fylix-0.2.0.part",
             "fylix-0.6.0-setup.exe",
+            // The installer failed on these (a mark is only for a version still to come).
+            "fylix-0.6.0.exe.failed",
+            "fylix-0.3.0.exe.failed",
         ] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
+        assert_eq!(failed_setups(&dir, &v("0.4.0"), ""), ["0.6.0"]);
         let kept = keep_pending(&dir, &v("0.4.0"), "");
         assert_eq!(kept, Some(dir.join("fylix-0.6.0.exe")));
         let mut left: Vec<String> = std::fs::read_dir(&dir)
@@ -1748,6 +1789,7 @@ mod tests {
             left,
             [
                 "fylix-0.6.0.exe",
+                "fylix-0.6.0.exe.failed",
                 "fylix-0.6.0.exe.minisig",
                 "fylix-0.7.0.part"
             ]
