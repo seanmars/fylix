@@ -1161,7 +1161,7 @@ impl Explorer {
         // The keyboard position, while the panel has focus and no menu is open.
         let cursor = (keyboard && self.panel.menu.is_none()).then(|| self.panel_at(&rows));
         let keys = Self::scope_keys(cx);
-        let mut shortcuts = keys.clone().into_iter();
+        let mut shortcuts = keys.into_iter();
         let segments = Scope::ALL.map(|scope| {
             Self::scope_segment(
                 scope,

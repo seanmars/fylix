@@ -250,6 +250,10 @@ fn host_reply(id: u64, result: Result<Reply, crate::shell::PlatformError>) -> Ho
 
 /// Serves requests until input ends, then returns: right away if no command ran here,
 /// else once this process has had no visible window for `linger`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one short arm for each request the host serves"
+)]
 fn serve<R, W>(input: R, output: W, warm: bool, linger: Duration)
 where
     R: BufRead + Send + 'static,
