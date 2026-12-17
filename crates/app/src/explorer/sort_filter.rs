@@ -72,14 +72,15 @@ impl Explorer {
     }
 
     /// The order the list is kept in: the chosen sort, plus the date sections while the list is
-    /// grouped by a date with folders kept apart, so folders go into their date's section (#286).
+    /// grouped by a date with folders kept apart, so folders go into their date's section (#286),
+    /// or grouped by name, so a Chinese name sits in the section of its pinyin initial.
     pub(crate) fn list_sort(&self) -> SortSpec {
         let grouped = self.display.group_rows && self.view_mode != ViewMode::Columns;
         let spec = SortSpec {
             sections: grouped.then(|| groups::day_buckets(self.services.shell.as_ref())),
             ..self.sort
         };
-        if spec.date_sections().is_some() {
+        if spec.date_sections().is_some() || spec.name_sections() {
             spec
         } else {
             self.sort

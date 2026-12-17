@@ -73,7 +73,9 @@ pub struct SortSpec {
     pub then: [Option<SortKey>; MAX_SORT_KEYS - 1],
     /// The list is grouped by its date column (#286): with folders kept apart, they still go into
     /// the section of their date, as in File Explorer, so the sections come first and the folder
-    /// block applies within each. `None` when not grouping by a date.
+    /// block applies within each. Grouped by name, the letter sections come first within the
+    /// files, since the name order doesn't put a Chinese name beside the Latin names of its
+    /// letter. `None` when not grouping.
     pub sections: Option<DayBuckets>,
 }
 
@@ -191,6 +193,13 @@ impl SortSpec {
             self.folders_apart()
                 && matches!(self.column, SortColumn::Modified | SortColumn::Created)
         })
+    }
+
+    /// Whether the list is grouped by name, its primary column: the letter sections
+    /// ([`name_bucket`]) then order it before the names do.
+    #[must_use]
+    pub const fn name_sections(&self) -> bool {
+        self.sections.is_some() && matches_column(self.column, SortColumn::Name)
     }
 
     /// All keys in order, the primary first.
@@ -399,6 +408,12 @@ impl SortSpec {
                 _ => {}
             }
         }
+        if self.name_sections() && !(self.folders_apart() && a.is_dir_like()) {
+            let ord = name_bucket(&a.name).cmp(&name_bucket(&b.name));
+            if ord != Ordering::Equal {
+                return if self.ascending { ord } else { ord.reverse() };
+            }
+        }
         let ord = column_cmp(self.column, a, b, (size_a, size_b), types);
         if ord != Ordering::Equal {
             return if self.ascending { ord } else { ord.reverse() };
@@ -509,6 +524,40 @@ impl SortSpec {
         let types = TypeKeys::for_entries(self, entries);
         sized.sort_unstable_by(|a, b| self.compare_sized(a.1, b.1, a.0, b.0, &types));
         sized.into_iter().map(|(_, e)| e.clone()).collect()
+    }
+}
+
+/// The section a name falls in when grouped by name: 0 for a digit, 1 to 26 for the letters A to
+/// Z (either case), 27 for anything else. The app names them. Full-width digits and letters count
+/// as theirs, and a Chinese name goes by its first character's pinyin initial, the letter its
+/// initials search for (报告 under B): without, every Chinese name fell in "Other".
+#[must_use]
+pub fn name_bucket(name: &str) -> u8 {
+    const OTHER: u8 = 27;
+    let Some(first) = name.chars().next() else {
+        return OTHER;
+    };
+    // Full-width (U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A) as their ASCII forms.
+    let c = match u32::from(first) {
+        cp @ (0xFF10..=0xFF19 | 0xFF21..=0xFF3A | 0xFF41..=0xFF5A) => {
+            char::from_u32(cp - 0xFEE0).unwrap_or(first)
+        }
+        _ => first,
+    };
+    let letter = if c.is_ascii() {
+        c
+    } else {
+        match crate::pinyin::initial(c) {
+            Some(initial) => initial,
+            None => return OTHER,
+        }
+    };
+    if letter.is_ascii_digit() {
+        0
+    } else if letter.is_ascii_alphabetic() {
+        u8::try_from(letter.to_ascii_uppercase()).map_or(OTHER, |b| b - b'A' + 1)
+    } else {
+        OTHER
     }
 }
 
@@ -1226,6 +1275,79 @@ mod tests {
         let b = Entry::new("b", EntryKind::File, 1, None, 0);
         let spec = SortSpec::by(SortColumn::Name, false, false);
         assert_eq!(spec.compare(&a, &b), Ordering::Greater);
+    }
+
+    #[test]
+    fn names_fall_into_letter_buckets() {
+        assert_eq!(name_bucket("7up"), 0);
+        assert_eq!(name_bucket("apple"), 1);
+        assert_eq!(name_bucket("Zebra"), 26);
+        assert_eq!(name_bucket("報告"), 2);
+        assert_eq!(name_bucket("报告.docx"), 2);
+        assert_eq!(name_bucket("中文"), 26);
+        assert_eq!(name_bucket("Ａ計畫"), 1);
+        assert_eq!(name_bucket("１月"), 0);
+        assert_eq!(name_bucket("ファイル"), 27);
+        assert_eq!(name_bucket("Ébauche"), 27);
+        assert_eq!(name_bucket("_notes"), 27);
+        assert_eq!(name_bucket(""), 27);
+    }
+
+    /// Grouped by name, the files come by letter section first, so a Chinese name sits with the
+    /// Latin names of its pinyin initial. Folders keep their own block in plain name order.
+    #[test]
+    fn name_sections_order_files_by_letter_bucket() {
+        let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+        let entries = vec![
+            file("zebra.txt"),
+            file("報表.xlsx"),
+            file("_notes.txt"),
+            file("apple.txt"),
+            file("中文.md"),
+            file("banana.txt"),
+            Entry::new("專案", EntryKind::Dir, 0, None, 0),
+            Entry::new("archive", EntryKind::Dir, 0, None, 0),
+        ];
+        let grouped = SortSpec {
+            sections: Some(DayBuckets { day: 0, offset: 0 }),
+            ..SortSpec::default()
+        };
+        assert!(grouped.name_sections());
+        assert!(!SortSpec::default().name_sections());
+        let buckets = |spec: SortSpec| {
+            let mut v = entries.clone();
+            spec.sort(&mut v);
+            v.iter()
+                .filter(|e| !e.is_dir_like())
+                .map(|e| name_bucket(&e.name))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(buckets(grouped), [1, 2, 2, 26, 26, 27]);
+        let down = SortSpec {
+            ascending: false,
+            ..grouped
+        };
+        assert_eq!(buckets(down), [27, 26, 26, 2, 2, 1]);
+        for spec in [grouped, down] {
+            let mut sorted = entries.clone();
+            spec.sort(&mut sorted);
+            let mut compared = entries.clone();
+            compared.sort_by(|a, b| spec.compare(a, b));
+            assert_eq!(names(&sorted), names(&compared), "{spec:?}");
+            let plain = SortSpec {
+                sections: None,
+                ..spec
+            };
+            let dirs = |spec: SortSpec| {
+                let mut v = entries.clone();
+                spec.sort(&mut v);
+                v.into_iter()
+                    .filter(Entry::is_dir_like)
+                    .map(|e| e.name.to_string())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(dirs(spec), dirs(plain), "{spec:?}");
+        }
     }
 
     fn names(v: &[Entry]) -> Vec<&str> {

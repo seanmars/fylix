@@ -346,11 +346,12 @@ fn size_group(entry: &Entry) -> String {
     t!(key).into_owned()
 }
 
-/// Name section: first ASCII letter, with one section for digits and one for everything else.
+/// Name section: first letter (a Chinese name's pinyin initial), with one section for digits and
+/// one for everything else.
 fn name_group(entry: &Entry) -> String {
-    match entry.name.chars().next() {
-        Some(c) if c.is_ascii_alphabetic() => c.to_ascii_uppercase().to_string(),
-        Some(c) if c.is_ascii_digit() => "0–9".into(),
+    match fylix_core::sort::name_bucket(&entry.name) {
+        0 => "0–9".into(),
+        letter @ 1..=26 => char::from(b'A' + letter - 1).to_string(),
         _ => t!("group.other").into_owned(),
     }
 }
@@ -999,8 +1000,10 @@ mod tests {
             Entry::new("apple.txt", EntryKind::File, 1, None, 0),
             Entry::new("avocado.txt", EntryKind::File, 1, None, 0),
             Entry::new("banana.txt", EntryKind::File, 1, None, 0),
-            // A non-ASCII first letter falls into "Other".
+            // A Chinese name by its pinyin initial: 報 is bao.
             Entry::new("報告.docx", EntryKind::File, 1, None, 0),
+            // A first letter of another script falls into "Other".
+            Entry::new("ファイル.txt", EntryKind::File, 1, None, 0),
         ];
         let (rows, row_of) = build(
             &entries,
@@ -1022,7 +1025,7 @@ mod tests {
             [
                 (fylix_core::format::type_label(&entries[0]), 1),
                 ("A".into(), 2),
-                ("B".into(), 1),
+                ("B".into(), 2),
                 (t!("group.other").into_owned(), 1)
             ]
         );
