@@ -696,6 +696,11 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "explorer/columns.rs NEXT_LISTING",
         "id counter; never drawn",
     ),
+    (
+        "explorer/copying.rs NEWEST",
+        "which copy is on the clipboard, so a later one isn't overwritten; never drawn",
+    ),
+    ("explorer/copying.rs NEXT", "id counter; never drawn"),
     ("explorer/dnd.rs DRAG_ID", "id counter; never drawn"),
     ("explorer/dnd/hold.rs NEXT", "id counter; never drawn"),
     ("explorer/menu/archive.rs NEXT", "id counter; never drawn"),
@@ -1078,6 +1083,11 @@ fn shared_state_is_listed() {
 /// GPUI globals no view follows, each with why: not drawn, or drawn only when the window is
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
+    (
+        "explorer/copying.rs Copying",
+        "copies on their way to the clipboard and the pastes waiting for them; nothing draws \
+         from it",
+    ),
     (
         "finish_first.rs Waiting",
         "a quit waiting for file operations; nothing draws from it",
