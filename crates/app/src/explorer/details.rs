@@ -671,7 +671,7 @@ impl Explorer {
     /// Indexes of the list rows (group headers included) that are on screen in the list
     /// scrolled by `handle`.
     fn rows_on_screen(&self, handle: &gpui::UniformListScrollHandle) -> std::ops::Range<usize> {
-        let row = self.row_height();
+        let row = self.laid_out_row_height();
         let top = -handle.0.borrow().base_handle.offset().y;
         let height = self.list_bounds.get().size.height;
         // Row counts on screen, never negative.

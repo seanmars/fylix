@@ -97,10 +97,10 @@ pub(crate) struct Measured {
     /// Space left of the grid's first column: half of what the columns leave over, so the grid
     /// sits centered in the list (#854). Drawing, the marquee and tests all read this one value.
     pub(crate) grid_left: Pixels,
-    /// How many items the icon grid's list was given on its last render (rows or slots, plus the
-    /// tail). The marquee divides the list's laid-out height by it to get the pitch the list
-    /// really draws at (#1270).
-    pub(crate) grid_items: usize,
+    /// How many items the list shown was given on its last render (rows, or the icon grid's rows
+    /// or slots, plus the tail). Its laid-out height over it is the pitch it really draws at
+    /// (`laid_out_item_height`, #1270, #1449).
+    pub(crate) laid_items: usize,
 }
 
 impl Measured {
@@ -119,7 +119,7 @@ impl Measured {
             ui_scale: 1.,
             grid_cols: 1,
             grid_left: theme::s_8(),
-            grid_items: 0,
+            laid_items: 0,
         }
     }
 }
