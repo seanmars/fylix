@@ -10656,6 +10656,14 @@ report.include_log:
   es: Incluir el registro reciente
   pt-BR: Incluir o log recente
   ja: 最近のログを含める
+report.paste_hint:
+  en: "The GitHub form gets only the most useful log lines. The complete report is on the clipboard: press Ctrl+V in the form's Log box to replace them. If it is too long, drag the saved file in."
+  zh-TW: "GitHub 表單只會填入最有用的記錄。完整內容在剪貼簿裡：在表單的 Log 欄按 Ctrl+V 取代；太長的話，把存好的檔案拖進去。"
+  zh-CN: "GitHub 表单里只会填入最有用的日志。完整内容在剪贴板里：在表单的 Log 框按 Ctrl+V 替换；太长的话，把保存的文件拖进去。"
+  de: "Das GitHub-Formular erhält nur die nützlichsten Protokollzeilen. Der vollständige Bericht liegt in der Zwischenablage: Drücken Sie Strg+V im Feld „Log“, um sie zu ersetzen. Ist er zu lang, ziehen Sie die gespeicherte Datei hinein."
+  es: "El formulario de GitHub recibe solo las líneas de registro más útiles. El informe completo está en el portapapeles: pulse Ctrl+V en el cuadro Log para sustituirlas. Si es demasiado largo, arrastre el archivo guardado."
+  pt-BR: "O formulário do GitHub recebe apenas as linhas de log mais úteis. O relatório completo está na área de transferência: pressione Ctrl+V na caixa Log para substituí-las. Se for longo demais, arraste o arquivo salvo para lá."
+  ja: "GitHub のフォームには、特に役立つログの行だけが入ります。完全なレポートはクリップボードにあります。フォームの Log 欄で Ctrl+V を押すと置き換えられます。長すぎる場合は、保存したファイルをドラッグしてください。"
 report.preview_loading:
   en: "Preparing the report…"
   zh-TW: "正在準備回報內容…"
