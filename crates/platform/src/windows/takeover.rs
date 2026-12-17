@@ -283,6 +283,8 @@ enum Stage {
     /// Fylix was asked to open it; waiting for the answer.
     Opening {
         reply: flume::Receiver<bool>,
+        /// The request's [`OpenRequest::explorer_kept`]: set when the wait is given up.
+        kept: Arc<AtomicBool>,
         since: Instant,
         shown: Duration,
         selected: usize,
@@ -292,6 +294,9 @@ enum Stage {
 struct Watch {
     windows: IShellWindows,
     seen: HashSet<isize>,
+    /// How many tabs the Explorer windows had at the last scan: more without a new window means a
+    /// tab opened in a window already open, which is never taken over, only logged (#1336).
+    tabs: usize,
     candidates: Vec<Candidate>,
     tx: flume::Sender<OpenRequest>,
     test_root: Option<PathBuf>,
@@ -331,6 +336,7 @@ fn run(tx: &flume::Sender<OpenRequest>, thread_id: &AtomicU32, stopped: &AtomicB
     let mut watch = Watch {
         windows: windows.clone(),
         seen: HashSet::new(),
+        tabs: 0,
         candidates: Vec::new(),
         tx: tx.clone(),
         test_root,
@@ -619,7 +625,9 @@ fn read_selection(browser: &IWebBrowser2) -> Vec<String> {
 impl Watch {
     /// Notes every Explorer window that already exists, so only later ones are taken over.
     fn seed(&mut self) {
-        for (hwnd, _) in self.list() {
+        let listed = self.list();
+        self.tabs = listed.len();
+        for (hwnd, _) in listed {
             self.seen.insert(hwnd);
         }
     }
@@ -673,7 +681,9 @@ impl Watch {
             .retain(|&h| unsafe { IsWindow(Some(HWND(h as *mut _))) }.as_bool());
         let now = Instant::now();
         let mut found = false;
-        for (hwnd, browser) in self.list() {
+        let listed = self.list();
+        let tabs = listed.len();
+        for (hwnd, browser) in listed {
             if self.seen.insert(hwnd) {
                 found = true;
                 log::info!("takeover: new Explorer window {hwnd:x}");
@@ -686,6 +696,13 @@ impl Watch {
                 });
             }
         }
+        if !found && tabs > self.tabs {
+            log::info!(
+                "takeover: {} new tab(s) in Explorer windows already open, left alone",
+                tabs - self.tabs
+            );
+        }
+        self.tabs = tabs;
         self.step();
         Ok(found)
     }
@@ -704,6 +721,11 @@ impl Watch {
         let hwnd = HWND(c.hwnd as *mut _);
         // SAFETY: IsWindow only inspects the handle.
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            // Only noted: a window that goes while hidden (File Explorer moved its folder into a
+            // window already open, say) is what tells such a case apart in a log (#1336).
+            if !matches!(c.stage, Stage::Looking) {
+                log::info!("takeover: window {:x} went away while hidden", c.hwnd);
+            }
             return true;
         }
         let now = Instant::now();
@@ -785,6 +807,7 @@ impl Watch {
                 };
                 let selected = select.len();
                 let (reply, answer) = flume::bounded(1);
+                let kept = Arc::new(AtomicBool::new(false));
                 // SAFETY: only reads the window's thread id.
                 let explorer_thread = unsafe { GetWindowThreadProcessId(hwnd, None) };
                 let request = OpenRequest {
@@ -794,6 +817,7 @@ impl Watch {
                     early: false,
                     unchecked: false,
                     reply,
+                    explorer_kept: Arc::clone(&kept),
                 };
                 if self.tx.send(request).is_err() {
                     // Fylix is shutting down.
@@ -803,6 +827,7 @@ impl Watch {
                 }
                 c.stage = Stage::Opening {
                     reply: answer,
+                    kept,
                     since: now,
                     shown: *hidden_after,
                     selected,
@@ -811,6 +836,7 @@ impl Watch {
             }
             Stage::Opening {
                 reply,
+                kept,
                 since,
                 shown,
                 selected,
@@ -839,6 +865,14 @@ impl Watch {
                 }
                 Err(flume::TryRecvError::Empty) => {
                     if now.duration_since(*since) > OPEN_TIMEOUT {
+                        // Before the window shows: Fylix, answering late, then leaves the folder to
+                        // it instead of showing it as well (#1336).
+                        kept.store(true, Ordering::SeqCst);
+                        log::warn!(
+                            "takeover: no answer from Fylix within {} ms, showing Explorer's \
+                             window again",
+                            OPEN_TIMEOUT.as_millis()
+                        );
                         // SAFETY: asynchronous post to a window handle.
                         let _ = unsafe { ShowWindowAsync(hwnd, SW_SHOWNA) };
                         return true;
@@ -1396,6 +1430,8 @@ impl Early {
             early: true,
             unchecked,
             reply,
+            // Never set: no window of File Explorer's waits for the answer.
+            explorer_kept: Arc::default(),
         };
         // Fylix shutting down drops the request; `poll` then sees no answer and gives the folder
         // back to File Explorer.
