@@ -1,0 +1,23 @@
+WM_MOUSELEAVE tells the app the pointer left the window, so a sidebar peeked open closes.
+
+diff --git a/src/events.rs b/src/events.rs
+index 2328e1ef84af5d41779566023c5c66e36f7da613..6242dd5201f7820510fff1dbeae18e3abb9a5e8d 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -463,6 +463,16 @@ impl WindowsWindowInner {
+                 .hovered_status_change
+                 .set(Some(callback));
+         }
++        // Tell the window too: Windows sends no move once the pointer is out, so what the pointer
++        // was resting on (a hover, a popup open for it) would stay as it was.
++        if let Some(mut func) = self.state.callbacks.input.take() {
++            let _ = func(PlatformInput::MouseExited(MouseExitEvent {
++                position: self.state.mouse_position.get(),
++                pressed_button: None,
++                modifiers: current_modifiers(),
++            }));
++            self.state.callbacks.input.set(Some(func));
++        }
+ 
+         Some(0)
+     }
