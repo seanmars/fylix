@@ -277,25 +277,7 @@ pub(crate) fn purge_bin(
     let (owners, mut failed): (Vec<usize>, Vec<ItemFailure>) = failed.into_iter().unzip();
     crate::windows::fileops::explain(&mut failed);
     for (failure, ix) in failed.iter_mut().zip(owners) {
-        // Denied where the user has no permission to delete (#1218): it stays "access denied",
-        // which an administrator can do something about.
-        let refused = failure.reason == fylix_core::failure::FailReason::AccessDenied
-            && access::lacks_permission(&fylix_core::path::verbatim(&failure.path));
-        log::info!(
-            "purge: {} failed: {:?}{}",
-            failure.path.display(),
-            failure.reason,
-            if refused {
-                ", refused by its permissions"
-            } else {
-                ""
-            }
-        );
-        failure.path = shown_path(&failure.path, &items[ix]);
-        // Still denied after waiting: something holds it for the moment, not a missing permission.
-        if !refused {
-            failure.reason = fylix_core::failure::in_recycle_bin(failure.reason);
-        }
+        settle_failure(failure, &items[ix]);
     }
     match (cancelled, partial) {
         (true, None) if failed.is_empty() => Ok(OpOutcome::Cancelled),
@@ -305,6 +287,30 @@ pub(crate) fn purge_bin(
         }),
         (false, _) if failed.is_empty() => Ok(OpOutcome::Done),
         (false, _) => Err(PlatformError::Items { failed }),
+    }
+}
+
+/// A bin item's failure as the page shows it: under the item's own path, and access denied that
+/// no permission explains taken as something still holding it ([`fylix_core::failure::in_recycle_bin`]).
+fn settle_failure(failure: &mut ItemFailure, item: &BinItem) {
+    // Denied where the user has no permission to delete (#1218): it stays "access denied",
+    // which an administrator can do something about.
+    let refused = failure.reason == fylix_core::failure::FailReason::AccessDenied
+        && access::lacks_permission(&fylix_core::path::verbatim(&failure.path));
+    log::info!(
+        "purge: {} failed: {:?}{}",
+        failure.path.display(),
+        failure.reason,
+        if refused {
+            ", refused by its permissions"
+        } else {
+            ""
+        }
+    );
+    failure.path = shown_path(&failure.path, item);
+    // Still denied after waiting: something holds it for the moment, not a missing permission.
+    if !refused {
+        failure.reason = fylix_core::failure::in_recycle_bin(failure.reason);
     }
 }
 
