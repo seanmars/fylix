@@ -16,7 +16,7 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::sidebar::{Sidebar, SidebarAction};
+use super::sidebar::{Sidebar, SidebarAction, place_icon};
 use super::{OpenPalette, ToggleSidebar, TooltipBelowExt as _, Workspace};
 use crate::place_names::display_name;
 
@@ -688,12 +688,14 @@ impl Sidebar {
             .read(cx)
             .settings
             .is_hidden(SidebarSection::Shelf);
-        let (pinned, recycle_pinned): (Vec<(PathBuf, String)>, bool) = {
+        let (pinned, recycle_pinned): (Vec<(PathBuf, String, Icon)>, bool) = {
             let settings = &SettingsStore::global(cx).read(cx).settings;
+            let places = self.places(cx);
             if settings.is_hidden(SidebarSection::Favorites) {
                 (Vec::new(), false)
             } else {
-                // A favorite's own name (#259) shows here too.
+                // A favorite's own name (#259) shows here too, and its place's icon: Downloads
+                // keeps its own, as in the list.
                 let named = settings
                     .pinned
                     .iter()
@@ -703,24 +705,57 @@ impl Sidebar {
                             .get(&crate::place_names::key(path))
                             .cloned()
                             .unwrap_or_else(|| display_name(path));
-                        (path.clone(), label)
+                        let icon = places
+                            .iter()
+                            .find(|p| p.path == *path)
+                            .map_or(Icon::Folder, |p| place_icon(p.kind));
+                        (path.clone(), label, icon)
                     })
                     .collect();
                 (named, settings.recycle_pinned)
             }
         };
+        // A folder's own icon (#274) here too, as on its tile.
+        let custom = self.favorite_icons(&pinned, theme::icon(), cx);
         let current = self.here(cx);
         let mut out = Vec::new();
-        for (ix, (path, label)) in pinned.into_iter().enumerate() {
+        for (ix, ((path, label, place), custom)) in pinned.into_iter().zip(custom).enumerate() {
             let here = current.as_deref() == Some(path.as_path());
-            out.push(self.rail_folder(
-                ("rail-pin", ix),
-                kind_icon(FileKind::Folder, theme::icon()),
-                &label,
-                path,
-                here,
-                cx,
-            ));
+            let (glyph, tag) = match custom {
+                Some(image) => (
+                    gpui::img(image)
+                        .size(theme::icon())
+                        .flex_none()
+                        .object_fit(gpui::ObjectFit::Contain)
+                        .into_any_element(),
+                    None,
+                ),
+                None if place == Icon::Folder => (
+                    kind_icon(FileKind::Folder, theme::icon()),
+                    Some(Icon::Folder),
+                ),
+                None => {
+                    let color = if here {
+                        theme::signal()
+                    } else {
+                        theme::text_muted()
+                    };
+                    (
+                        crate::assets::tinted(place, theme::icon(), color),
+                        Some(place),
+                    )
+                }
+            };
+            // Named by what it shows (`None`: the folder's own picture), for the tests.
+            let glyph = div()
+                .flex_none()
+                .debug_selector({
+                    let label = label.clone();
+                    move || format!("rail-pin-icon {label} {tag:?}")
+                })
+                .child(glyph)
+                .into_any_element();
+            out.push(self.rail_folder(("rail-pin", ix), glyph, &label, path, here, cx));
         }
         if recycle_pinned {
             let open = self.props.recycle_open;
