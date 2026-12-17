@@ -128,7 +128,7 @@ pub fn video_thumbnail(path: &Path, size: u32) -> Option<Thumbnail> {
     let factory: IShellItemImageFactory =
         unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) }.ok()?;
     let edge = i32::try_from(size).ok()?;
-    cache_first(|flags| {
+    cache_first(cached_side_wanted(path, size), |flags| {
         // SAFETY: factory is a valid interface; THUMBNAILONLY returns no icon in place of a
         // picture, and INCACHEONLY never runs a thumbnail provider.
         let bitmap = unsafe { factory.GetImage(SIZE { cx: edge, cy: edge }, flags) }.ok()?;
@@ -141,9 +141,33 @@ pub fn video_thumbnail(path: &Path, size: u32) -> Option<Thumbnail> {
 /// Asks `request` for a thumbnail already in Windows' thumbnail cache first (instant), and only
 /// on a miss for one Windows has to generate (seconds for a cold 8K video). The cached picture
 /// may be another size than the one asked for; callers fit it.
-fn cache_first(mut request: impl FnMut(SIIGBF) -> Option<Thumbnail>) -> Option<Thumbnail> {
+///
+/// With a cached picture whose long side is under `min_side`, Windows is asked to make a larger one
+/// (see [`cached_side_wanted`]); the cached one is taken if it can't. 0 takes whatever is cached.
+fn cache_first(
+    min_side: u32,
+    mut request: impl FnMut(SIIGBF) -> Option<Thumbnail>,
+) -> Option<Thumbnail> {
     let generate = SIIGBF_THUMBNAILONLY | SIIGBF_RESIZETOFIT;
-    request(generate | SIIGBF_INCACHEONLY).or_else(|| request(generate))
+    let cached = request(generate | SIIGBF_INCACHEONLY);
+    if let Some(cached) = &cached
+        && cached.width.max(cached.height) >= min_side
+    {
+        return Some(cached.clone());
+    }
+    request(generate).or(cached)
+}
+
+/// The smallest cached picture taken for `path` asked at `size`: three quarters of it. Windows gives
+/// the one it has at any size asked for, so a file first seen at small icons stayed at 96 px, drawn
+/// blurry at large ones (#1377) and small in a preview (#1392). Any for a video, whose frame can
+/// take seconds to make.
+fn cached_side_wanted(path: &Path, size: u32) -> u32 {
+    let video = path.extension().is_some_and(|ext| {
+        let ext = ext.to_string_lossy().to_lowercase();
+        fylix_core::filetype::kind_for_extension(&ext) == fylix_core::filetype::FileKind::Video
+    });
+    if video { 0 } else { size / 4 * 3 }
 }
 
 /// Reads an HBITMAP as straight-alpha RGBA.
@@ -324,7 +348,7 @@ mod tests {
     #[test]
     fn a_cached_thumbnail_is_used_without_generating() {
         let mut asked = Vec::new();
-        let got = cache_first(|flags| {
+        let got = cache_first(0, |flags| {
             asked.push(flags);
             Some(picture())
         });
@@ -333,10 +357,56 @@ mod tests {
         assert_eq!(asked[0] & SIIGBF_INCACHEONLY, SIIGBF_INCACHEONLY);
     }
 
+    /// A preview asking for a large picture isn't given the small one a list cached (#1392),
+    /// while a list's own size takes what is cached.
+    #[test]
+    fn a_cached_picture_too_small_for_a_preview_is_made_again() {
+        let sized = |side: u32| Thumbnail {
+            width: side,
+            height: side * 3 / 4,
+            rgba: Vec::new(),
+        };
+        let cached = |flags: SIIGBF| flags.0 & SIIGBF_INCACHEONLY.0 != 0;
+        let photo = Path::new(r"C:\a\IMG_1.HEIC");
+        let wanted = cached_side_wanted(photo, 1600);
+        let mut asked = 0;
+        let got = cache_first(wanted, |flags| {
+            asked += 1;
+            Some(sized(if cached(flags) { 256 } else { 1600 }))
+        });
+        assert_eq!(got.map(|t| t.width), Some(1600));
+        assert_eq!(asked, 2, "the cache, then the provider");
+        let big = cache_first(wanted, |_| Some(sized(1280)));
+        assert_eq!(big.map(|t| t.width), Some(1280), "a large cached one stays");
+        let only = cache_first(wanted, |flags| cached(flags).then(|| sized(256)));
+        assert_eq!(only.map(|t| t.width), Some(256), "better than none");
+
+        // A list's, enlarged after small icons had Windows cache a small one (#1377).
+        let drawing = Path::new(r"C:\a\logo.eps");
+        let wanted = cached_side_wanted(drawing, 512);
+        let larger = cache_first(wanted, |flags| {
+            Some(sized(if cached(flags) { 96 } else { 512 }))
+        });
+        assert_eq!(larger.map(|t| t.width), Some(512));
+        assert_eq!(
+            cache_first(cached_side_wanted(drawing, 96), |flags| {
+                assert!(cached(flags), "what is cached is large enough");
+                Some(sized(96))
+            })
+            .map(|t| t.width),
+            Some(96)
+        );
+        assert_eq!(
+            cached_side_wanted(Path::new(r"C:\a\clip.mp4"), 1600),
+            0,
+            "a video's frame is slow to make"
+        );
+    }
+
     #[test]
     fn a_cache_miss_falls_back_to_generating() {
         let mut asked = Vec::new();
-        let got = cache_first(|flags| {
+        let got = cache_first(0, |flags| {
             asked.push(flags);
             (flags.0 & SIIGBF_INCACHEONLY.0 == 0).then(picture)
         });
@@ -351,7 +421,7 @@ mod tests {
     fn no_thumbnail_anywhere_gives_none() {
         let mut calls = 0;
         assert!(
-            cache_first(|_| {
+            cache_first(0, |_| {
                 calls += 1;
                 None
             })
