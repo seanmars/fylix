@@ -52,6 +52,8 @@ use crate::shell::WindowRef;
 use crate::shell::{Access, ItemFailure, OpOutcome, OpProgress, RecycledItem, Shell, ShellError};
 use crate::theme::{self, UiFont as _};
 
+mod admin;
+
 /// Permanent delete's name in the operation center and its toast (locale key)
 const PURGE_VERB: &str = "op.delete_permanently";
 
@@ -269,6 +271,9 @@ pub(crate) struct RecycleBin {
     failure: Option<SharedString>,
     /// The keyboard's way to the error message (#795).
     failure_keys: FailureKeys,
+    /// Items a permanent delete was refused for lack of permission, asking to go on as
+    /// administrator (#1218).
+    admin: Option<admin::AdminAsk>,
     /// Listing request counter; what an older listing still sends is dropped
     serial: u32,
     /// The search box in the page's title row, and the filter it drives (#559).
@@ -436,6 +441,7 @@ impl RecycleBin {
                 close: cx.focus_handle(),
                 take: false,
             },
+            admin: None,
             serial: 0,
             search,
             filter: ItemFilter::default(),
@@ -1087,6 +1093,10 @@ impl RecycleBin {
         }
         self.notice = None;
         self.failure = None;
+        self.admin = None;
+        // A permanent delete refused for lack of permission asks to go on as administrator
+        // (#1218).
+        let asked = (job == Job::Purge).then(|| items.clone());
         let shell = Arc::clone(&self.shell);
         let owner = self.owner;
         let count = items.len();
@@ -1124,6 +1134,12 @@ impl RecycleBin {
             let tally = match &result {
                 Ok(Err(ShellError::Items { failed })) if job == Job::Purge => {
                     Some(purge_tally(&roots, failed))
+                }
+                _ => None,
+            };
+            let refused = match (&result, &asked) {
+                (Ok(Err(ShellError::Items { failed })), Some(asked)) => {
+                    Some((admin::refused(asked, failed), admin::only_refused(failed)))
                 }
                 _ => None,
             };
@@ -1184,6 +1200,9 @@ impl RecycleBin {
                     };
                     t!("ops.failed", op = op, error = why).into_owned().into()
                 });
+                if let Some((refused, only)) = refused {
+                    this.ask_admin(refused, only);
+                }
                 this.selected.clear();
                 this.cursor = None;
                 this.reload(cx);
@@ -1388,6 +1407,7 @@ impl RecycleBin {
         } else {
             crate::op_center::ToastDelays::track(cx, "purge", false);
         }
+        toasts.extend(self.admin_card(cx));
         if let Some(failure) = &self.failure {
             toasts.push(
                 div()
@@ -1666,13 +1686,9 @@ impl RecycleBin {
                     )
                     .when(wide, |d| {
                         d.child(
-                            div()
-                                .w(theme::col_location())
-                                .flex_none()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                // Elide the start of long paths; the last folder is what matters.
-                                .text_ellipsis_start()
+                            // A long path loses its middle, as search results' Location does
+                            // (#625): the drive stays, and so does the folder it was in (#1218).
+                            crate::explorer::location_box(theme::col_location())
                                 .text_color(theme::text_muted())
                                 .child(SharedString::from(item.from.display().to_string())),
                         )

@@ -125,7 +125,6 @@ pub(crate) use ops::{
 pub(crate) use ops::{changes_share_list, typing_problem};
 pub(crate) use view::buttons::{caption_buttons, ghost_button, ghost_button_signal};
 pub(crate) use view::cells::date_cell;
-#[cfg(test)]
 pub(crate) use view::cells::location_box;
 pub(crate) use view::cells::shown_file_name;
 pub(crate) use view::cells::{git_folder_icon, kind_icon};
