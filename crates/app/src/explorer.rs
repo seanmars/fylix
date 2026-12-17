@@ -629,6 +629,8 @@ pub(crate) struct PaneInfo {
     /// Dual pane: the sync and compare toggles go in this pane's context bar. They act on the
     /// pair, so a split tab draws them once (the rightmost pane), not once per side.
     pub(crate) pair_toggles: bool,
+    /// Dual pane: synchronized browsing can be turned on (a pinned tab has none).
+    pub(crate) syncable: bool,
 }
 
 impl Default for PaneInfo {
@@ -644,6 +646,7 @@ impl Default for PaneInfo {
             synced: false,
             comparing: false,
             pair_toggles: false,
+            syncable: false,
         }
     }
 }
