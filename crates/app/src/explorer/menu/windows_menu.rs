@@ -416,7 +416,56 @@ fn without_duplicates(shell: Vec<ShellMenuEntry>, ours: &[MenuEntry]) -> Vec<She
             _ => true,
         })
         .collect();
-    crate::shell::tidy_separators(kept)
+    crate::shell::tidy_separators(merge_twin_submenus(kept))
+}
+
+/// A submenu's lowercased name and the names of its rows (lines aside), or `None` for any other
+/// entry. No rows means they are not read yet (the extension fills them when it opens).
+fn submenu_signature(entry: &ShellMenuEntry) -> Option<(String, Vec<String>)> {
+    let ShellMenuEntry::Submenu {
+        label, children, ..
+    } = entry
+    else {
+        return None;
+    };
+    let rows = children
+        .iter()
+        .filter_map(|child| match child {
+            ShellMenuEntry::Item { label, .. } | ShellMenuEntry::Submenu { label, .. } => {
+                Some(label.trim().to_lowercase())
+            }
+            ShellMenuEntry::Separator => None,
+        })
+        .collect();
+    Some((label.trim().to_lowercase(), rows))
+}
+
+/// Keeps one of two top-level submenus that have the same name and the same rows: a program that
+/// registers its extension under more than one file class (or both ways) is listed once for each
+/// by Windows' menu. A submenu not read yet could be either one, so it counts as the same as one
+/// of its name, and the read one is kept. Pins are by name, so they find the one left.
+fn merge_twin_submenus(entries: Vec<ShellMenuEntry>) -> Vec<ShellMenuEntry> {
+    let mut out: Vec<ShellMenuEntry> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Some((label, rows)) = submenu_signature(&entry) else {
+            out.push(entry);
+            continue;
+        };
+        let twin = out.iter().position(|kept| {
+            submenu_signature(kept)
+                .is_some_and(|(l, r)| l == label && (r == rows || r.is_empty() || rows.is_empty()))
+        });
+        match twin {
+            None => out.push(entry),
+            Some(at) => {
+                let kept_unread = submenu_signature(&out[at]).is_some_and(|(_, r)| r.is_empty());
+                if kept_unread && !rows.is_empty() {
+                    out[at] = entry;
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -433,6 +482,17 @@ mod duplicate_tests {
             checked: false,
             default: false,
             icon: None,
+        }
+    }
+
+    fn shell_submenu(label: &str, children: Vec<ShellMenuEntry>) -> ShellMenuEntry {
+        ShellMenuEntry::Submenu {
+            label: label.into(),
+            access: None,
+            enabled: true,
+            icon: None,
+            children,
+            lazy: None,
         }
     }
 
@@ -459,6 +519,37 @@ mod duplicate_tests {
         ];
         let kept = without_duplicates(menu, &[]);
         assert_eq!(labels(&kept), ["Pin to Quick access"]);
+    }
+
+    /// A program listed twice by Windows' menu, as a submenu with the same name and rows: once
+    /// is enough. Another program's submenu of that name, with other rows, stays; a submenu not
+    /// read yet gives way to a read one.
+    #[test]
+    fn a_submenu_listed_twice_shows_once() {
+        let rows = |names: &[&str]| {
+            names
+                .iter()
+                .map(|n| shell_item(n, None))
+                .collect::<Vec<_>>()
+        };
+        let menu = vec![
+            shell_submenu("Bandizip", rows(&["Open", "Extract"])),
+            shell_item("Share", None),
+            shell_submenu("bandizip ", rows(&["Open", "Extract"])),
+            shell_submenu("Tools", rows(&["A"])),
+            shell_submenu("Tools", rows(&["B"])),
+        ];
+        let kept = without_duplicates(menu, &[]);
+        assert_eq!(labels(&kept), ["Bandizip", "Share", "Tools", "Tools"]);
+        let menu = vec![
+            shell_submenu("Bandizip", Vec::new()),
+            shell_submenu("Bandizip", rows(&["Open"])),
+            shell_submenu("Zip", Vec::new()),
+            shell_submenu("Zip", Vec::new()),
+        ];
+        let kept = without_duplicates(menu, &[]);
+        assert_eq!(labels(&kept), ["Bandizip", "Zip"]);
+        assert_eq!(submenu_signature(&kept[0]).map(|(_, r)| r.len()), Some(1));
     }
 }
 
