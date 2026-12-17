@@ -300,6 +300,10 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             // Shown in the notice as is; no reply (thread gone) has no reason.
             let result = match rx.recv_async().await {
+                // The administrator prompt for a mounted VHD was cancelled: nothing happened.
+                Ok(Err(crate::shell::ShellError::Eject(crate::shell::EjectError::StillThere))) => {
+                    return;
+                }
                 Ok(result) => result.map_err(|e| e.to_string()),
                 Err(_) => Err(String::new()),
             };
@@ -334,6 +338,10 @@ impl Workspace {
         });
         cx.spawn(async move |this, cx| {
             let result = match rx.recv_async().await {
+                // The administrator prompt for a mounted VHD was cancelled: nothing happened.
+                Ok(Err(crate::shell::ShellError::Eject(crate::shell::EjectError::StillThere))) => {
+                    return;
+                }
                 Ok(result) => result.map_err(|e| e.to_string()),
                 Err(_) => Err(String::new()),
             };
