@@ -519,7 +519,7 @@ fn open_file_location_in_new_tab_stops_at_the_limit(cx: &mut TestAppContext) {
     fs.insert_dir(r"C:\s", folders);
     for n in 0..12 {
         fs.insert_dir(
-            &format!(r"C:\s\d{n:02}"),
+            format!(r"C:\s\d{n:02}"),
             vec![file(&format!("report{n:02}.txt"), 1)],
         );
     }
