@@ -556,7 +556,8 @@ impl Explorer {
     /// Space and Enter press the button the keyboard is on, never one it isn't on (#564): Enter on
     /// the press, like a default button, Space on the release, like a button in Windows. Taken
     /// before the button sees the key (the capture phase), so the button doesn't press itself
-    /// too, and kept from the list behind (Quick Look). Another key lets a held Space go.
+    /// too, and kept from the list behind (Quick Look). Another key lets a held Space go. Shift makes
+    /// no difference: after Shift+Delete it is often still down (#1609).
     fn confirm_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -566,7 +567,11 @@ impl Explorer {
         let Some(confirm) = self.confirm_dialog.open.as_mut() else {
             return;
         };
-        let plain = !event.keystroke.modifiers.modified();
+        let held = gpui::Modifiers {
+            shift: false,
+            ..event.keystroke.modifiers
+        };
+        let plain = !held.modified();
         match event.keystroke.key.as_str() {
             "space" if plain => {
                 cx.stop_propagation();
