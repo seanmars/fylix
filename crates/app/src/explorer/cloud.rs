@@ -44,7 +44,7 @@ const CACHED_FOLDERS: usize = 32;
 /// Sync root folders remembered by this tab.
 const KNOWN_ROOTS: usize = 256;
 
-type States = Arc<HashMap<Arc<str>, CloudSync>>;
+pub(super) type States = Arc<HashMap<Arc<str>, CloudSync>>;
 
 /// This tab's cloud states.
 #[derive(Default)]

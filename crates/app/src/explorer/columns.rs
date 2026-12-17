@@ -33,7 +33,6 @@ use gpui::{
 use rust_i18n::t;
 
 use super::drop_policy::Role;
-use super::view::cells::listed_visual;
 use super::{
     AppEvent, DragPreview, DraggedFiles, DropPlace, Explorer, Look, TakesDrops as _, ViewMode,
     layout,
@@ -394,8 +393,15 @@ impl Explorer {
         } else {
             Vec::new()
         };
-        let known = self.known_folders(Some(&dir), &entries, range.clone(), cx);
-        let show_ext = self.display.show_extensions;
+        let names = super::view::cells::names_in(&entries, range.clone());
+        // Its folder isn't scanned for cloud states, and its names have no room for a badge.
+        let marks = super::view::decor::Marks {
+            shares,
+            known: self.known_folders(Some(&dir), &entries, range.clone(), cx),
+            cut: self.cut_flags_in(&dir, &names, cx),
+            images,
+            cloud: super::view::decor::CloudMarks::Unread,
+        };
         let width = self.parent_column_drawn();
         let parent_row_h = self.parent_row_h();
         let me = cx.entity();
@@ -408,7 +414,8 @@ impl Explorer {
                 let is_dir = entry.is_dir_like();
                 let name: Arc<str> = Arc::clone(&entry.name);
                 let parent = dir.clone();
-                let shown = super::view::cells::shown_name(entry, show_ext);
+                let decor = self.decoration(ix - start, entry, &marks);
+                let shown = decor.name();
                 let cut = name_width(window, &shown) > width - parent_row_chrome(is_dir);
                 let drop_to = is_dir.then(|| path.clone());
                 div()
@@ -436,16 +443,9 @@ impl Explorer {
                     // The folder shown on the right: neutral selection (focus is there).
                     .when(current, |d| d.bg(theme::selection()))
                     .when(!current, |d| d.hover(|s| s.bg(theme::wash())))
-                    .text_color(if entry.dimmed() {
-                        theme::text_subtle()
-                    } else {
-                        theme::text()
-                    })
-                    .child(listed_visual(
-                        shares,
+                    .map(|row| decor.dress(row))
+                    .child(decor.visual(
                         entry,
-                        known.get(ix - start).copied().flatten(),
-                        images.get(ix - start).cloned().flatten(),
                         theme::icon(),
                         theme::icon(),
                         self.measured.ui_scale,

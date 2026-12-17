@@ -103,7 +103,7 @@ fn rename_inset() -> gpui::Pixels {
 }
 
 /// Names of the entries in `range` (indexes past the end are skipped).
-pub(super) fn names_in(entries: &[Entry], range: Range<usize>) -> Vec<Arc<str>> {
+pub(crate) fn names_in(entries: &[Entry], range: Range<usize>) -> Vec<Arc<str>> {
     range
         .filter_map(|ix| entries.get(ix).map(|e| Arc::clone(&e.name)))
         .collect()
@@ -652,38 +652,6 @@ pub(crate) fn date_cell(text: SharedString, width: Pixels) -> gpui::Div {
         .text_size(theme::fs_list_detail())
         .text_color(theme::text_muted())
         .child(text)
-}
-
-/// Cloud file state after the name, like Explorer: a cloud for online-only; inside sync roots a
-/// check for local files, a filled one for "Always keep on this device", arrows while syncing and
-/// a warning for files that aren't synced. Hover names the state. Reads attributes and
-/// placeholder info only, never contents.
-pub(super) fn cloud_badge(
-    ix: usize,
-    entry: &Entry,
-    in_cloud: bool,
-    sync: Option<fylix_core::entry::CloudSync>,
-) -> Option<impl IntoElement> {
-    use fylix_core::entry::CloudStatus as S;
-    let (icon, color, tip) = match entry.cloud_status(in_cloud, sync)? {
-        S::OnlineOnly => (Icon::Cloud, theme::text_subtle(), t!("cloud.online_only")),
-        S::Local => (Icon::CloudLocal, theme::synced(), t!("cloud.local")),
-        S::Pinned => (Icon::CloudPinned, theme::synced(), t!("cloud.pinned")),
-        S::Syncing => (Icon::CloudSyncing, theme::syncing(), t!("cloud.syncing")),
-        S::NotSynced => (Icon::CloudError, theme::danger(), t!("cloud.not_synced")),
-    };
-    Some(
-        div()
-            .id(("cloud-badge", ix))
-            .flex_none()
-            .tooltip(crate::workspace::tooltip(tip.into_owned()))
-            .child(
-                svg()
-                    .path(icon.path())
-                    .size(theme::icon())
-                    .text_color(color),
-            ),
-    )
 }
 
 #[cfg(test)]

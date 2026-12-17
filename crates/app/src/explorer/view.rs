@@ -29,6 +29,7 @@ use crate::theme::{self, UiFont as _};
 pub(super) mod buttons;
 pub(super) mod cells;
 mod context_bar;
+pub(super) mod decor;
 pub(super) mod list;
 pub(super) mod toasts;
 

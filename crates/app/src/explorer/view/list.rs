@@ -27,10 +27,10 @@ use super::super::{
 };
 use super::accept_drops_into;
 use super::cells::{
-    KnownHere, NamePress, cloud_badge, date_cell, entry_visual, hit_location, kind_icon,
-    listed_visual, lists_shares, location_box, name_cell, names_in, rename_box_h, row_wash,
-    size_cell, video_badge,
+    KnownHere, NamePress, date_cell, entry_visual, hit_location, kind_icon, lists_shares,
+    location_box, name_cell, names_in, rename_box_h, row_wash, size_cell, video_badge,
 };
+use super::decor::Decoration;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::media::MediaKey;
@@ -444,13 +444,13 @@ impl Explorer {
 
     /// The name and badges in a Details row's Name column. The compare badge and the cloud glyph
     /// (OneDrive online-only, syncing) are part of this column so they don't push the later
-    /// columns out of line. `cloud`: whether the folder is in a sync root, and the item's state.
+    /// columns out of line.
     fn name_column(
         &self,
         ix: usize,
         entry: &Entry,
         rename_input: Option<(Entity<TextInput>, Option<NameError>)>,
-        (in_cloud, sync): (bool, Option<fylix_core::entry::CloudSync>),
+        decor: &Decoration,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let press: NamePress =
@@ -466,7 +466,7 @@ impl Explorer {
             .child(name_cell(
                 entry,
                 rename_input,
-                self.shown_name_of(entry),
+                decor.name(),
                 true,
                 Some(press),
                 rename_box_h(self.row_height()),
@@ -474,7 +474,7 @@ impl Explorer {
             .children(super::super::compare::compare_badge(
                 self.compare_mark(&entry.name),
             ))
-            .children(cloud_badge(ix, entry, in_cloud, sync))
+            .children(decor.cloud_badge(ix))
     }
 
     /// A row's Name column: checkbox, tree lead, icon and name, as wide as the header's Name
@@ -503,16 +503,12 @@ impl Explorer {
             return Vec::new();
         };
         let cursor = self.cursor;
-        let in_cloud = self.current_path().is_some_and(|p| self.in_cloud(p));
-        let sync = self.cloud.snapshot();
-        let shares = lists_shares(self.current_path());
         // Skip the cursor ring when the only selected item is the cursor, to avoid doubling the
         // selection background.
         let single = self.selection.len() <= 1;
         let visible = names_in(&entries, range.clone());
-        let cut = self.cut_flags(&visible, cx);
         let images = self.media_for(&entries, range.clone(), false, cx);
-        let known = self.known_folders(self.current_path(), &entries, range.clone(), cx);
+        let marks = self.marks(&entries, &visible, range.clone(), images, cx);
         let renaming = self
             .renaming
             .as_ref()
@@ -522,8 +518,7 @@ impl Explorer {
             .filter_map(|ix| entries.get(ix).map(|entry| (ix, entry)))
             .enumerate()
             .map(|(k, (ix, entry))| {
-                let image = images.get(k).cloned().flatten();
-                let is_cut = cut.get(k).copied().unwrap_or(false);
+                let decor = self.decoration(k, entry, &marks);
                 let rename_input = renaming
                     .as_ref()
                     .filter(|(name, _)| *name == entry.name)
@@ -542,13 +537,7 @@ impl Explorer {
                         self.item_a11y_label(entry)
                     })
                     .map(|row| self.tree_a11y(ix, entry, row, cx))
-                    .text_color(if entry.dimmed() {
-                        theme::text_subtle()
-                    } else {
-                        theme::text()
-                    })
-                    // Cut items pending paste are drawn semi-transparent, like Explorer.
-                    .when(is_cut, |d| d.opacity(0.5))
+                    .map(|row| decor.dress(row))
                     .child(
                         self.name_block()
                             .children(check)
@@ -556,11 +545,8 @@ impl Explorer {
                                 ix,
                                 entry,
                                 self.git_folder(entry, theme::icon()).unwrap_or_else(|| {
-                                    listed_visual(
-                                        shares,
+                                    decor.visual(
                                         entry,
-                                        known.get(k).copied().flatten(),
-                                        image,
                                         theme::icon(),
                                         theme::icon(),
                                         self.measured.ui_scale,
@@ -568,18 +554,10 @@ impl Explorer {
                                 }),
                                 cx,
                             ))
-                            .child(self.name_column(
-                                ix,
-                                entry,
-                                rename_input,
-                                (in_cloud, sync.get(&entry.name).copied()),
-                                cx,
-                            )),
+                            .child(self.name_column(ix, entry, rename_input, &decor, cx)),
                     )
                     .when(columns, |d| d.children(Self::column_row_tail(entry)))
-                    .when(!columns, |d| {
-                        d.children(self.detail_cells(entry))
-                    })
+                    .when(!columns, |d| d.children(self.detail_cells(entry)))
                     .into_any_element()
             })
             .collect();
@@ -654,7 +632,7 @@ impl Explorer {
         &self,
         dir: Option<&Path>,
         entries: &[Entry],
-        range: Range<usize>,
+        items: impl Iterator<Item = usize>,
         cx: &App,
     ) -> Vec<Option<KnownFolder>> {
         let Some(dir) = dir else {
@@ -666,7 +644,7 @@ impl Explorer {
         if here.is_empty() && !by_ini {
             return Vec::new();
         }
-        range
+        items
             .map(|ix| {
                 let entry = entries.get(ix)?;
                 if let Some(kind) = here.of(entry) {
@@ -702,10 +680,10 @@ impl Explorer {
     /// may be partial).
     /// A tile's name (two lines at most), or its rename box.
     fn tile_label(
-        &self,
         ix: usize,
         entry: &Entry,
         rename_input: Option<(Entity<TextInput>, Option<NameError>)>,
+        shown: SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match rename_input {
@@ -729,7 +707,7 @@ impl Explorer {
                 // rather than clipping the sides.
                 .text_ellipsis()
                 .text_size(theme::fs_list_detail())
-                .child(self.shown_name_of(entry))
+                .child(shown)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _: &gpui::MouseDownEvent, _, _| {
@@ -753,24 +731,9 @@ impl Explorer {
 
     /// What a tile says in its top-right corner: how the item compares with the other folder's,
     /// and its cloud state, on a small round surface of its own so it reads on any photo.
-    fn corner_marks(
-        &self,
-        ix: usize,
-        entry: &Entry,
-        (in_cloud, sync): (bool, Option<fylix_core::entry::CloudSync>),
-    ) -> Option<Div> {
+    fn corner_marks(&self, ix: usize, entry: &Entry, decor: &Decoration) -> Option<Div> {
         let compared = super::super::compare::compare_badge(self.compare_mark(&entry.name));
-        let cloud = cloud_badge(ix, entry, in_cloud, sync).map(|badge| {
-            div()
-                .size(theme::s_20())
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme::R_FULL)
-                .bg(theme::overlay())
-                .shadow(theme::elev_tooltip())
-                .child(badge)
-        });
+        let cloud = decor.cloud_on_tile(ix);
         (compared.is_some() || cloud.is_some()).then(|| {
             div()
                 .debug_selector(move || format!("corner-marks-{ix}"))
@@ -789,14 +752,13 @@ impl Explorer {
     fn play_mark(
         &self,
         entry: &Entry,
-        image: Option<&RenderImage>,
-        shares: bool,
+        picture: Option<&Arc<RenderImage>>,
         tile: theme::Tile,
     ) -> Option<AnyElement> {
         // A `.ts` file has a frame only if it is a recording (D703).
         let video = file_kind(entry) == FileKind::Video || maybe_transport_stream(entry);
-        image
-            .filter(|_| !shares && video)
+        picture
+            .filter(|_| video)
             .and_then(|frame| video_badge(frame, tile.image, tile.icon, self.measured.ui_scale))
     }
 
@@ -832,11 +794,9 @@ impl Explorer {
             .min(entries.len())
             .max(start);
         let names = names_in(&entries, start..end);
-        let cut = self.cut_flags(&names, cx);
         let images = self.media_for(&entries, start..end, true, cx);
-        let known_folders = self.known_folders(self.current_path(), &entries, start..end, cx);
+        let marks = self.marks(&entries, &names, start..end, images, cx);
         let cursor = self.cursor;
-        let shares = lists_shares(self.current_path());
         let single = self.selection.len() <= 1;
         let renaming = self
             .renaming
@@ -844,8 +804,6 @@ impl Explorer {
             .map(|r| (Arc::clone(&r.name), (r.input.clone(), r.problem)));
         let tile = self.tile();
         let left = self.measured.grid_left;
-        let in_cloud = self.current_path().is_some_and(|p| self.in_cloud(p));
-        let sync = self.cloud.snapshot();
         rows.iter()
             .map(|row| {
                 let tiles: Vec<AnyElement> = (row.start..row.end.min(entries.len()))
@@ -858,16 +816,11 @@ impl Explorer {
                             .as_ref()
                             .filter(|(name, _)| *name == entry.name)
                             .map(|(_, rename)| rename.clone());
-                        let image = images.get(k).cloned().flatten();
-                        let known = known_folders.get(k).copied().flatten();
-                        let play = self.play_mark(entry, image.as_deref(), shares, tile);
-                        let label = self.tile_label(ix, entry, rename_input, cx);
+                        let decor = self.decoration(k, entry, &marks);
+                        let play = self.play_mark(entry, decor.picture(), tile);
+                        let label = Self::tile_label(ix, entry, rename_input, decor.name(), cx);
                         // Compare badge and cloud state (top-right), check box (top-left).
-                        let badge = self.corner_marks(
-                            ix,
-                            entry,
-                            (in_cloud, sync.get(&entry.name).copied()),
-                        );
+                        let badge = self.corner_marks(ix, entry, &decor);
                         let check = self.tile_check(ix, is_selected, cx);
                         let drops = (self.drop_dir(ix), self.drop_program(ix));
                         Self::item_shell(ix, is_selected, is_cursor, focused, drops, cx)
@@ -885,8 +838,7 @@ impl Explorer {
                             .pt(theme::s_4())
                             .px(theme::s_4())
                             .gap(theme::s_4())
-                            .when(entry.dimmed(), |d| d.text_color(theme::text_subtle()))
-                            .when(cut.get(k).copied().unwrap_or(false), |d| d.opacity(0.5))
+                            .map(|tile| decor.dress(tile))
                             .child(
                                 div()
                                     .debug_selector(move || format!("tile-visual-{ix}"))
@@ -898,11 +850,8 @@ impl Explorer {
                                     .justify_center()
                                     .child(self.git_folder(entry, tile.icon).unwrap_or_else(
                                         || {
-                                            listed_visual(
-                                                shares,
+                                            decor.visual(
                                                 entry,
-                                                known,
-                                                image,
                                                 tile.image,
                                                 tile.icon,
                                                 self.measured.ui_scale,
