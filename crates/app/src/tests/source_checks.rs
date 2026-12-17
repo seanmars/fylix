@@ -1075,6 +1075,10 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "a quit waiting for file operations; nothing draws from it",
     ),
     (
+        "open_request.rs RecentRequests",
+        "counts open requests that keep coming back (#913); nothing draws from it",
+    ),
+    (
         "commands.rs Applied",
         "the shortcuts last applied; read when the settings change",
     ),

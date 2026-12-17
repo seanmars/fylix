@@ -1172,6 +1172,10 @@ impl Shell for RemoteShell {
             None => self.inner.open(path, sort),
         }
     }
+    fn opens_with_fylix(&self, path: &Path) -> bool {
+        // By its type: a downloaded copy of it would open the same way.
+        self.inner.opens_with_fylix(path)
+    }
     fn expand_env(&self, input: &str) -> String {
         self.inner.expand_env(input)
     }

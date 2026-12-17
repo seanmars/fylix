@@ -218,14 +218,14 @@ pub fn run() -> std::process::ExitCode {
     if let Some(target) = args.path.as_deref().and_then(Path::to_str) {
         match fylix_core::takeover::route_argument(target) {
             fylix_core::takeover::Route::Explorer(target) => {
-                platform::sys::open_in_explorer(&target);
+                hand_to_explorer(&target);
                 return std::process::ExitCode::SUCCESS;
             }
             // Home, This PC and Quick access are where File Explorer starts from Start or the
             // taskbar: File Explorer started on purpose stays File Explorer unless Win+E is meant to
             // open Fylix too.
             fylix_core::takeover::Route::Fylix(Target::Home) if !settings::home_opens_fylix() => {
-                platform::sys::open_in_explorer(target);
+                hand_to_explorer(target);
                 return std::process::ExitCode::SUCCESS;
             }
             // Win+E, Start or the taskbar meant "open the file explorer": start like Fylix itself
@@ -257,6 +257,24 @@ pub fn run() -> std::process::ExitCode {
     }
     app_main(args);
     std::process::ExitCode::SUCCESS
+}
+
+/// The folder handler's `fylix.exe` hands what Fylix doesn't show to File Explorer, unless it keeps
+/// coming back ([`open_request::hand_back`], #913): then nothing more is started, and that is
+/// logged once.
+fn hand_to_explorer(target: &str) {
+    match open_request::hand_back(target) {
+        fylix_core::takeover::Repeat::Go => {
+            platform::sys::open_in_explorer(target);
+        }
+        fylix_core::takeover::Repeat::Stop { first } => {
+            if first {
+                crashlog::init();
+                log::warn!("folder handler: {}", open_request::stopped_text(target));
+                crashlog::flush(Duration::from_millis(200));
+            }
+        }
+    }
 }
 
 #[expect(

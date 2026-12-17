@@ -6380,6 +6380,15 @@ error.open_blocked:
   es: "%{error} (el antivirus o la directiva de la empresa pueden estar bloqueándolo)"
   pt-BR: "%{error} (antivírus ou política da empresa pode estar bloqueando)"
   ja: "%{error}（ウイルス対策ソフトまたは会社のポリシーによりブロックされている可能性があります）"
+# A file whose type Windows opens with Fylix itself (#913): opening it would only start Fylix again.
+error.opens_with_fylix:
+  en: "Windows opens this type of file with Fylix. Choose another app under Open with"
+  zh-TW: "Windows 設定用 Fylix 開啟這類檔案。請在「開啟檔案的方式」選擇其他應用程式"
+  zh-CN: "Windows 设置为用 Fylix 打开这类文件。请在“打开方式”中选择其他应用"
+  de: "Windows öffnet diesen Dateityp mit Fylix. Wählen Sie unter „Öffnen mit“ eine andere App"
+  es: "Windows abre este tipo de archivo con Fylix. Elija otra aplicación en Abrir con"
+  pt-BR: "O Windows abre este tipo de arquivo com o Fylix. Escolha outro aplicativo em Abrir com"
+  ja: "Windows はこの種類のファイルを Fylix で開くよう設定されています。[プログラムから開く] で別のアプリを選んでください"
 error.reveal_failed:
   en: "Couldn't open File Explorer: %{error}"
   zh-TW: 無法開啟檔案總管：%{error}

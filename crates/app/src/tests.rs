@@ -452,6 +452,8 @@ struct FakeShell {
     blank_discs: Mutex<Vec<PathBuf>>,
     /// Drives handed to File Explorer (`hand_drive_to_explorer`).
     pub(crate) handed_drives: Mutex<Vec<PathBuf>>,
+    /// Extensions (lowercase, no dot) Windows opens with Fylix itself (`opens_with_fylix`, #913).
+    pub(crate) fylix_types: Mutex<Vec<String>>,
     /// Operations run as administrator ("Continue as administrator", #586).
     elevated: Mutex<Vec<crate::shell::SettledOp>>,
     /// Copies and moves run as settled with the user (`Shell::file_op_settled`).
@@ -557,6 +559,18 @@ impl Shell for FakeShell {
         self.opened.lock().extend(paths.iter().cloned());
         self.opened_batches.lock().push(paths.to_vec());
         Vec::new()
+    }
+
+    fn opens_with_fylix(&self, path: &Path) -> bool {
+        assert!(
+            !fylix_core::fs::is_ui_thread(),
+            "opens_with_fylix called on the UI thread"
+        );
+        let Some(ext) = path.extension() else {
+            return false;
+        };
+        let ext = ext.to_string_lossy().to_lowercase();
+        self.fylix_types.lock().contains(&ext)
     }
 
     fn expand_env(&self, input: &str) -> String {
