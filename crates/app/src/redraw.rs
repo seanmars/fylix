@@ -46,6 +46,8 @@ impl Stores {
     pub(crate) const HOTKEY: Self = Self(1 << 11);
     /// The problem report as it will be sent, and the result of sending it (`report_page`).
     pub(crate) const REPORT: Self = Self(1 << 12);
+    /// Folder sizes shown that went out of date (`SizesOutdated`, #1349).
+    pub(crate) const SIZES: Self = Self(1 << 14);
     /// Whether programs run as administrator reach this Fylix, for Settings (`machine_class`,
     /// #451).
     pub(crate) const ADMIN_PROGRAMS: Self = Self(1 << 13);
@@ -76,6 +78,9 @@ pub(crate) fn follow<V: 'static>(stores: Stores, cx: &mut Context<V>) -> Vec<Sub
     }
     if stores.has(Stores::PREFS) {
         watch.push(cx.observe_global::<crate::prefs::Revision>(|_, cx| cx.notify()));
+    }
+    if stores.has(Stores::SIZES) {
+        watch.push(cx.observe_global::<crate::explorer::sizes::SizesOutdated>(|_, cx| cx.notify()));
     }
     if stores.has(Stores::SHELF) {
         let shelf = crate::shelf::ShelfStore::global(cx);
