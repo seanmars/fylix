@@ -442,15 +442,19 @@ impl Explorer {
             .into_any_element()
     }
 
-    /// Pin on Windows menu rows: always visible (accent) when pinned, otherwise only on row hover.
+    /// Pin on Windows menu rows: shown while the row is under the pointer or the keys, and at
+    /// rest only where [`pin_at_rest`] says (accent when pinned).
     fn pin_button(
         key: usize,
+        level: usize,
+        highlighted: bool,
         pin: String,
         pinned: &[String],
         group: SharedString,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let on = pinned.contains(&pin);
+        let hidden = !pin_at_rest(on, level) && !highlighted;
         div()
             .id(("menu-pin", key))
             .a11y_button(if on {
@@ -466,7 +470,10 @@ impl Explorer {
             .justify_center()
             .rounded(theme::r_4())
             .cursor_pointer()
-            .when(!on, |d| d.invisible().group_hover(group.clone(), gpui::Styled::visible))
+            .when(hidden, |d| {
+                d.invisible()
+                    .group_hover(group.clone(), gpui::Styled::visible)
+            })
             .hover(|s| s.bg(theme::wash_strong()))
             .tooltip(crate::workspace::tooltip(if on {
                 t!("menu.unpin_command")
@@ -546,7 +553,8 @@ impl Explorer {
             .or_else(|| menu.popups.get(level))
             .is_some_and(|p| p.state.opens_left());
         let group: SharedString = format!("menu-row-{key}").into();
-        let pin_button = pin.map(|pin| Self::pin_button(key, pin, pinned, group.clone(), cx));
+        let pin_button = pin
+            .map(|pin| Self::pin_button(key, level, highlighted, pin, pinned, group.clone(), cx));
         div()
             .id(("menu-item", key))
             .a11y_menu_item(label.clone(), enabled, checked, highlighted)
@@ -833,4 +841,30 @@ fn submenu_chevron(left: bool) -> impl IntoElement {
                 std::f32::consts::PI,
             )))
         })
+}
+
+/// Whether a row's pin is drawn while the row is neither under the pointer nor under the keys:
+/// only a pinned command's, in "Show more options" and the submenus below it, where the lit pin
+/// says which commands are pinned. In the main menu, where pinned commands sit as rows of their
+/// own, a pin shows only on the row the pointer or the keys are on: lit on every pinned row, they
+/// made a column of pins down the menu.
+const fn pin_at_rest(on: bool, level: usize) -> bool {
+    on && level > 0
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::pin_at_rest;
+
+    #[test]
+    fn pins_of_the_main_menu_show_only_on_the_row_in_use() {
+        // The main menu: pinned or not, a pin waits for the pointer or the keys.
+        assert!(!pin_at_rest(true, 0));
+        assert!(!pin_at_rest(false, 0));
+        // "Show more options": a pinned command keeps its lit pin, the others show theirs on
+        // hover.
+        assert!(pin_at_rest(true, 1));
+        assert!(pin_at_rest(true, 2));
+        assert!(!pin_at_rest(false, 1));
+    }
 }
