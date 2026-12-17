@@ -3135,7 +3135,10 @@ mod tests {
         s.forget_share(Path::new(r"\\nas\docs"));
         assert!(s.net_places.is_empty());
         s.remember_share(Path::new(r"\\NAS\Docs\b"));
-        assert!(s.net_places.is_empty(), "visiting it does not bring it back");
+        assert!(
+            s.net_places.is_empty(),
+            "visiting it does not bring it back"
+        );
         s.forget_share(Path::new(r"\\nas\docs\"));
         assert_eq!(
             s.net_places_removed.len(),

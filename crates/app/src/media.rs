@@ -735,9 +735,12 @@ impl MediaStore {
                 } else {
                     match key.type_icon_extension() {
                         Some(ext) => shell.type_icon(ext, key.px),
-                        None if is_url_path(&key.path) => {
-                            url_look(fs.as_ref(), shell.as_ref(), &key.path, icon_request_px(key.px))
-                        }
+                        None if is_url_path(&key.path) => url_look(
+                            fs.as_ref(),
+                            shell.as_ref(),
+                            &key.path,
+                            icon_request_px(key.px),
+                        ),
                         None => shell.file_icon(&key.path, icon_request_px(key.px)),
                     }
                 }
@@ -1397,7 +1400,10 @@ mod network_location_tests {
         // A local disk is not, and a UNC path needs no probe.
         probed.insert(PathBuf::from(r"C:\"), true);
         assert!(!is_network_location(Path::new(r"C:\pics"), &probed));
-        assert!(is_network_location(Path::new(r"\\nas\photos"), &HashMap::new()));
+        assert!(is_network_location(
+            Path::new(r"\\nas\photos"),
+            &HashMap::new()
+        ));
         assert!(is_network_location(
             Path::new(r"\\?\UNC\nas\photos"),
             &HashMap::new()

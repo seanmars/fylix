@@ -62,6 +62,10 @@ mod tests {
         String::from_utf8_lossy(bytes).into_owned()
     }
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "compared with what icon_of returns"
+    )]
     fn icon(file: &str, index: i32) -> Option<UrlIcon> {
         Some(UrlIcon {
             file: file.to_owned(),
@@ -83,7 +87,10 @@ mod tests {
     fn index_and_environment_variables_are_kept_as_written() {
         let text = "[InternetShortcut]\nURL=https://a.example/\nIconIndex=-5\n\
                     IconFile=%SystemRoot%\\system32\\shell32.dll\n";
-        assert_eq!(icon_in(text), icon(r"%SystemRoot%\system32\shell32.dll", -5));
+        assert_eq!(
+            icon_in(text),
+            icon(r"%SystemRoot%\system32\shell32.dll", -5)
+        );
         assert_eq!(
             icon_in("[InternetShortcut]\nIconFile=a.ico\nIconIndex=x\n"),
             icon("a.ico", 0)

@@ -709,6 +709,10 @@ impl Shell for WinShell {
         quick_access::read_pins()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the sidebar's places listed top to bottom"
+    )]
     fn load_places(&self) -> Vec<Place> {
         debug_assert!(
             !fylix_core::fs::is_ui_thread(),
