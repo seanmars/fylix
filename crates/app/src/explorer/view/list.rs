@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime};
 use fylix_core::filetype::{FileKind, file_kind, maybe_transport_stream};
 use fylix_core::format::format_size;
 use fylix_core::path::NameError;
-use fylix_core::{Entry, NavKind};
+use fylix_core::{Entry, NavKind, SearchHit};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, KeyBinding, MouseButton,
     MouseDownEvent, Pixels, RenderImage, SharedString, Window, div, prelude::*, px, svg,
@@ -22,13 +22,15 @@ use gpui::{
 use super::super::details::shown_extension;
 use super::super::drop_policy::Role;
 use super::super::layout;
+use super::super::search_select::rel_entry;
+use super::super::similar::hit_at_row;
 use super::super::{
     DragPreview, DraggedFiles, DropPlace, ErrorAction, Explorer, GoUp, Look, ViewMode,
 };
 use super::accept_drops_into;
 use super::cells::{
-    KnownHere, NamePress, date_cell, entry_visual, hit_location, kind_icon, lists_shares,
-    location_box, name_cell, names_in, rename_box_h, row_wash, size_cell, video_badge,
+    KnownHere, NamePress, date_cell, hit_location, kind_icon, lists_shares, location_box,
+    name_cell, names_in, rename_box_h, row_wash, size_cell, video_badge,
 };
 use super::decor::Decoration;
 use crate::a11y::A11yExt as _;
@@ -1193,23 +1195,32 @@ impl Explorer {
         let Some(results) = self.search.results.clone() else {
             return Vec::new();
         };
-        let cursor = self.search.cursor;
         // "Search in this folder": locations start at that folder, below the folder shown.
         let base = self.search_in_name().map(PathBuf::from);
         // "Similar results" (#396) is a row between hits, not a hit.
         let similar = self.similar_row();
         let at = similar.map(|(at, _)| at);
+        // The hits on screen, as entries named by their path as the rows of expanded folders are:
+        // they are looked up and drawn like those.
+        let entries: Vec<Entry> = range
+            .clone()
+            .filter_map(|row| results.hits.get(hit_at_row(row, at)?))
+            .map(|hit| rel_entry(hit))
+            .collect();
+        let marks = self.hit_marks(&results.root, &entries, cx);
+        let mut drawn = entries.iter().enumerate();
         let mut rows = Vec::with_capacity(range.len());
         for row in range {
-            match super::super::similar::hit_at_row(row, at) {
+            match hit_at_row(row, at) {
                 None => {
                     if let Some((_, kind)) = similar {
                         rows.push(self.similar_row_element(row, kind, focused, cx));
                     }
                 }
                 Some(ix) => {
-                    if let Some(hit) = results.hits.get(ix) {
-                        rows.push(self.search_row(ix, hit, cursor, base.as_deref(), focused, cx));
+                    if let Some((hit, (k, entry))) = results.hits.get(ix).zip(drawn.next()) {
+                        let decor = self.decoration(k, entry, &marks);
+                        rows.push(self.search_row(ix, hit, &decor, base.as_deref(), focused, cx));
                     }
                 }
             }
@@ -1221,13 +1232,15 @@ impl Explorer {
     fn search_row(
         &self,
         ix: usize,
-        hit: &Arc<fylix_core::SearchHit>,
-        cursor: Option<usize>,
+        hit: &SearchHit,
+        decor: &Decoration,
         base: Option<&Path>,
         focused: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entry = &hit.entry;
+        let cursor = self.search.cursor;
+        let name = decor.name();
         let location = hit_location(base, hit);
         let is_selected = self.hit_selected(ix, hit);
         // As in a folder's rows: no ring when the cursor is the only selected item.
@@ -1238,16 +1251,16 @@ impl Explorer {
             .then(|| self.item_checkbox(ix, is_selected, cx));
         self.row_shell(ix, is_selected, is_cursor, focused, cx)
             .a11y_item(ix, is_selected, cursor == Some(ix), || {
-                self.row_a11y_label(&entry.name, entry, Some((hit, location.as_str())))
+                self.row_a11y_label(&name, entry, Some((hit, location.as_str())))
             })
+            .map(|row| decor.dress(row))
             // The Name column, as wide as the header's. A content match shows its line
             // after the name.
             .child(
                 self.name_block()
                     .children(check)
-                    .child(entry_visual(
+                    .child(decor.visual(
                         entry,
-                        None,
                         theme::icon(),
                         theme::icon(),
                         self.measured.ui_scale,
@@ -1270,7 +1283,7 @@ impl Explorer {
                                     })
                                     .min_w_0()
                                     .truncate()
-                                    .child(SharedString::from(Arc::clone(&entry.name))),
+                                    .child(name),
                             )
                             .children(hit.snippet.clone().map(|line| {
                                 div()
@@ -1280,7 +1293,9 @@ impl Explorer {
                                     .text_size(theme::fs_list_detail())
                                     .text_color(theme::text_muted())
                                     .child(SharedString::from(line))
-                            })),
+                            }))
+                            // At the end of the column, where Details has it.
+                            .children(decor.cloud_badge(ix).map(gpui::Styled::ml_auto)),
                     ),
             )
             .child(Self::location_cell(ix, &hit.rel, location, cx))
