@@ -2105,12 +2105,15 @@ fn quick_look_is_read_while_it_is_open(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("space");
     let t = tree(cx);
     let look = focused(&t);
-    assert_eq!(look.0, "Dialog", "{look:?}");
+    assert_eq!(
+        look.0, "Application",
+        "not a dialog or document, so NVDA stays in focus mode: {look:?}"
+    );
     assert!(
         !look.1.is_empty() && file.1.starts_with(&look.1),
         "{look:?} for {file:?}"
     );
-    let card = named_as(&t, "Dialog", &look.1);
+    let card = named_as(&t, "Application", &look.1);
     assert!(
         card["aria"]["description"]
             .as_str()
@@ -2120,7 +2123,7 @@ fn quick_look_is_read_while_it_is_open(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("down");
     let next = focused(&tree(cx));
-    assert_eq!(next.0, "Dialog", "{next:?}");
+    assert_eq!(next.0, "Application", "{next:?}");
     assert_ne!(next.1, look.1, "the next file");
 
     cx.simulate_keystrokes("escape");
@@ -2133,8 +2136,8 @@ fn quick_look_is_read_while_it_is_open(cx: &mut TestAppContext) {
 /// read as it changes.
 fn look_said(t: &Value) -> Option<String> {
     let (role_is, name) = focused(t);
-    assert_eq!(role_is, "Dialog", "Quick Look has the keys");
-    let card = named_as(t, "Dialog", &name);
+    assert_eq!(role_is, "Application", "Quick Look has the keys");
+    let card = named_as(t, "Application", &name);
     card["children"]
         .as_array()?
         .iter()
@@ -2158,7 +2161,7 @@ fn quick_look_tells_the_details_of_the_next_file(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("down");
         let t = tree(cx);
         let (_, name) = focused(&t);
-        let details = named_as(&t, "Dialog", &name)["aria"]["description"]
+        let details = named_as(&t, "Application", &name)["aria"]["description"]
             .as_str()
             .unwrap_or_default()
             .to_owned();

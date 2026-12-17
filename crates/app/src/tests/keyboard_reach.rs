@@ -83,11 +83,12 @@ fn signature(cx: &mut VisualTestContext) -> String {
     json.to_string()
 }
 
-/// The open dialog: the one holding the focus, else the last one in the tree.
+/// The open dialog (Quick Look's card is an application): the one holding the focus, else the
+/// last one in the tree.
 fn dialog_root(screen: &Screen) -> Option<Node<'_>> {
     let dialogs: Vec<Node<'_>> = screen
         .nodes()
-        .filter(|n| matches!(n.role(), "Dialog" | "AlertDialog"))
+        .filter(|n| matches!(n.role(), "Dialog" | "AlertDialog" | "Application"))
         .collect();
     let focus = screen.focused().map(|f| f.id());
     dialogs
@@ -364,7 +365,7 @@ const SURFACES: &[Surface] = &[
             on_a_file(ws, cx);
             cx.simulate_keystrokes("space");
         },
-        sources: &["dialog-role:explorer/preview/quick_look.rs"],
+        sources: &[],
     },
     Surface {
         name: "sort flyout",
