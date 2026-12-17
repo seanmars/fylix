@@ -3549,21 +3549,21 @@ settings.dates:
   pt-BR: Formato de data
   ja: 日付の形式
 settings.dates_short:
-  en: "Short (Today 07:49)"
-  zh-TW: "簡短（今天 07:49）"
-  zh-CN: "简短（今天 07:49）"
-  de: Kurz (Heute 07:49)
-  es: Corto (Hoy 07:49)
-  pt-BR: Curto (Hoje 07:49)
-  ja: 短い（今日 07:49）
+  en: "Short (%{example})"
+  zh-TW: "簡短（%{example}）"
+  zh-CN: "简短（%{example}）"
+  de: "Kurz (%{example})"
+  es: "Corto (%{example})"
+  pt-BR: "Curto (%{example})"
+  ja: "短い（%{example}）"
 settings.dates_full:
-  en: "Full (2026/11/11 07:49)"
-  zh-TW: "完整（2026/11/11 07:49）"
-  zh-CN: "完整（2026/11/11 07:49）"
-  de: Vollständig (11.11.2026 07:49)
-  es: Completo (11/11/2026 07:49)
-  pt-BR: Completo (11/11/2026 07:49)
-  ja: 完全（2026/11/11 07:49）
+  en: "Full (%{example})"
+  zh-TW: "完整（%{example}）"
+  zh-CN: "完整（%{example}）"
+  de: "Vollständig (%{example})"
+  es: "Completo (%{example})"
+  pt-BR: "Completo (%{example})"
+  ja: "完全（%{example}）"
 settings.size_units:
   en: "File size units"
   zh-TW: "檔案大小單位"

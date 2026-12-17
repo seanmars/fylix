@@ -37,8 +37,8 @@ pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElem
             choice(
                 "dates",
                 &[
-                    (false, t!("settings.dates_short")),
-                    (true, t!("settings.dates_full")),
+                    (false, crate::prefs::dates_label(false)),
+                    (true, crate::prefs::dates_label(true)),
                 ],
                 s.full_dates,
                 |st, v| st.full_dates = v,
