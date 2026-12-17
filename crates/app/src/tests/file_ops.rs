@@ -185,6 +185,30 @@ fn delete_recycles_and_selects_next(cx: &mut TestAppContext) {
     ));
 }
 
+/// #1587: after several items are deleted, the one right after them is selected, not the one
+/// that was as far down the list as the cursor.
+#[gpui::test]
+fn deleting_several_selects_the_item_after_them(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let dir_path = Path::new(r"C:\several");
+    let names_in: Vec<String> = ["a", "b", "c", "d", "e", "f"]
+        .iter()
+        .map(|n| format!("{n}.txt"))
+        .collect();
+    fs.insert_dir(dir_path, names_in.iter().map(|n| file(n, 1)).collect());
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\several");
+    wait_until(cx, &view, "load", loaded(r"C:\several"));
+    wait_watcher(&fs, dir_path);
+
+    // b, c and d go; the cursor is on d, the last of them.
+    cx.simulate_keystrokes("down down shift-down shift-down delete");
+    wait_until(cx, &view, "the item after them selected", |v| {
+        names(v) == ["a.txt", "e.txt", "f.txt"] && selected_name(v).as_deref() == Some("e.txt")
+    });
+}
+
 /// A delete where one item is open in another program: the rest go, the toast names the file and
 /// the program, only what went can be undone, and Retry (toast and operation center) tries just
 /// the failed item again.
