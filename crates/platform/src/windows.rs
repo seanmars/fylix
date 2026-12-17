@@ -49,6 +49,7 @@ pub mod shell_notify;
 pub(crate) mod stuck_io;
 pub mod takeover;
 pub mod text;
+pub mod to_explorer;
 pub mod tray;
 pub mod video;
 pub mod viewsite;
