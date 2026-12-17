@@ -377,31 +377,28 @@ fn rar_volumes(first: &Path) -> Vec<PathBuf> {
         return out;
     };
     let ext = &name[stem.len()..];
-    let next_names: Box<dyn Iterator<Item = String>> = match rar_part(stem) {
-        Some(part) => {
-            let base = &stem[..stem.len() - part.suffix_len];
-            // Keep the original spelling of ".part" (5 ASCII bytes).
-            let word = &stem[base.len()..base.len() + 5];
-            Box::new(
-                (part.number + 1..=MAX_VOLUMES)
-                    .map(move |n| format!("{base}{word}{n:0width$}{ext}", width = part.width)),
-            )
-        }
-        None => {
-            let old_style = first.with_file_name(format!("{stem}.r00"));
-            match last_digit_run(stem) {
-                // WinRAR's "last number + 1" naming, only when the old `.r00` set isn't there.
-                Some((start, end)) if !old_style.is_file() => {
-                    let (head, tail) = (&stem[..start], &stem[end..]);
-                    let width = end - start;
-                    let number: u64 = stem[start..end].parse().unwrap_or(0);
-                    Box::new(
-                        (number + 1..number + u64::from(MAX_VOLUMES))
-                            .map(move |n| format!("{head}{n:0width$}{tail}{ext}")),
-                    )
-                }
-                _ => Box::new((0..100).map(move |n| format!("{stem}.r{n:02}"))),
+    let next_names: Box<dyn Iterator<Item = String>> = if let Some(part) = rar_part(stem) {
+        let base = &stem[..stem.len() - part.suffix_len];
+        // Keep the original spelling of ".part" (5 ASCII bytes).
+        let word = &stem[base.len()..base.len() + 5];
+        Box::new(
+            (part.number + 1..=MAX_VOLUMES)
+                .map(move |n| format!("{base}{word}{n:0width$}{ext}", width = part.width)),
+        )
+    } else {
+        let old_style = first.with_file_name(format!("{stem}.r00"));
+        match last_digit_run(stem) {
+            // WinRAR's "last number + 1" naming, only when the old `.r00` set isn't there.
+            Some((start, end)) if !old_style.is_file() => {
+                let (head, tail) = (&stem[..start], &stem[end..]);
+                let width = end - start;
+                let number: u64 = stem[start..end].parse().unwrap_or(0);
+                Box::new(
+                    (number + 1..number + u64::from(MAX_VOLUMES))
+                        .map(move |n| format!("{head}{n:0width$}{tail}{ext}")),
+                )
             }
+            _ => Box::new((0..100).map(move |n| format!("{stem}.r{n:02}"))),
         }
     };
     for next in next_names {
