@@ -1589,7 +1589,9 @@ impl Settings {
         let tile = self.tiles(places).iter().position(|p| p == path);
         let row = || self.pinned.iter().position(|p| p == path);
         let removed = RemovedFavorite {
-            slot: tile.map(PinSlot::Tile).or_else(|| row().map(PinSlot::List))?,
+            slot: tile
+                .map(PinSlot::Tile)
+                .or_else(|| row().map(PinSlot::List))?,
             path: path.to_path_buf(),
             name: self.favorite_name(path).map(str::to_owned),
             default_tiles: self.favorites.is_none(),

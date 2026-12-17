@@ -55,7 +55,9 @@ fn pin_folders_favorites_and_expand_the_tree(cx: &mut TestAppContext) {
         Some(vec![PathBuf::from(r"C:\home\Desktop")])
     );
     // As from the sidebar, the notice offers Undo, which puts it back where it was.
-    let undo = view.update(cx, |v, _| v.notice.action.as_ref().map(|a| Rc::clone(&a.run)));
+    let undo = view.update(cx, |v, _| {
+        v.notice.action.as_ref().map(|a| Rc::clone(&a.run))
+    });
     let undo = undo.expect("Undo on the notice");
     cx.update(|_, cx| undo(cx));
     cx.run_until_parked();

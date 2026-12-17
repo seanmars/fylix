@@ -1755,7 +1755,9 @@ impl RecycleBin {
             .child(
                 MenuRow::new("recycle-menu-restore", t!("recycle.restore").into_owned())
                     .icon(Icon::Restore)
-                    .when_some(text(MenuPick::Restore), |row, label| row.label_element(label))
+                    .when_some(text(MenuPick::Restore), |row, label| {
+                        row.label_element(label)
+                    })
                     .highlighted(lit(MenuPick::Restore))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.restore_chosen(cx))),
             )
@@ -1763,7 +1765,9 @@ impl RecycleBin {
                 d.child(
                     MenuRow::new("recycle-menu-origin", t!("recycle.open_from").into_owned())
                         .icon(Icon::Open)
-                        .when_some(text(MenuPick::Origin), |row, label| row.label_element(label))
+                        .when_some(text(MenuPick::Origin), |row, label| {
+                            row.label_element(label)
+                        })
                         .highlighted(lit(MenuPick::Origin))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_origin(cx))),
                 )
@@ -1779,7 +1783,10 @@ impl RecycleBin {
                 MenuRow::new("recycle-menu-purge", t!("recycle.purge").into_owned())
                     .icon(Icon::Trash)
                     .danger(true)
-                    .when_some(text(MenuPick::Purge), |row, label| row.label_element(label))
+                    .when_some(
+                        text(MenuPick::Purge),
+                        fylix_ui::components::MenuRow::label_element,
+                    )
                     .highlighted(lit(MenuPick::Purge))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_purge_chosen(cx))),
             )

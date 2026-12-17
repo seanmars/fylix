@@ -952,7 +952,11 @@ fn the_bin_confirmation_answers_a_folders_keys(cx: &mut TestAppContext) {
     assert_eq!(bin_reads(cx), ("Button".to_owned(), cancel));
     cx.simulate_keystrokes("y");
     wait_screen(cx, "deleted", |cx| bin_rows(cx) == ["b.txt"]);
-    assert_eq!(*shell.purged.lock(), ["a.txt"], "Y confirms, even on Cancel");
+    assert_eq!(
+        *shell.purged.lock(),
+        ["a.txt"],
+        "Y confirms, even on Cancel"
+    );
 }
 
 /// #844: the bin's item menu has access keys like a folder's: each row tells its own, and the
