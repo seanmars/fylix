@@ -16,15 +16,54 @@ fn current(cx: &mut TestAppContext) -> Settings {
     cx.update(|cx| SettingsStore::global(cx).read(cx).settings.clone())
 }
 
+/// The places read: Desktop and Downloads, two of the default tiles.
+fn places() -> Vec<crate::shell::Place> {
+    use crate::shell::{KnownFolder, Place, PlaceKind};
+    [
+        ("Desktop", KnownFolder::Desktop),
+        ("Downloads", KnownFolder::Downloads),
+    ]
+    .into_iter()
+    .map(|(label, kind)| Place {
+        label: label.into(),
+        path: p(label),
+        kind: PlaceKind::Folder(kind),
+    })
+    .collect()
+}
+
 /// Starts a read with the settings marked as read from the file.
 fn refresh(cx: &mut TestAppContext, shell: &Arc<FakeShell>) {
+    refresh_with(cx, shell, places());
+}
+
+fn refresh_with(cx: &mut TestAppContext, shell: &Arc<FakeShell>, places: Vec<crate::shell::Place>) {
     // The read runs on a thread of its own, like the real one.
     cx.executor().allow_parking();
     let shell: Arc<dyn Shell> = Arc::<FakeShell>::clone(shell);
     cx.update(|cx| {
         SettingsStore::global(cx).update(cx, SettingsStore::mark_loaded);
-        crate::quick_access::refresh(&shell, Vec::new(), cx);
+        crate::quick_access::refresh(&shell, places, cx);
     });
+}
+
+/// Before the places are read, the default tiles aren't known: Windows' pin of Desktop would make
+/// the tiles a list of their own without the other default ones. The read waits for them.
+#[gpui::test]
+fn the_sync_waits_for_the_places(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    *shell.quick_access.lock() = Some(vec![p("Desktop"), p("a")]);
+    refresh_with(cx, &shell, Vec::new());
+    std::thread::sleep(Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(current(cx).quick_access_seen, None, "not read yet");
+    refresh(cx, &shell);
+    settle(cx, |st| st.quick_access_seen.is_some());
+    assert_eq!(
+        current(cx).tiles(&places()),
+        vec![p("Desktop"), p("Downloads"), p("a")],
+        "Desktop is a tile already, and Downloads stays one"
+    );
 }
 
 /// Lets the read thread and the update that follows it finish.
