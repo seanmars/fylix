@@ -423,7 +423,10 @@ mod tests {
             !saved.contains(r#""open_folders_in_fylix": true"#),
             "{saved}"
         );
-        assert!(!saved.contains(r#""open_folders_in_fylix":true"#), "{saved}");
+        assert!(
+            !saved.contains(r#""open_folders_in_fylix":true"#),
+            "{saved}"
+        );
     }
 
     #[gpui::test]
