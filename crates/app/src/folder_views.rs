@@ -50,6 +50,12 @@ pub(crate) struct FolderView {
     pub(crate) then: [Option<SortKey>; MAX_SORT_KEYS - 1],
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Keys made on this thread, so a test can count the work of the code that makes them.
+    pub(crate) static KEY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The key a folder is remembered under. Windows paths are case-insensitive and the same folder
 /// can be typed with a trailing separator, forward slashes, `.` / `..` or the `\\?\` prefix, so all
 /// of those have to land on one entry: [`fylix_core::path::key`] with `.` and `..` resolved. The
@@ -59,6 +65,8 @@ pub(crate) struct FolderView {
 ///
 /// The file saves each folder's path, not this key, so a change to the key is picked up on load.
 pub(crate) fn folder_key(path: &Path) -> String {
+    #[cfg(test)]
+    KEY_CALLS.with(|calls| calls.set(calls.get() + 1));
     let key = fylix_core::path::key(path);
     fylix_core::path::key(&fylix_core::path::normalize(Path::new(&key)))
 }
