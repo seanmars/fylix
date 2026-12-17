@@ -220,14 +220,9 @@ impl Batch {
             declined(|| format!("{}: reparse point", path.display()));
             return Outcome::UNMEASURED;
         }
-        let size = if meta.is_dir() {
-            let Some(size) = tree_size(path) else {
-                declined(|| format!("{}: a folder inside can't be listed", path.display()));
-                return Outcome::UNMEASURED;
-            };
-            size
-        } else {
-            meta.len()
+        let Some(size) = item_size(path, &meta) else {
+            declined(|| format!("{}: a folder inside can't be listed", path.display()));
+            return Outcome::UNMEASURED;
         };
         let measured = Outcome::Engine { size: Some(size) };
         match drive.room_for(size) {
@@ -861,6 +856,15 @@ fn probe_bin(bin: &Path, read: impl Fn(&Path) -> Option<Vec<u8>>) -> Layout {
                 .map(|r| r.version)
         });
     Layout::judge(versions)
+}
+
+/// The bytes `path` takes in a bin: a file's length, a folder's [`tree_size`].
+fn item_size(path: &Path, meta: &fs::Metadata) -> Option<u64> {
+    if meta.is_dir() {
+        tree_size(path)
+    } else {
+        Some(meta.len())
+    }
 }
 
 /// Total size of the files below `dir`, from directory listings (no file is opened). Links are

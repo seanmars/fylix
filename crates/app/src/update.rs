@@ -1915,7 +1915,11 @@ mod tests {
         };
         let gone = |file: &Path| !file.exists() && !signature_path(file).exists();
 
-        let good = signed("fylix-0.9.0.exe", b"new fylix", ("fylix-0.9.0.exe", "0.9.0"));
+        let good = signed(
+            "fylix-0.9.0.exe",
+            b"new fylix",
+            ("fylix-0.9.0.exe", "0.9.0"),
+        );
         let held = check_download_with(&good, "", &verify).unwrap();
         #[cfg(windows)]
         {
@@ -1946,7 +1950,11 @@ mod tests {
         assert!(check_download_with(&good, "", &verify).is_err());
         assert!(gone(&good));
         // Signed, but for another version than its name says.
-        let renamed = signed("fylix-2.0.0.exe", b"new fylix", ("fylix-0.9.0.exe", "0.9.0"));
+        let renamed = signed(
+            "fylix-2.0.0.exe",
+            b"new fylix",
+            ("fylix-0.9.0.exe", "0.9.0"),
+        );
         assert!(check_download_with(&renamed, "", &verify).is_err());
         assert!(gone(&renamed));
         // Not a download of this copy's kind.
