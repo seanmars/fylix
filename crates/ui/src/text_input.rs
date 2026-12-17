@@ -61,6 +61,10 @@ actions!(
         SelectHome,
         /// Extends the selection to the end of the text.
         SelectEnd,
+        /// Extends the selection to the start of the text (Shift+Up in a one-line box).
+        SelectUp,
+        /// Extends the selection to the end of the text (Shift+Down in a one-line box).
+        SelectDown,
         /// Selects all the text.
         SelectAll,
         /// Moves the caret to the start of the text.
@@ -125,6 +129,9 @@ pub fn bind_keys(cx: &mut App) {
         // Move in the open edit menu; without one they pass on (a list or popup below the box).
         KeyBinding::new("up", MenuUp, ctx),
         KeyBinding::new("down", MenuDown, ctx),
+        // As in a Windows edit box of one line (#1593).
+        KeyBinding::new("shift-up", SelectUp, ctx),
+        KeyBinding::new("shift-down", SelectDown, ctx),
     ]);
 }
 
@@ -606,6 +613,24 @@ impl TextInput {
             return;
         }
         self.move_in_menu(true, cx);
+    }
+
+    fn select_up(&mut self, _: &SelectUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to_end(false, window, cx);
+    }
+
+    fn select_down(&mut self, _: &SelectDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to_end(true, window, cx);
+    }
+
+    /// Shift+Up or Shift+Down: the selection to the start or the end of the text, as in a Windows
+    /// edit box of one line. The open edit menu takes the keys as Up and Down.
+    fn select_to_end(&mut self, end: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.menu.is_some() {
+            self.move_in_menu(end, cx);
+        } else {
+            self.select_to(if end { self.content.len() } else { 0 }, window, cx);
+        }
     }
 
     /// Chooses the next (or previous) usable row of the open menu, wrapping around.
@@ -1853,6 +1878,8 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::open_menu_from_keyboard))
             .on_action(cx.listener(Self::menu_up))
             .on_action(cx.listener(Self::menu_down))
+            .on_action(cx.listener(Self::select_up))
+            .on_action(cx.listener(Self::select_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
