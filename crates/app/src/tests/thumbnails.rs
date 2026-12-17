@@ -909,3 +909,38 @@ fn network_folders_get_no_thumbnails_or_system_icons(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+/// The icon views show an item's cloud state in its tile's corner, as Details does after the
+/// name: an online-only file has the mark, a plain one none.
+#[gpui::test]
+fn a_tile_shows_the_cloud_state_in_its_corner(cx: &mut TestAppContext) {
+    const REPARSE: u32 = 0x400;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\cloud",
+        vec![
+            Entry::new(
+                "a.txt",
+                EntryKind::File,
+                1,
+                None,
+                REPARSE | RECALL_ON_DATA_ACCESS,
+            ),
+            file("b.txt", 1),
+        ],
+    );
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\cloud");
+    wait_until(cx, &view, "load", loaded(r"C:\cloud"));
+    cx.simulate_keystrokes("ctrl-shift-3");
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("corner-marks-0").is_some(),
+        "the online-only file's tile says so"
+    );
+    assert!(
+        cx.debug_bounds("corner-marks-1").is_none(),
+        "a plain file's has nothing"
+    );
+}

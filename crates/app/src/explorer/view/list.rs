@@ -710,6 +710,40 @@ impl Explorer {
         })
     }
 
+    /// What a tile says in its top-right corner: how the item compares with the other folder's,
+    /// and its cloud state, on a small round surface of its own so it reads on any photo.
+    fn corner_marks(
+        &self,
+        ix: usize,
+        entry: &Entry,
+        (in_cloud, sync): (bool, Option<fylix_core::entry::CloudSync>),
+    ) -> Option<Div> {
+        let compared = super::super::compare::compare_badge(self.compare_mark(&entry.name));
+        let cloud = cloud_badge(ix, entry, in_cloud, sync).map(|badge| {
+            div()
+                .size(theme::s_20())
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme::R_FULL)
+                .bg(theme::overlay())
+                .shadow(theme::elev_tooltip())
+                .child(badge)
+        });
+        (compared.is_some() || cloud.is_some()).then(|| {
+            div()
+                .debug_selector(move || format!("corner-marks-{ix}"))
+                .absolute()
+                .top(theme::s_4())
+                .right(theme::s_4())
+                .flex()
+                .items_center()
+                .gap(theme::s_4())
+                .children(compared)
+                .children(cloud)
+        })
+    }
+
     /// The play mark on a video's frame, so it isn't taken for a photo (#481).
     fn play_mark(
         &self,
@@ -768,6 +802,8 @@ impl Explorer {
             .map(|r| (Arc::clone(&r.name), (r.input.clone(), r.problem)));
         let tile = self.tile();
         let left = self.measured.grid_left;
+        let in_cloud = self.current_path().is_some_and(|p| self.in_cloud(p));
+        let sync = self.cloud.snapshot();
         rows.iter()
             .map(|row| {
                 let tiles: Vec<AnyElement> = (row.start..row.end.min(entries.len()))
@@ -783,16 +819,12 @@ impl Explorer {
                         let image = images.get(k).cloned().flatten();
                         let play = self.play_mark(entry, image.as_deref(), shares, tile);
                         let label = self.tile_label(ix, entry, rename_input, cx);
-                        // Folder compare badge (top-right) and check box (top-left)
-                        let badge =
-                            super::super::compare::compare_badge(self.compare_mark(&entry.name))
-                                .map(|badge| {
-                                    div()
-                                        .absolute()
-                                        .top(theme::s_4())
-                                        .right(theme::s_4())
-                                        .child(badge)
-                                });
+                        // Compare badge and cloud state (top-right), check box (top-left).
+                        let badge = self.corner_marks(
+                            ix,
+                            entry,
+                            (in_cloud, sync.get(&entry.name).copied()),
+                        );
                         let check = self.tile_check(ix, is_selected, cx);
                         let drops = (self.drop_dir(ix), self.drop_program(ix));
                         Self::item_shell(ix, is_selected, is_cursor, focused, drops, cx)
