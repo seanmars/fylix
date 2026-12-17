@@ -2,7 +2,7 @@ start_window_move posts WM_SYSCOMMAND SC_MOVE|HTCAPTION: a posted WM_NCLBUTTONDO
 the search box took, so the move loop never started.
 
 diff --git a/src/window.rs b/src/window.rs
-index 9e7d5b7e1a11d51390d9986af96c8acc4eb51bce..799fd8c4d5d7cafad15850a78c67517e58ac1aea 100644
+index 3c9315d0fddd41ba241c514ce9929d6755aba1cc..5d9836271fc904c056c207a0c5aa5c78a43903ee 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -1105,7 +1105,10 @@ impl PlatformWindow for WindowsWindow {

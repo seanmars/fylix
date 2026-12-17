@@ -76,7 +76,7 @@ index 7633b5451e08735cf30dfba287da65aefc1b5cc1..d608a5830852afa8fd13884d7dd5025e
  pub(crate) fn logical_point(x: f32, y: f32, scale_factor: f32) -> Point<Pixels> {
      Point {
 diff --git a/src/window.rs b/src/window.rs
-index f370b7296360e57e5d0ff8d6d87a4b6d5885c19b..657535b438984c54750836180cf04396ca26ad1d 100644
+index 016c130d30405f9944c3a6363f391a144278ce66..4016828d810ca79535496f1629f1d33454b7a39b 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -838,7 +838,13 @@ impl PlatformWindow for WindowsWindow {
