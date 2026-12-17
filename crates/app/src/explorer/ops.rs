@@ -22,7 +22,8 @@ use super::{AppEvent, Explorer, spawn_thread};
 use crate::finish_first::deliver;
 use crate::shell::WindowRef;
 use crate::shell::{
-    ClipboardFiles, FileOp, Landing, OpOutcome, OpProgress, Placed, SettledOp, ShellError, Undo,
+    ClipboardFiles, FileOp, ItemFailure, Landing, OpOutcome, OpProgress, Placed, SettledOp,
+    ShellError, Undo,
 };
 use crate::text_input::{InputEvent, TextInput};
 
@@ -480,6 +481,26 @@ pub(crate) fn changes_share_list(op: &FileOp) -> bool {
     }
 }
 
+/// The folders `op` would copy or move into themselves, or into a folder inside them, as
+/// failures. With any, none of it is done: the same is no drop target at all (`dnd.rs`), and the
+/// copy engine would only find out after the items before it are done.
+fn into_itself(op: &FileOp) -> Vec<ItemFailure> {
+    let (FileOp::Copy { sources, dest } | FileOp::Move { sources, dest }) = op else {
+        return Vec::new();
+    };
+    sources
+        .iter()
+        .filter(|source| fylix_core::path::is_within(dest, source))
+        .map(|source| {
+            ItemFailure::new(
+                source.clone(),
+                fylix_core::failure::FailReason::Other,
+                t!("fail.into_itself").into_owned(),
+            )
+        })
+        .collect()
+}
+
 /// How a job ended: result, how to undo what completed, whether the external copy program took
 /// it over, for a copy or move the names its items landed under in the destination (Keep both
 /// gives some new ones) when known, and the items that failed only because the destination can't
@@ -593,6 +614,10 @@ impl JobEnv {
         if changes_share_list(op) {
             let refused = std::io::Error::other(t!("error.share_list").into_owned());
             return (Err(refused.into()), None, false, None, None);
+        }
+        let failed = into_itself(op);
+        if !failed.is_empty() {
+            return (Err(ShellError::Items { failed }), None, false, None, None);
         }
         // Servers (SFTP, WebDAV) are Fylix's own: the external copy program and verify-after-copy
         // only see local and network-share paths.
