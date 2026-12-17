@@ -1298,13 +1298,12 @@ impl PreviewPane {
         };
         // The height the user dragged the boundary to replaces the automatic one.
         let dragged = self.dragged_frame_h();
+        // Never less than the least height: a window tool can roll the window up to its title
+        // bar, and a part of that is less (#1625).
+        let cap = dragged.unwrap_or(auto_h).max(pane_frame_min_h());
         // A picture with a known shape doesn't get a frame taller than it is at this width, so
         // the boundary handle sits right under it.
-        let frame_h = hugged_frame_h(
-            dragged.unwrap_or(auto_h),
-            frame_w,
-            Self::content_size(&preview.body),
-        );
+        let frame_h = hugged_frame_h(cap, frame_w, Self::content_size(&preview.body));
         // The frame takes up to `frame_h` and gives height back in a short window, so the name and
         // details below it stay on screen. PDF pages fit the height it got (measured at the last
         // layout; drawn once more when that changes).
