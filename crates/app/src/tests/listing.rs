@@ -812,7 +812,10 @@ fn marquee_takes_the_tiles_under_it(
             continue;
         }
         // A point on the tile's top edge: a box from just above it reaches the row above, rightly.
-        let ix = names.iter().position(|n| *n == clicked[0]).expect("a listed name");
+        let ix = names
+            .iter()
+            .position(|n| *n == clicked[0])
+            .expect("a listed name");
         let visual: &'static str = format!("tile-visual-{ix}").leak();
         let tile_top = cx.debug_bounds(visual).expect("the tile drawn").top() - crate::theme::s_4();
         if at.y - tile_top < px(3.) {

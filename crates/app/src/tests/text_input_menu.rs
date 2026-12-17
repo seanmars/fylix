@@ -807,5 +807,8 @@ fn shift_up_and_down_select_to_the_ends_of_the_name(cx: &mut TestAppContext) {
     assert_eq!(input.read_with(cx, |i, _| i.selection()), 0..11);
     cx.simulate_keystrokes("right left left shift-up");
     assert_eq!(input.read_with(cx, |i, _| i.selection()), 0..9);
-    assert!(view.update(cx, |v, _| v.renaming.is_some()), "still renaming");
+    assert!(
+        view.update(cx, |v, _| v.renaming.is_some()),
+        "still renaming"
+    );
 }

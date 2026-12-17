@@ -397,5 +397,8 @@ fn up_on_home_stays_on_home(cx: &mut TestAppContext) {
         cx.debug_bounds("home-path-row").is_some(),
         "Home still shows"
     );
-    assert!(view.update(cx, |v, _| loaded(r"C:\work")(v)), "the folder under it stays");
+    assert!(
+        view.update(cx, |v, _| loaded(r"C:\work")(v)),
+        "the folder under it stays"
+    );
 }
