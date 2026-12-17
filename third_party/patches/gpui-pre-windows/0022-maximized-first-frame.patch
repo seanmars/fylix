@@ -1,0 +1,19 @@
+A window that opens maximized is shown maximized in its first placement, with no flash at its restored size.
+
+diff --git a/src/window.rs b/src/window.rs
+index 80d1122fec011ca464057bf408b5c37bc51f4605..f370b7296360e57e5d0ff8d6d87a4b6d5885c19b 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -708,7 +708,11 @@ impl WindowsWindow {
+             retrieve_window_placement(hwnd, display, params.bounds, &this.state.border_offset)?;
+         if params.show {
+             let mut placement = placement;
+-            if !params.focus {
++            if params.maximized && params.focus {
++                // Arke: shown maximized from the first frame (placement's normal rect is the
++                // restore bounds), not shown at those bounds and maximized by `zoom` after (#244).
++                placement.showCmd = SW_SHOWMAXIMIZED.0 as u32;
++            } else if !params.focus {
+                 placement.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+             }
+             unsafe { SetWindowPlacement(hwnd, &placement)? };
