@@ -1,0 +1,21 @@
+A file drop from another program counts as mouse input, so a drop right after typing hovers what is
+under it and lands there.
+
+diff --git a/src/window.rs b/src/window.rs
+index fd15daeb00586c7a622f79abd50a145e7852c55d..0ffa5b8b90c199ddb29a26e32b029e350b61fb99 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -6182,6 +6182,13 @@ impl Window {
+         self.last_input_modality = match &event {
+             PlatformInput::KeyDown(_) => InputModality::Keyboard,
+             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
++            // A drag from another program moves the pointer too, without mouse moves of this
++            // window's own: else a drop right after typing hovers nothing and lands nowhere.
++            PlatformInput::FileDrop(
++                FileDropEvent::Entered { .. }
++                | FileDropEvent::Pending { .. }
++                | FileDropEvent::Submit { .. },
++            ) => InputModality::Mouse,
+             PlatformInput::Touch(_) => InputModality::Touch,
+             _ => self.last_input_modality,
+         };
