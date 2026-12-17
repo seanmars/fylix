@@ -94,6 +94,14 @@ sidebar.tabs:
   es: Pestañas
   pt-BR: Guias
   ja: タブ
+sidebar.tab_pinned:
+  en: Pinned
+  zh-TW: 已釘選
+  zh-CN: 已固定
+  de: Angeheftet
+  es: Anclada
+  pt-BR: Fixada
+  ja: ピン留め済み
 sidebar.new_tab:
   en: New tab
   zh-TW: 新分頁
