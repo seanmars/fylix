@@ -92,6 +92,7 @@ mod menu_pin_looks;
 mod net_dialog;
 mod onboarding;
 mod op_center;
+mod op_news;
 mod op_queue;
 mod open_request;
 mod page_filter;

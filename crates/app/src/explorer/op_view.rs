@@ -187,13 +187,29 @@ impl Explorer {
             || self.ops_list.closing.is_some()
     }
 
-    /// Top bar button plus its open list; takes no space when there are no jobs or the setting
-    /// hides it (see [`Self::op_center_wanted`]).
+    /// Top bar button plus its open list, with the line a screen reader is told of the jobs
+    /// ([`crate::op_news`]); takes no space when there are no jobs or the setting hides it (see
+    /// [`Self::op_center_wanted`]).
     pub(super) fn render_op_center(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let button = self.op_center_and_list(window, cx)?;
+        let (turn, line) = OpCenter::news(cx).unzip();
+        Some(
+            div()
+                .id("op-news")
+                // For the line to be in: the button and the list have names of their own.
+                .role(gpui::Role::Group)
+                .flex_none()
+                .a11y_announce_each(turn.unwrap_or(0), || line)
+                .child(button)
+                .into_any_element(),
+        )
+    }
+
+    fn op_center_and_list(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let jobs = OpCenter::jobs(cx);
         if jobs.is_empty() || !self.op_center_wanted(cx) {
             return None;
