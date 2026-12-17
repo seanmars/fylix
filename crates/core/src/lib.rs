@@ -78,7 +78,9 @@ pub(crate) mod alloc_largest {
     }
 }
 // File formats live in fylix-formats; they keep their paths here (`fylix_core::office`, ...).
-pub use fylix_formats::{design, exif, highlight, markdown, office, text, text_lines};
+pub use fylix_formats::{
+    design, exif, highlight, markdown, office, photo_header, raw, text, text_lines,
+};
 
 pub mod archive;
 pub mod collate;

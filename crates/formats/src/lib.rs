@@ -21,5 +21,7 @@ pub mod exif;
 pub mod highlight;
 pub mod markdown;
 pub mod office;
+pub mod photo_header;
+pub mod raw;
 pub mod text;
 pub mod text_lines;
