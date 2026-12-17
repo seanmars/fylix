@@ -167,12 +167,13 @@ enum HostRequest {
         keys: u32,
         allowed: u32,
     },
-    /// Ejecting an optical drive with the shell's `eject` verb on its root (a mounted image can't
-    /// be released from a standard user's process otherwise). The host retires after it, as
-    /// after a command.
-    Eject {
+    /// A shell verb on an item: `eject` on an optical drive's root (a mounted image can't be
+    /// released from a standard user's process otherwise), `properties` when the item's menu
+    /// can't run it. The host retires after it, as after a command.
+    DriveVerb {
         id: u64,
         root: PathBuf,
+        verb: String,
     },
 }
 
@@ -194,8 +195,8 @@ enum Reply {
     Submenu(Vec<ShellMenuEntry>),
     /// A drop for the shell was taken.
     Dropped,
-    /// The drive was ejected.
-    Ejected,
+    /// The verb was run on the drive.
+    DriveVerbRan,
     /// The host has warmed up (sent as [`WARM_REPLY`], unasked).
     Warm,
     /// A whole menu has been read for [`STUCK_AFTER`] (sent as [`STUCK_REPLY`], unasked): where it
@@ -314,10 +315,10 @@ where
                         crate::platform::sys::drop_marshaled_on_folder(data, folder, keys, allowed);
                     host_reply(id, dropped.map(|()| Reply::Dropped))
                 }
-                HostRequest::Eject { id, root } => {
+                HostRequest::DriveVerb { id, root, verb } => {
                     invoked = true;
-                    let ejected = crate::platform::sys::eject_with_shell_verb(root);
-                    host_reply(id, ejected.map(|()| Reply::Ejected))
+                    let ran = crate::platform::sys::run_shell_verb(root, verb);
+                    host_reply(id, ran.map(|()| Reply::DriveVerbRan))
                 }
                 // Told what to warm up with after warming up already: too late to matter.
                 HostRequest::Warm { .. }
@@ -1891,22 +1892,30 @@ pub(crate) fn drop_on_folder(
 /// (the caller ejects the device instead); otherwise the outcome, with the reason on failure.
 /// The host then retires, as after a command, and the spare takes its place. Background thread.
 pub(crate) fn eject_with_verb(root: &std::path::Path) -> Option<Result<(), String>> {
+    run_drive_verb(root, "eject")
+}
+
+/// Runs the shell's verb `verb` on `root` (a drive's root, or any item) in the host, as
+/// [`eject_with_verb`] does for `eject`. Returns once the verb was started, not once the window
+/// it opens is closed. `None` when there is no host to run it in. Background thread.
+pub(crate) fn run_drive_verb(root: &std::path::Path, verb: &str) -> Option<Result<(), String>> {
     if !isolated() {
         return None;
     }
     let started = with_host(|h| {
         // The verb may show a window of its own; let it come to the front.
         crate::platform::sys::allow_foreground(h.child.id());
-        let wait = submit(h, |id| HostRequest::Eject {
+        let wait = submit(h, |id| HostRequest::DriveVerb {
             id,
             root: root.to_path_buf(),
+            verb: verb.to_owned(),
         })?;
         Ok((h.generation, wait))
     });
     let (generation, wait) = match started {
         Ok(started) => started,
         Err(e) => {
-            log::warn!("menu host unavailable for eject: {e}");
+            log::warn!("menu host unavailable for {verb}: {e}");
             return None;
         }
     };

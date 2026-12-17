@@ -1815,6 +1815,19 @@ impl Shell for WinShell {
         std::fs::metadata(zone_stream(path)).is_ok()
     }
 
+    fn run_path_verb(&self, path: &Path, verb: &str) -> Result<(), ShellError> {
+        debug_assert!(
+            !fylix_core::fs::is_ui_thread(),
+            "run_path_verb must not run on the UI thread"
+        );
+        // Run in the menu host, which the item's own shell code is kept in.
+        match crate::shell_host::run_drive_verb(path, verb) {
+            None => Err(ShellError::HostGone),
+            Some(Err(reason)) => Err(ShellError::Host(reason)),
+            Some(Ok(())) => Ok(()),
+        }
+    }
+
     fn unblock(&self, path: &Path) -> Result<(), ShellError> {
         debug_assert!(!fylix_core::fs::is_ui_thread());
         Ok(std::fs::remove_file(zone_stream(path))?)
