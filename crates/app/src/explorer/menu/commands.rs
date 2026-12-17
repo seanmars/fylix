@@ -14,6 +14,7 @@ use crate::explorer::ops::{
 };
 use crate::explorer::{AppEvent, Explorer, ExplorerEvent, Refresh, ViewDetails, spawn_thread};
 use crate::settings::SettingsStore;
+use crate::shell::SHARE_VERB;
 
 impl Explorer {
     #[expect(
@@ -55,6 +56,9 @@ impl Explorer {
             return;
         };
         window.focus(&self.list_focus, cx);
+        let shares = menu
+            .verb_of(command)
+            .is_some_and(|verb| verb.eq_ignore_ascii_case(SHARE_VERB));
         let targets = menu.targets;
         let pending_drop = self.pending_drop.take();
         match command {
@@ -282,6 +286,9 @@ impl Explorer {
             }
             // Disabled rows like "Loading..."; never executed.
             C::DropCancel | C::MoreOptions | C::PinPending(_) => {}
+            C::Shell(_) | C::ShellPart { .. } if shares => {
+                self.share_files(&targets, keep.into_iter().chain(others), cx);
+            }
             C::Shell(id) => {
                 if let Some(session) = menu.shell_session {
                     self.invoke_shell_menu(session, id, others, menu.position, window);
