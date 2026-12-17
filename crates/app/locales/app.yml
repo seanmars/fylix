@@ -8580,6 +8580,14 @@ recycle.confirm_restore_all_other:
   es: "%{count} elementos volverán a donde estaban."
   pt-BR: "%{count} itens voltarão para onde estavam."
   ja: "%{count} 個の項目が元の場所に戻ります。"
+title.admin:
+  en: "Running as administrator: folders opened by other programs each get their own window. Start Fylix normally to avoid this."
+  zh-TW: "正以系統管理員身分執行：其他程式打開的資料夾會各開一個視窗。以一般方式啟動 Fylix 就不會這樣。"
+  zh-CN: "正以管理员身份运行：其他程序打开的文件夹会各开一个窗口。以普通方式启动 Fylix 就不会这样。"
+  de: "Läuft als Administrator: Ordner, die andere Programme öffnen, erhalten je ein eigenes Fenster. Fylix normal starten, um das zu vermeiden."
+  es: "Se ejecuta como administrador: cada carpeta que abran otros programas tendrá su propia ventana. Inicie Fylix normalmente para evitarlo."
+  pt-BR: "Executando como administrador: cada pasta aberta por outros programas terá sua própria janela. Inicie o Fylix normalmente para evitar isso."
+  ja: "管理者として実行中: 他のプログラムが開くフォルダーはそれぞれ別のウィンドウになります。通常どおり Fylix を起動すれば防げます。"
 ops.center_title:
   en: "File operations"
   zh-TW: "檔案操作"

@@ -37,6 +37,33 @@ use super::{Explorer, ExplorerEvent, GoUp};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::theme;
+use crate::workspace::TooltipBelowExt as _;
+
+/// Set while this Fylix runs as administrator beside a desktop that doesn't (#955). It never
+/// becomes the resident Fylix, so every folder another program opens as administrator gets a window
+/// of its own: [`admin_mark`] says so.
+pub(crate) struct AdminAlone;
+
+impl gpui::Global for AdminAlone {}
+
+/// Windows' shield in the title row, which says on hover that Fylix runs as administrator and what
+/// that means.
+fn admin_mark() -> AnyElement {
+    let text = t!("title.admin");
+    div()
+        .id("admin-mark")
+        .debug_selector(|| "admin-mark".to_owned())
+        .a11y(gpui::Role::Image, text.to_string())
+        .relative()
+        .flex_none()
+        .size(theme::h_ctl())
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(crate::components::uac_shield(theme::icon()))
+        .tooltip_below(text.into_owned())
+        .into_any_element()
+}
 
 /// Share of the title row the search box takes at rest.
 const SEARCH_SHARE: f32 = 0.45;
@@ -283,6 +310,7 @@ impl Explorer {
             self.render_op_center(window, cx)
                 .map(IntoElement::into_any_element),
         );
+        controls.extend(cx.has_global::<AdminAlone>().then(admin_mark));
         // The window buttons and the space after them, which the bands above and below the
         // controls leave alone (maximized, the buttons reach up to the screen edge).
         let caption_w = theme::h_ctl() * 3. + theme::s_2() * 2. + theme::s_8();

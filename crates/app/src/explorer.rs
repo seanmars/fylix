@@ -49,6 +49,7 @@ pub(crate) mod gesture;
 mod git_roots;
 pub(crate) mod groups;
 mod icons;
+mod late_files;
 mod layout;
 mod localized_names;
 mod markdown_view;
@@ -106,7 +107,7 @@ pub(crate) use preview::VideoShown;
 pub(crate) use preview::{PreviewBody, PreviewData};
 #[cfg(test)]
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
-pub(crate) use top_bar::TitleLayout;
+pub(crate) use top_bar::{AdminAlone, TitleLayout};
 
 // The confirmation's keys, which the Recycle Bin's confirmation uses too (#844).
 pub(crate) use confirm::{ConfirmButton, ConfirmKeys, confirm_keys};

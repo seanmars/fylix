@@ -1140,6 +1140,10 @@ const NOT_DRAWN: &[(&str, &str)] = &[
          from it",
     ),
     (
+        "explorer/top_bar.rs AdminAlone",
+        "set before the first window opens, if at all, and never changed",
+    ),
+    (
         "finish_first.rs Waiting",
         "a quit waiting for file operations; nothing draws from it",
     ),

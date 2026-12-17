@@ -451,6 +451,9 @@ fn app_main(mut args: Args) {
         .with_assets(Assets)
         .with_quit_mode(QuitMode::Explicit);
     app.run(move |cx: &mut App| {
+        if elevated && !resident {
+            cx.set_global(explorer::AdminAlone);
+        }
         start_type_names(cx);
         platform::sys::sync_ui_settings(cx);
         frame_probe::init();

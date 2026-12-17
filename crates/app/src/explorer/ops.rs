@@ -1706,6 +1706,8 @@ impl Explorer {
                         .first()
                         .and_then(|p| p.file_name())
                         .map(|n| (n.to_string_lossy().into_owned(), files.paths.len()));
+                    // Kept until they are copied.
+                    let late = super::late_files::fetch(&files.paths, &progress.cancel);
                     let op = if cut {
                         FileOp::Move {
                             sources: files.paths,
@@ -1719,6 +1721,7 @@ impl Explorer {
                     };
                     verb = op.verb();
                     let (result, undo, handed_off, landed, lossy) = env.run(&op, &progress);
+                    drop(late);
                     if let Some(names) = landed {
                         follow.select = names;
                     }
