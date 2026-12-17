@@ -8708,6 +8708,14 @@ ops.state_paused:
   es: En pausa
   pt-BR: Pausado
   ja: 一時停止中
+ops.state_received:
+  en: "%{size} received"
+  zh-TW: 已收到 %{size}
+  zh-CN: 已收到 %{size}
+  de: "%{size} empfangen"
+  es: "%{size} recibidos"
+  pt-BR: "%{size} recebidos"
+  ja: "%{size} 受信済み"
 ops.state_stopping:
   en: "Stopping…"
   zh-TW: "正在停止…"
