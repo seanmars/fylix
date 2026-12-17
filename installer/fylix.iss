@@ -121,6 +121,17 @@ Name: "zhcn"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 [Messages]
 ; The tasks page starts the install (no Ready page), and its button says so.
 en.SelectTasksLabel2=Select the additional tasks you would like Setup to perform while installing [name], then click Install.
+#if Arch == "arm64"
+; What Setup says on a PC `ArchitecturesAllowed` leaves out (a Windows too old has a message of its
+; own). Its usual text blames the version of Windows (#1507).
+en.WindowsVersionNotSupported=This is the ARM64 version of Fylix, for Windows PCs with an ARM processor. This PC needs the x64 one, the setup without "arm64" in its name, on the same download page.
+#if ZhTw
+zhtw.WindowsVersionNotSupported=這是 Fylix 的 ARM64 版，給使用 ARM 處理器的 Windows 電腦。這台電腦要用 x64 版：同一個下載頁中檔名沒有「arm64」的安裝檔。
+#endif
+#if ZhCn
+zhcn.WindowsVersionNotSupported=这是 Fylix 的 ARM64 版，给使用 ARM 处理器的 Windows 电脑。这台电脑要用 x64 版：同一个下载页中文件名没有“arm64”的安装包。
+#endif
+#endif
 
 [CustomMessages]
 en.KeepSettings=Keep your Fylix settings, pinned folders and workspaces for next time?
