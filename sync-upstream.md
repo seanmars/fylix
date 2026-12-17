@@ -160,10 +160,15 @@
 
 第四輪整合後（`c4fdc428`）：`cargo fmt --all --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo xtask gpui-patches check` 都通過；`cargo nextest run --workspace --no-fail-fast` 3,394 個全部通過。所有 commit 標題都通過 `tools/check-commit-msg.sh`。
 
+PR #29 的 CI（`f89e5919`）全部通過，包括本機沒有跑的 `cargo shear`、`cargo deny`、Linux 的可攜性檢查與執行檔大小。CI 第一次執行時擋下三項，都已修正：
+
+- `typos`：commit hash 與兩個測試故意用的字。`.typos.toml` 加上反引號 hash 的忽略規則與這兩個字。
+- `portable crates (linux)`：只在 Windows 存在的 `MediaStore::drives_changed` 呼叫要加 `#[cfg(windows)]`；unported 平台的 `WindowRef` 路徑錯誤。
+- `exe size`：thin-LTO 版本比 base 大 2.44 MB，達 57,203,200 bytes。新增的依賴很小，增加的是移植的程式碼。依預算檔的規定，兩個預算一起提高約 2.5 MB（thin 57,500,000、fat 54,300,000），與上游在同期提高預算的做法一致。可選的 `40400003` 可縮小約 3 MB，沒有移植。
+
 ### 尚未驗證
 
 - `installer/fylix.iss` 的改動（`92b8327c`、`98cfb14d`、`7515bf9d`、`94577c1d`）沒有編譯過，本機沒有 Inno Setup。
-- 沒有跑 `cargo shear`，本機沒有安裝 `cargo-shear`。
 - 沒有自動測試，需要手動確認：
   - 檔案操作：拖放到檔案總管時在背景複製（`a12b718b`）、取消卡在無回應磁碟的操作（`1ddfd7b7`）、WeChat 拖放（`60a61835`）、Splashtop 貼上（`6bf94c30`）、拖到工作列按鈕（`91231c65`）、桌面殘影圖示（`905341be`）。
   - 磁碟：VHD／ISO 退出與光碟結束寫入（上游也未在真的燒錄機上測試）、BitLocker 隨身碟熱插拔、NoDrives 原則、Windows Terminal、「記住我的認證」、手機批次讀取。
