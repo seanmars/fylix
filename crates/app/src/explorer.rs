@@ -333,6 +333,12 @@ pub(crate) enum AppEvent {
     Places(Vec<Place>),
     /// Refreshed disk capacity: (root, (free, total)).
     DiskSpace(Vec<(PathBuf, (u64, u64))>),
+    /// The folder shown (`gone`) no longer exists: `to` is the nearest folder above it that does,
+    /// which the pane goes to if it still shows `gone`.
+    FolderGone {
+        gone: PathBuf,
+        to: PathBuf,
+    },
     OpenFailed {
         path: PathBuf,
         error: crate::shell::ShellError,

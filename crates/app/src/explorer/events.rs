@@ -53,6 +53,7 @@ impl Explorer {
                     cx.notify();
                 }
             }
+            AppEvent::FolderGone { gone, to } => self.leave_gone_folder(&gone, to, cx),
             AppEvent::OpenFailed { path, error } => {
                 let name = path.file_name().unwrap_or(path.as_os_str());
                 self.error = Some(
@@ -496,8 +497,59 @@ impl Explorer {
         // Server unreachable: reopen automatically when it comes back (e.g. VPN connects).
         if offline {
             self.schedule_auto_retry(path, cx);
+        } else if kind == FailKind::Other && !restore && self.current_path() == Some(path.as_path())
+        {
+            // Listing the folder shown again failed: it may have been deleted.
+            self.ask_if_gone(path);
         }
         cx.notify();
+    }
+
+    /// The folder shown couldn't be listed again: if it no longer exists (deleted, or moved away,
+    /// here or by another program), the nearest folder above it that does is found in the
+    /// background and answered with [`AppEvent::FolderGone`]. A folder that is still there (no
+    /// access any more, a drive that stopped answering) is left as it is.
+    fn ask_if_gone(&self, path: PathBuf) {
+        let fs = Arc::clone(&self.services.fs);
+        let tx = self.events_tx.clone();
+        spawn_thread("folder-gone", move || {
+            // A folder being deleted reads as "access denied" until the last handle on it (a
+            // watcher's, a program's) is closed: give that a moment before deciding it stays.
+            let mut missing = false;
+            for _ in 0..10 {
+                match fs.stat(&path) {
+                    Ok(_) => return,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        missing = true;
+                        break;
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                }
+            }
+            if !missing {
+                return;
+            }
+            let to = path
+                .ancestors()
+                .skip(1)
+                .find(|p| fs.stat(p).is_ok_and(|e| e.is_dir_like()))
+                .map(Path::to_path_buf);
+            if let Some(to) = to {
+                let _ = tx.send(AppEvent::FolderGone { gone: path, to });
+            }
+        });
+    }
+
+    /// The folder shown was deleted (or moved away): go to `to`, the nearest folder above it that
+    /// is still there, as File Explorer does, instead of staying on a list that can't change any
+    /// more (split panes included: each pane does this on its own).
+    fn leave_gone_folder(&mut self, gone: &Path, to: PathBuf, cx: &mut Context<Self>) {
+        if self.current_path() != Some(gone) || self.pending.is_some() {
+            return;
+        }
+        self.error = None;
+        self.error_action = None;
+        self.navigate(to, NavKind::New, cx);
     }
 
     /// The location opened was a file (a full path typed or pasted in the path bar, a command line
