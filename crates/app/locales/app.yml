@@ -5940,6 +5940,14 @@ fail.disk_full:
   es: No hay espacio suficiente para “%{name}”
   pt-BR: Espaço insuficiente para “%{name}”
   ja: "「%{name}」の空き領域が足りません"
+fail.too_big_for_drive:
+  en: "“%{name}” is too large for this drive: FAT32 can't hold files over 4 GB"
+  zh-TW: "「%{name}」太大，無法放進這個磁碟機：FAT32 無法存放超過 4 GB 的檔案"
+  zh-CN: "“%{name}”太大，无法放入此驱动器：FAT32 无法存放超过 4 GB 的文件"
+  de: "„%{name}“ ist zu groß für dieses Laufwerk: FAT32 kann keine Dateien über 4 GB speichern"
+  es: "“%{name}” es demasiado grande para esta unidad: FAT32 no admite archivos de más de 4 GB"
+  pt-BR: "“%{name}” é grande demais para esta unidade: o FAT32 não aceita arquivos com mais de 4 GB"
+  ja: "「%{name}」は大きすぎてこのドライブに保存できません。FAT32 には 4 GB を超えるファイルを保存できません"
 fail.offline:
   en: "Can't reach the network location of “%{name}”"
   zh-TW: "無法連線到「%{name}」所在的網路位置"
@@ -6076,6 +6084,14 @@ fail.why_disk_full:
   es: no hay espacio suficiente
   pt-BR: espaço insuficiente
   ja: 空き領域が足りません
+fail.why_too_big_for_drive:
+  en: FAT32 can't hold files over 4 GB
+  zh-TW: FAT32 無法存放超過 4 GB 的檔案
+  zh-CN: FAT32 无法存放超过 4 GB 的文件
+  de: FAT32 kann keine Dateien über 4 GB speichern
+  es: FAT32 no admite archivos de más de 4 GB
+  pt-BR: o FAT32 não aceita arquivos com mais de 4 GB
+  ja: FAT32 には 4 GB を超えるファイルを保存できません
 fail.why_name_taken:
   en: an item with the same name appeared there meanwhile
   zh-TW: 期間那裡出現了同名的項目
