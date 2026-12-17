@@ -482,6 +482,50 @@ fn the_path_bar_folders_have_the_sidebar_menu(cx: &mut TestAppContext) {
     );
 }
 
+/// The menus drawn by the window follow Settings › Context menu as the file list's does: a row
+/// turned off there is left out of the address bar's folder menu too, and a row dragged first
+/// comes first there.
+#[gpui::test]
+fn the_path_bar_menu_follows_the_menu_settings(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.menu_hidden = vec!["copy_path".into()];
+                    let mut order = crate::menu_order::DEFAULT.to_vec();
+                    order.retain(|k| *k != "properties");
+                    order.insert(0, "properties");
+                    st.menu_order = crate::menu_order::stored(&order);
+                },
+                cx,
+            );
+        });
+    });
+    refresh(cx);
+    let folder = cx
+        .debug_bounds("crumb-1")
+        .expect("work in the path bar")
+        .center();
+    cx.simulate_mouse_down(folder, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(folder, MouseButton::Right, Modifiers::none());
+    refresh(cx);
+    let menu = ws.update(cx, |ws, _| ws.menu_labels()).unwrap_or_default();
+    assert!(
+        !menu.contains(&t!("menu.copy_path").into_owned()),
+        "turned off: {menu:?}"
+    );
+    assert_eq!(
+        menu.first(),
+        Some(&t!("menu.properties").into_owned()),
+        "dragged first: {menu:?}"
+    );
+    assert!(
+        menu.contains(&t!("sidebar.open_in_new_tab").into_owned()),
+        "{menu:?}"
+    );
+}
+
 // ─── Tab and Shift+Tab walk the stops (#322) ───
 
 /// Where Tab sees the keyboard (`workspace/sidebar_keys.rs`): "list0", "sidebar", "path",

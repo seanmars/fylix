@@ -18,7 +18,7 @@ use crate::explorer::{
     Cues, MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuHome, MenuLeft, MenuRight, MenuUp,
     access_key_text, access_text, assign_access, kind_icon,
 };
-use crate::settings::{FavoritesView, SettingsStore};
+use crate::settings::{FavoritesView, Settings, SettingsStore};
 use crate::shell::{Access, PlaceKind};
 use crate::theme::{self, UiFont as _};
 use crate::workspace::{Tab, Workspace};
@@ -143,6 +143,53 @@ fn menu_access(items: &[SidebarRow]) -> Vec<Option<Access>> {
         .map(|(label, action)| (access_name(label, action), &**label))
         .collect();
     assign_access(&rows)
+}
+
+/// The key of `action`'s row in Settings › Context menu (`menu_order::DEFAULT`), for the rows
+/// these menus share with the file list's.
+const fn pref_key(action: &SidebarAction) -> Option<&'static str> {
+    use SidebarAction as A;
+    match action {
+        A::OpenFile(_) => Some("open"),
+        A::OpenInNewTab(_) => Some("new_tab"),
+        A::TogglePin(_) => Some("pin"),
+        A::OpenTerminal(_) => Some("terminal"),
+        A::OpenInExplorer(_) => Some("reveal"),
+        A::CopyPath(_) => Some("copy_path"),
+        A::Properties(..) => Some("properties"),
+        _ => None,
+    }
+}
+
+/// `items` as Settings › Context menu has the file list's menu: the rows turned off there left
+/// out, and the rest in the order dragged to there. The menus of the sidebar, Home and the address
+/// bar are drawn here, not by the list, and showed both settings no heed.
+fn follow_menu_settings(items: Vec<SidebarRow>, settings: &Settings) -> Vec<SidebarRow> {
+    use crate::menu_order::Slot;
+    let items = match crate::menu_order::ranks(&settings.menu_order) {
+        // No separator rows here (lines fall where the kind of row changes): `None` stands for
+        // one, and none comes back.
+        Some(ranks) => crate::menu_order::arrange(
+            items.into_iter().map(Some).collect(),
+            ranks,
+            |row| {
+                row.as_ref()
+                    .and_then(|(_, action)| pref_key(action))
+                    .map_or(Slot::Follow, Slot::Key)
+            },
+            || None,
+        )
+        .into_iter()
+        .flatten()
+        .collect(),
+        None => items,
+    };
+    items
+        .into_iter()
+        .filter(|(_, action)| {
+            pref_key(action).is_none_or(|key| !settings.menu_hidden.iter().any(|h| h == key))
+        })
+        .collect()
 }
 
 /// A line goes above row `ix`: it starts another group than the row above.
@@ -453,6 +500,7 @@ impl Workspace {
         items: Vec<(SharedString, SidebarAction)>,
         cx: &mut Context<Self>,
     ) {
+        let items = follow_menu_settings(items, &SettingsStore::global(cx).read(cx).settings);
         let tabs = self.tab_ids();
         // As a Windows menu: the underlines come with the first key, unless it is set to show
         // them always or the menu was opened from the keyboard (`show_menu_cues`).
@@ -1106,5 +1154,51 @@ impl Workspace {
             ));
         }
         items
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{SidebarAction, follow_menu_settings, row};
+    use crate::settings::Settings;
+
+    fn labels(items: &[super::SidebarRow]) -> Vec<&str> {
+        items.iter().map(|(label, _)| &**label).collect()
+    }
+
+    /// Rows turned off in Settings › Context menu are left out, the rest keep the order dragged
+    /// to there, and rows without an entry there stay after the row before them.
+    #[test]
+    fn side_menus_follow_the_menu_settings() {
+        let place = PathBuf::from(r"C:\w");
+        let items = || {
+            vec![
+                row("tab".into(), SidebarAction::OpenInNewTab(place.clone())),
+                row("pin".into(), SidebarAction::TogglePin(place.clone())),
+                row("rename".into(), SidebarAction::RenamePlace(place.clone())),
+                row("path".into(), SidebarAction::CopyPath(place.clone())),
+                row(
+                    "props".into(),
+                    SidebarAction::Properties(place.clone(), true),
+                ),
+            ]
+        };
+        let mut settings = Settings::default();
+        assert_eq!(
+            labels(&follow_menu_settings(items(), &settings)),
+            ["tab", "pin", "rename", "path", "props"],
+            "as built"
+        );
+        settings.menu_hidden = vec!["copy_path".into()];
+        let mut order = crate::menu_order::DEFAULT.to_vec();
+        order.retain(|k| *k != "pin");
+        order.push("pin");
+        settings.menu_order = crate::menu_order::stored(&order);
+        assert_eq!(
+            labels(&follow_menu_settings(items(), &settings)),
+            ["tab", "props", "pin", "rename"]
+        );
     }
 }
