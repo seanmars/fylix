@@ -18,6 +18,9 @@
 //!   custom icons from their `desktop.ini` (#274).
 //! - Both only on local fixed drives (cached per drive letter; the check itself runs in the
 //!   background).
+//! - A big JPEG's thumbnail is often the preview its EXIF block carries, read with the file's
+//!   first 128 KB alone (`fylix_core::thumbs::picture_thumbnail`). On a spinning disk the thumbnail
+//!   threads read one file at a time ([`DiskTurns`]), still decoding side by side.
 //! - The visible tab calls [`MediaStore::want`] every frame with visible items first; requests
 //!   scrolled away are dropped before work starts (`fylix_core::loader`).
 //! - Decoded images have a small budget: least recently used ones are freed and removed from the GPU
@@ -35,19 +38,22 @@ use std::time::{Duration, Instant, SystemTime};
 
 use fylix_core::Entry;
 use fylix_core::filetype::{
-    FileKind, MAX_THUMBNAIL_SOURCE, can_audio_thumbnail, can_design_thumbnail,
-    can_device_thumbnail, can_handler_thumbnail, can_office_thumbnail, can_oversized_thumbnail,
-    can_pdf_thumbnail, can_raw_thumbnail, can_thumbnail, can_video_thumbnail, design_file,
-    maybe_transport_stream, sniffed_kind, wants_system_icon, wants_type_icon, wants_url_icon,
+    FileKind, can_audio_thumbnail, can_design_thumbnail, can_device_thumbnail,
+    can_handler_thumbnail, can_office_thumbnail, can_oversized_thumbnail, can_pdf_thumbnail,
+    can_raw_thumbnail, can_thumbnail, can_video_thumbnail, design_file, maybe_transport_stream,
+    sniffed_kind, wants_system_icon, wants_type_icon, wants_url_icon,
 };
 use fylix_core::loader::Loader;
 use fylix_core::thumb_cache::{ThumbCache, ThumbKey};
-use fylix_core::thumbs::{SOURCE_SIZES, THUMBNAIL_SIZE, Thumbnail, decode_thumbnail};
+use fylix_core::thumbs::{
+    SOURCE_SIZES, THUMBNAIL_SIZE, Thumbnail, decode_thumbnail, picture_thumbnail,
+};
 use gpui::{
     App, AppContext, Context, Entity, EntityId, Global, RenderImage, Subscription, Task, WindowId,
 };
 use parking_lot::Mutex;
 
+use crate::disk_turns::DiskTurns;
 use crate::explorer::Services;
 use crate::media_budget::{Decoded, Pins};
 
@@ -508,7 +514,7 @@ pub(crate) struct MediaStore {
 
 /// Drive root (`C:\`, the letter in capitals, so `c:\` and `\\?\C:\` share one probe); `None` for
 /// UNC or relative paths (never thumbnailed unless they are a network location, [`is_unc`]).
-fn drive_root(path: &Path) -> Option<PathBuf> {
+pub(crate) fn drive_root(path: &Path) -> Option<PathBuf> {
     match path.components().next()? {
         Component::Prefix(p) => match p.kind() {
             std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) => Some(
@@ -518,6 +524,12 @@ fn drive_root(path: &Path) -> Option<PathBuf> {
         },
         _ => None,
     }
+}
+
+/// Whether the disk of the volume at `root` seeks, for [`DiskTurns`]. Tests read side by side:
+/// their files are in memory.
+fn drive_seeks(root: &Path) -> bool {
+    !cfg!(test) && crate::platform::sys::drive_seeks(root)
 }
 
 /// `\\server\share` or `\\?\UNC\server\share`: always a network location, no probe needed.
@@ -812,8 +824,10 @@ impl MediaStore {
     #[expect(clippy::too_many_lines, reason = "one short loader per kind of media")]
     fn new(services: Services, cx: &mut Context<Self>) -> Self {
         let (tx, rx) = flume::unbounded::<MediaEvent>();
+        let turns = Arc::new(DiskTurns::new(drive_seeks));
         let thumbs = {
             let fs = Arc::clone(&services.fs);
+            let turns = Arc::clone(&turns);
             let tx = tx.clone();
             Loader::new("thumbnail", 3, move |key: &MediaKey| {
                 #[cfg(test)]
@@ -838,9 +852,18 @@ impl MediaStore {
                     None if raw => {
                         fylix_core::thumbs::raw_thumbnail(fs.as_ref(), &key.path, key.px.max(1))
                     }
+                    // A picture: a big JPEG's EXIF preview when it is big enough, read alone;
+                    // otherwise the whole file. Reads of a spinning disk take turns.
                     None => {
-                        let bytes = fs.read(&key.path, MAX_THUMBNAIL_SOURCE).ok()?;
-                        let thumb = decode_thumbnail(&bytes, key.px.max(1)).ok();
+                        let turn = turns.turn(&key.path);
+                        let thumb = picture_thumbnail(
+                            fs.as_ref(),
+                            &key.path,
+                            key.px.max(1),
+                            turn.as_deref(),
+                        )
+                        .ok()?
+                        .ok();
                         if thumb.is_none() {
                             // Too big to decode here (#824), or a kind of file the decoder doesn't
                             // know (#751): asked of Windows from now on.
