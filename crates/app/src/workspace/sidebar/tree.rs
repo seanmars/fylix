@@ -48,6 +48,30 @@ pub(super) struct DriveSpace {
 /// Max subfolders listed per folder; past that a tree is not useful.
 const TREE_MAX_CHILDREN: usize = 500;
 
+/// What the file list hides, read from the settings: the hidden attribute and dot names unless
+/// "Show hidden items" is on, and protected system items unless they are shown. The tree lists
+/// by the same function ([`fylix_core::Entry::concealed_with`]), so it follows the setting (#1570).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Hiding {
+    show_hidden: bool,
+    dot_hidden: bool,
+    show_protected: bool,
+}
+
+impl Hiding {
+    fn of(settings: &crate::settings::Settings) -> Self {
+        Self {
+            show_hidden: settings.show_hidden,
+            dot_hidden: settings.hide_dotfiles,
+            show_protected: settings.show_protected,
+        }
+    }
+
+    fn conceals(self, entry: &fylix_core::Entry) -> bool {
+        entry.concealed_with(self.show_hidden, self.dot_hidden, self.show_protected)
+    }
+}
+
 /// Subfolders of a tree node; `None` while listing.
 type TreeChildren = Option<Rc<[PathBuf]>>;
 
@@ -68,6 +92,8 @@ pub(crate) struct Tree {
     children: std::collections::HashMap<PathBuf, TreeChildren>,
     /// Folders a background check found to have no subfolders (no chevron in the tree).
     leaf: HashSet<PathBuf>,
+    /// The hiding rules the lists above were made under.
+    hiding: Hiding,
 }
 
 impl Tree {
@@ -148,6 +174,21 @@ impl Tree {
         }
         self.leaf.extend(leaves);
         self.children.insert(dir, Some(dirs.into()));
+    }
+
+    /// The rules the file list hides items by are `now`: what was listed and checked under the
+    /// old ones is out of date. The folders open are listed again (the old lists show meanwhile),
+    /// returned; the others are forgotten and listed when expanded. `None` when nothing changed.
+    fn rehide(&mut self, now: Hiding) -> Option<Vec<PathBuf>> {
+        if self.hiding == now {
+            return None;
+        }
+        self.hiding = now;
+        self.leaf.clear();
+        let open: Vec<PathBuf> = self.open.union(&self.fav_open).cloned().collect();
+        self.children
+            .retain(|path, _| self.open.contains(path) || self.fav_open.contains(path));
+        Some(open)
     }
 }
 
@@ -704,11 +745,11 @@ impl Sidebar {
     }
 }
 
-/// Whether `dir` has at least one non-hidden subfolder. Stops at the first one.
-fn has_subfolder(fs: &dyn fylix_core::Fs, dir: &Path) -> bool {
+/// Whether `dir` has at least one subfolder the file list would show. Stops at the first one.
+fn has_subfolder(fs: &dyn fylix_core::Fs, dir: &Path, hiding: Hiding) -> bool {
     fs.read_dir(dir).is_ok_and(|iter| {
         iter.filter_map(Result::ok)
-            .any(|e| e.is_dir_like() && !e.is_hidden())
+            .any(|e| e.is_dir_like() && !hiding.conceals(&e))
     })
 }
 
@@ -718,11 +759,12 @@ fn list_subfolders(
     fs: &dyn fylix_core::Fs,
     dir: &Path,
     local: bool,
+    hiding: Hiding,
 ) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut dirs: Vec<PathBuf> = match fs.read_dir(dir) {
         Ok(iter) => iter
             .filter_map(Result::ok)
-            .filter(|e| e.is_dir_like() && !e.is_hidden())
+            .filter(|e| e.is_dir_like() && !hiding.conceals(e))
             .map(|e| fylix_core::remote::canonical(dir.join(&*e.name)))
             .take(TREE_MAX_CHILDREN)
             .collect(),
@@ -738,7 +780,7 @@ fn list_subfolders(
     // Subfolders without nested folders get no chevron.
     let leaves = if local {
         dirs.iter()
-            .filter(|d| !has_subfolder(fs, d))
+            .filter(|d| !has_subfolder(fs, d, hiding))
             .cloned()
             .collect()
     } else {
@@ -941,38 +983,64 @@ impl Workspace {
             cx.notify();
             return;
         }
+        self.list_tree_node(path, cx);
+        cx.notify();
+    }
+
+    /// Lists `path`'s subfolders for the tree on a background thread.
+    fn list_tree_node(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let fs = Arc::clone(&self.services.fs);
         let shell = Arc::clone(&self.services.shell);
+        let hiding = Hiding::of(&SettingsStore::global(cx).read(cx).settings);
         let (tx, rx) = flume::bounded::<(Vec<PathBuf>, Vec<PathBuf>)>(1);
         let dir = path.clone();
         let spawned = std::thread::Builder::new()
             .name("tree".into())
             .spawn(move || {
                 let local = shell.is_local_disk(&dir);
-                let _ = tx.send(list_subfolders(fs.as_ref(), &dir, local));
+                let _ = tx.send(list_subfolders(fs.as_ref(), &dir, local, hiding));
             });
         if spawned.is_err() {
             return;
         }
         cx.spawn(async move |this, cx| {
             if let Ok((dirs, leaves)) = rx.recv_async().await {
-                let _ = this.update(cx, |this, cx| this.tree_listed(path, dirs, leaves, cx));
+                let _ = this
+                    .update(cx, |this, cx| this.tree_listed(path, dirs, leaves, hiding, cx));
             }
         })
         .detach();
-        cx.notify();
     }
 
-    /// A folder's subfolders arrived from the background.
+    /// A folder's subfolders arrived from the background, listed under the rules `hiding`. Under
+    /// rules that changed meanwhile they are dropped: the list under the new ones is on its way
+    /// (`Self::tree_rehide`).
     fn tree_listed(
         &mut self,
         dir: PathBuf,
         dirs: Vec<PathBuf>,
         leaves: Vec<PathBuf>,
+        hiding: Hiding,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar
-            .update(cx, |s, _| s.tree.listed(dir, dirs, leaves));
+        if Hiding::of(&SettingsStore::global(cx).read(cx).settings) == hiding {
+            self.sidebar
+                .update(cx, |s, _| s.tree.listed(dir, dirs, leaves));
+        }
+        cx.notify();
+    }
+
+    /// Settings changed: if the rules the file list hides items by did (Show hidden items, dot
+    /// names, protected items), the folders open in the tree are listed again under them, and
+    /// folders that were checked for subfolders are checked again (#1570).
+    pub(in crate::workspace) fn tree_rehide(&mut self, cx: &mut Context<Self>) {
+        let hiding = Hiding::of(&SettingsStore::global(cx).read(cx).settings);
+        let Some(open) = self.sidebar.update(cx, |s, _| s.tree.rehide(hiding)) else {
+            return;
+        };
+        for dir in open {
+            self.list_tree_node(dir, cx);
+        }
         cx.notify();
     }
 
@@ -1004,6 +1072,7 @@ impl Workspace {
             .update(cx, |s, _| s.follow_cancel = Some(Arc::clone(&cancel)));
         let fs = Arc::clone(&self.services.fs);
         let shell = Arc::clone(&self.services.shell);
+        let hiding = Hiding::of(&SettingsStore::global(cx).read(cx).settings);
         let (tx, rx) = flume::unbounded::<(PathBuf, Vec<PathBuf>, Vec<PathBuf>)>();
         let spawned = std::thread::Builder::new()
             .name("tree-follow".into())
@@ -1013,7 +1082,7 @@ impl Workspace {
                         return;
                     }
                     let local = shell.is_local_disk(&dir);
-                    let (dirs, leaves) = list_subfolders(fs.as_ref(), &dir, local);
+                    let (dirs, leaves) = list_subfolders(fs.as_ref(), &dir, local, hiding);
                     if tx.send((dir, dirs, leaves)).is_err() {
                         return;
                     }
@@ -1025,7 +1094,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             while let Ok((dir, dirs, leaves)) = rx.recv_async().await {
                 if this
-                    .update(cx, |this, cx| this.tree_listed(dir, dirs, leaves, cx))
+                    .update(cx, |this, cx| this.tree_listed(dir, dirs, leaves, hiding, cx))
                     .is_err()
                 {
                     return;
@@ -1165,6 +1234,38 @@ fn row_look() -> crate::motion::Look {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1570: the tree lists the folders the file list shows. A name with a dot in front stays out
+    /// while the rules hide such names, as it does in the list, and the hidden attribute does too.
+    #[test]
+    fn the_tree_lists_the_folders_the_file_list_shows() {
+        use fylix_core::{Entry, EntryKind};
+        let fs = fylix_core::fake::FakeFs::new();
+        let folder =
+            |name: &str, attributes: u32| Entry::new(name, EntryKind::Dir, 0, None, attributes);
+        fs.insert_dir(
+            r"C:\w",
+            vec![folder("a", 0), folder(".git", 0), folder("h", 0x2)],
+        );
+        let list =
+            |hiding: Hiding| list_subfolders(fs.as_ref(), Path::new(r"C:\w"), false, hiding).0;
+        let dots = Hiding {
+            dot_hidden: true,
+            ..Hiding::default()
+        };
+        assert_eq!(list(dots), [PathBuf::from(r"C:\w\a")]);
+        // "Show hidden items" shows both again.
+        let shown = Hiding {
+            show_hidden: true,
+            ..dots
+        };
+        let mut every = list(shown);
+        every.sort();
+        assert_eq!(
+            every,
+            [r"C:\w\.git", r"C:\w\a", r"C:\w\h"].map(PathBuf::from)
+        );
+    }
 
     fn place(path: &str, kind: PlaceKind) -> Place {
         Place {
