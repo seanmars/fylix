@@ -46,7 +46,10 @@ pub use clipboard::{
     Global, clear_clipboard_if, clipboard_files, clipboard_has_files, clipboard_seq,
     render_clipboard_on_quit, set_clipboard_files, set_clipboard_text,
 };
-pub use drag::{DragOutcome, drag_object_out, drag_out, other_window_at_cursor, window_at_cursor};
+pub use drag::{
+    DragOutcome, drag_object_out, drag_out, escape_pressed, other_window_at_cursor,
+    window_at_cursor,
+};
 pub(crate) use engine::long_form;
 use engine::recycled_key;
 pub use perform::{perform, perform_elevated, perform_settled, perform_tracked, perform_undoable};

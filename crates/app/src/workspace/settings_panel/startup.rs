@@ -76,14 +76,20 @@ pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElem
             Icon::Explorer,
             t!("settings.win_e"),
             Some(t!("settings.win_e_desc")),
-            switch("win-e", s.win_e_opens_fylix, |st| {
-                st.win_e_opens_fylix = !st.win_e_opens_fylix;
-                // Only means something while Fylix opens folders.
-                if st.win_e_opens_fylix {
-                    st.open_folders_in_fylix = true;
-                    st.keep_running = true;
-                }
-            }),
+            // Off while Fylix doesn't open folders, whatever was chosen before: it does nothing
+            // then (#34). The choice is kept for when folders open in Fylix again.
+            switch(
+                "win-e",
+                s.win_e_opens_fylix && s.open_folders_in_fylix,
+                |st| {
+                    st.win_e_opens_fylix = !(st.win_e_opens_fylix && st.open_folders_in_fylix);
+                    // Only means something while Fylix opens folders.
+                    if st.win_e_opens_fylix {
+                        st.open_folders_in_fylix = true;
+                        st.keep_running = true;
+                    }
+                },
+            ),
         ),
         card(
             Icon::TabOpen,
