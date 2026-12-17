@@ -889,7 +889,9 @@ pub(super) unsafe fn cancel_anytime(fo: &IFileOperation, sink: &IFileOperationPr
     // SAFETY: guaranteed by the caller.
     let progress = unsafe { CancelWindow::progress_of(sink) };
     WATCHED.with(|watched| *watched.borrow_mut() = progress);
-    if !HIDE_PROGRESS.get() {
+    // Windows asks about items that don't fit the Recycle Bin in its own window (#1132), which a
+    // stand-in progress window would take the place of.
+    if !HIDE_PROGRESS.get() || WINDOWS_ASKS.get() {
         return;
     }
     // SAFETY: guaranteed by the caller.
