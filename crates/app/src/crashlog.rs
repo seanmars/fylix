@@ -380,12 +380,12 @@ mod tests {
         let line = format_line(
             "T",
             log::Level::Warn,
-            "arke::explorer",
+            "fylix::explorer",
             Some("crates/app/src/explorer.rs"),
             Some(1),
             format_args!("x"),
         );
-        assert_eq!(line, "[T WARN  arke::explorer] x");
+        assert_eq!(line, "[T WARN  fylix::explorer] x");
     }
 
     /// The child of the test below: logs, then panics where unwinding is impossible, which ends

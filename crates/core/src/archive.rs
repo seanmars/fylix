@@ -545,7 +545,7 @@ pub fn flatten_single_folder(dest: &Path) -> io::Result<bool> {
         .iter()
         .any(|c| c.to_string_lossy().to_lowercase() == inner_name.to_string_lossy().to_lowercase());
     if clash {
-        let aside = dest.join(format!("{}.arke-flatten", inner_name.to_string_lossy()));
+        let aside = dest.join(format!("{}.fylix-flatten", inner_name.to_string_lossy()));
         fs::rename(&inner, &aside)?;
         inner = aside;
     }
