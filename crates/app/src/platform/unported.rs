@@ -116,6 +116,14 @@ pub(crate) mod takeover {
         false
     }
 
+    /// What [`key_skips_handler`] read, for the log: nothing here.
+    pub(crate) fn key_skips_handler_details() -> String {
+        "no such key here".to_owned()
+    }
+
+    /// Whether the key is to open Fylix: there is no key to log a miss of here.
+    pub(crate) fn set_key_wanted(_wanted: bool) {}
+
     /// Passes the system's calls on to the resident Fylix: none come here, so it returns at once.
     pub(crate) fn forward_until_idle() {}
 
