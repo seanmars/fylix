@@ -299,6 +299,7 @@ impl Sidebar {
             .on_action(self.on_window(Workspace::sidebar_open))
             .on_action(self.on_window(Workspace::sidebar_leave))
             .on_action(self.on_window(Workspace::sidebar_menu))
+            .on_action(self.on_window(Workspace::sidebar_rename))
             .relative()
             .children(self.pin_out_watch(cx))
             .flex()
