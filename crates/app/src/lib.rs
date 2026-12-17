@@ -81,6 +81,7 @@ mod global_search;
 mod home;
 mod instance;
 mod jump_list;
+mod key_reorder;
 #[cfg(windows)]
 mod legacy_tools;
 mod localized;
