@@ -79,6 +79,7 @@ const KNOWN: &[&str] = &[
     // Fylix's own files
     "fylix.exe",
     "fylix.log",
+    "fylix.old.log",
     "folder_views.json",
     "index.bin",
     "known_hosts",
