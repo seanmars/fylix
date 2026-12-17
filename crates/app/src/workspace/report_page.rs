@@ -217,6 +217,19 @@ fn compose(s: &Settings, with_log: bool, with_registry: bool) -> String {
     out
 }
 
+/// Where the log's lines begin in a report's `lines`: past its heading, an empty line and the
+/// fence. The end when there is no log.
+fn log_start(lines: &[&str]) -> usize {
+    let heading = format!("## {}", t!("report.log"));
+    let at = lines.iter().position(|line| *line == heading);
+    at.map_or(lines.len(), |at| (at + 3).min(lines.len()))
+}
+
+/// A log line kept however old it is: a crash, or the panic before it.
+fn says_crash(line: &str) -> bool {
+    line.starts_with("[crash]") || line.contains("] panic (thread ")
+}
+
 /// Everything but letters, digits and `-_.~` is escaped in a URL query value.
 const QUERY_VALUE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
     .remove(b'-')
@@ -232,9 +245,9 @@ fn encode(text: &str) -> String {
 /// GitHub turns away longer new-issue URLs.
 const MAX_URL: usize = 7_500;
 
-/// New-issue URL on the bug report form, filled in: version, Windows and build in their fields,
-/// and in Log the report itself (already scrubbed) with as many of the latest log lines as the URL
-/// can hold. The whole report is on the clipboard as well.
+/// New-issue URL on the bug report form, filled in: version, system (the form's Windows field) and
+/// build in their fields, and in Log the report itself (already scrubbed) with the log lines that
+/// help most that the URL can hold (`pick_for_url`). The whole report is on the clipboard as well.
 pub(super) fn issue_url(repo: &str, report: &str) -> String {
     let windows = crate::platform::sys::windows_version()
         .map_or_else(String::new, |(a, b, c)| format!("{a}.{b} (build {c})"));
@@ -253,41 +266,115 @@ pub(super) fn issue_url(repo: &str, report: &str) -> String {
             encode(log)
         )
     };
-    // Drop the oldest log lines (right after the log heading and its fence) until it fits; the
-    // newest stay.
+    let whole = url(report);
+    if whole.len() <= MAX_URL {
+        return whole;
+    }
+    // What is left out is some of the log's lines (between its heading with the fence and the
+    // closing fence): the ones that help stay, see `pick_for_url`.
     let lines: Vec<&str> = report.lines().collect();
-    let heading = format!("## {}", t!("report.log"));
-    let log_start = lines
+    let start = log_start(&lines);
+    let end = lines[start..]
         .iter()
-        .position(|l| *l == heading)
-        .map_or(lines.len(), |i| i + 3);
-    // A long log (it can hold 128 KB) starts past the lines that can't fit even unencoded, so
-    // the loop below doesn't encode the whole report again for every five lines.
-    let mut budget = MAX_URL;
-    let mut fit = 0;
-    for line in lines.iter().skip(log_start).rev() {
-        if line.len() + 1 > budget {
+        .rposition(|line| *line == "```")
+        .map_or(lines.len(), |at| start + at);
+    let (head, log, tail) = (&lines[..start], &lines[start..end], &lines[end..]);
+    // Escaping is per byte, so the address grows by exactly what each line encodes to and a line
+    // break (`%0A`): what is left over once the rest is in can be handed out line by line.
+    let rest: Vec<&str> = head.iter().chain(tail).copied().collect();
+    let room = MAX_URL.saturating_sub(url(&rest.join("\n")).len());
+    let kept = pick_for_url(log, room);
+    let mut text: Vec<&str> = head.to_vec();
+    let mut in_gap = false;
+    for (line, keep) in log.iter().zip(kept) {
+        if keep {
+            text.push(line);
+        } else if !in_gap {
+            text.push(GAP);
+        }
+        in_gap = !keep;
+    }
+    text.extend(tail);
+    url(&text.join("\n"))
+}
+
+/// Marks where log lines are left out.
+const GAP: &str = "…";
+
+/// The line's level (`WARN`, `ERROR`...) in `[time LEVEL origin] message`.
+fn level(line: &str) -> Option<&str> {
+    line.strip_prefix('[')?
+        .split_once(' ')?
+        .1
+        .split_whitespace()
+        .next()
+}
+
+/// A log line that tells of a fault: an error or a crash.
+fn says_error(line: &str) -> bool {
+    says_crash(line) || level(line) == Some("ERROR")
+}
+
+/// A log line at the warning level.
+fn says_warning(line: &str) -> bool {
+    level(line) == Some("WARN")
+}
+
+/// Lines kept before and after the latest error, for what led to it and what followed.
+const BEFORE_ERROR: usize = 4;
+const AFTER_ERROR: usize = 6;
+
+/// Which of the log's `lines` the new-issue address keeps (flags, in the lines' order) when `room`
+/// bytes of it are left. First what helps: the lines around the latest error, then the crashes,
+/// errors and warnings, the newest of each first; a quarter of the room is kept back for the
+/// newest lines, which show what Fylix was doing last. A line is kept whole or not at all, so no
+/// character or escape is cut, and a mark is reserved for every place lines may be missing.
+fn pick_for_url(lines: &[&str], room: usize) -> Vec<bool> {
+    // What a line adds to the address: its escaped text and the escaped line break.
+    let cost = |line: &str| encode(line).len() + 3;
+    let gap = cost(GAP);
+    let mut room = room.saturating_sub(gap);
+    let newest = room / 4;
+    let mut kept = vec![false; lines.len()];
+    let mut keep = |at: usize, reserve: usize, room: &mut usize| {
+        let needs = cost(lines[at]) + reserve;
+        if !kept[at] && needs + newest <= *room {
+            kept[at] = true;
+            *room -= needs;
+        }
+    };
+    let latest = lines
+        .iter()
+        .rposition(|line| says_error(line))
+        .or_else(|| lines.iter().rposition(|line| says_warning(line)));
+    if let Some(latest) = latest {
+        // The error itself first, so the lines around it can't crowd it out.
+        keep(latest, gap, &mut room);
+        let from = latest.saturating_sub(BEFORE_ERROR);
+        let to = (latest + AFTER_ERROR).min(lines.len() - 1);
+        for at in (from..=to).filter(|at| *at != latest) {
+            keep(at, 0, &mut room);
+        }
+    }
+    let kinds: [fn(&str) -> bool; 3] = [says_crash, says_error, says_warning];
+    for kind in kinds {
+        for at in (0..lines.len()).rev().filter(|at| kind(lines[*at])) {
+            keep(at, gap, &mut room);
+        }
+    }
+    // The rest of the room: the newest lines, in a row.
+    for at in (0..lines.len()).rev() {
+        if kept[at] {
+            continue;
+        }
+        let needs = cost(lines[at]);
+        if needs > room {
             break;
         }
-        budget -= line.len() + 1;
-        fit += 1;
+        room -= needs;
+        kept[at] = true;
     }
-    let mut skip = lines.len().saturating_sub(log_start).saturating_sub(fit);
-    loop {
-        let kept = if skip == 0 {
-            report.to_owned()
-        } else {
-            let mut kept: Vec<&str> = lines[..log_start.min(lines.len())].to_vec();
-            kept.push("…");
-            kept.extend(&lines[(log_start + skip).min(lines.len())..]);
-            kept.join("\n")
-        };
-        let candidate = url(&kept);
-        if candidate.len() <= MAX_URL || log_start + skip >= lines.len() {
-            return candidate;
-        }
-        skip += 5;
-    }
+    kept
 }
 
 /// Prepares the report again in the background (card opened, an option changed, Refresh).
@@ -707,5 +794,38 @@ mod tests {
             "oldest line dropped"
         );
         assert!(url.contains(&encode("## Environment")), "sections kept");
+    }
+
+    /// An old error and a crash stay in the address with the lines around the error, though the
+    /// lines between them and the newest ones are left out, a gap marked where they were.
+    #[test]
+    fn a_long_log_keeps_its_errors_and_their_surroundings() {
+        let lines: Vec<String> = (0..3000)
+            .map(|i| match i {
+                100 => "[2026-11-16T00:00:00Z ERROR fylix] the copy failed".to_owned(),
+                50 => "[crash] panic (thread main) at x".to_owned(),
+                _ => format!("[2026-11-16T00:00:00Z INFO  fylix] line number {i} with some words"),
+            })
+            .collect();
+        let report = format!(
+            "## Environment\n\n- Fylix: x\n\n## {}\n\n```\n{}\n```\n",
+            t!("report.log"),
+            lines.join("\n")
+        );
+        let url = issue_url("me/fylix", &report);
+        assert!(url.len() <= MAX_URL, "{}", url.len());
+        assert!(url.contains(&encode("the copy failed")), "the error kept");
+        assert!(url.contains(&encode("line number 99 ")), "what led to it");
+        assert!(url.contains(&encode("line number 101 ")), "what followed");
+        assert!(url.contains(&encode("[crash] panic")), "the crash kept");
+        assert!(
+            url.contains(&encode("line number 2999 ")),
+            "the newest line kept"
+        );
+        assert!(
+            !url.contains(&encode("line number 75 ")),
+            "between them left out"
+        );
+        assert!(url.contains(&encode(super::GAP)), "the gap marked");
     }
 }
