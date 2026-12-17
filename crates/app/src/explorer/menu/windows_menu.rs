@@ -371,9 +371,11 @@ impl Explorer {
     }
 }
 
-/// Windows menu items that only File Explorer itself may run: from any other program Windows
-/// answers "access denied" (#344). Files hides them too.
-const EXPLORER_ONLY_VERBS: &[&str] = &["pintostartscreen", "unpinfromstartscreen"];
+/// Windows menu items that are of no use outside File Explorer. Pinning to Start only works from
+/// there: to any other program Windows answers "access denied" (#344), and Files hides it too. A
+/// file's "Add to Favorites" adds it to File Explorer's Home, so in Fylix, which has favorites of
+/// its own, it looked as if nothing happened (#666).
+const EXPLORER_ONLY_VERBS: &[&str] = &["pintostartscreen", "unpinfromstartscreen", "pintohomefile"];
 
 /// Drops items from "Show more options" that Fylix's menu already has (open, cut, copy, delete,
 /// ...), matched by standard Windows verbs like Files does, and the ones only File Explorer may
@@ -415,6 +417,49 @@ fn without_duplicates(shell: Vec<ShellMenuEntry>, ours: &[MenuEntry]) -> Vec<She
         })
         .collect();
     crate::shell::tidy_separators(kept)
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use super::*;
+
+    fn shell_item(label: &str, verb: Option<&str>) -> ShellMenuEntry {
+        ShellMenuEntry::Item {
+            id: 1,
+            verb: verb.map(Into::into),
+            label: label.into(),
+            access: None,
+            enabled: true,
+            checked: false,
+            default: false,
+            icon: None,
+        }
+    }
+
+    fn labels(entries: &[ShellMenuEntry]) -> Vec<&str> {
+        entries
+            .iter()
+            .map(|e| match e {
+                ShellMenuEntry::Item { label, .. } | ShellMenuEntry::Submenu { label, .. } => {
+                    label.as_str()
+                }
+                ShellMenuEntry::Separator => "—",
+            })
+            .collect()
+    }
+
+    /// File Explorer's own favorites and Start menu aren't offered (#344, #666); a folder's "Pin
+    /// to Quick access" is.
+    #[test]
+    fn what_only_explorer_shows_goes() {
+        let menu = vec![
+            shell_item("Pin to Start", Some("pintostartscreen")),
+            shell_item("Add to Favorites", Some("pintohomefile")),
+            shell_item("Pin to Quick access", Some("pintohome")),
+        ];
+        let kept = without_duplicates(menu, &[]);
+        assert_eq!(labels(&kept), ["Pin to Quick access"]);
+    }
 }
 
 /// Pin key of a Windows menu item: enclosing submenu names and its own, joined with " › ".
