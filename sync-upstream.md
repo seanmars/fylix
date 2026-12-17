@@ -26,7 +26,7 @@
 
 ## 移植進度（2026-12-17）
 
-分支 `fix/sync-upstream`，共 241 個 commit（第一輪 28 個，第二輪 40 個，第三輪 173 個）。每個移植的 commit 訊息都有 `Ported from: Koimsurai/Arke@<hash>`。
+分支 `fix/sync-upstream`，共 302 個 commit（第一輪 28 個，第二輪 40 個，第三輪 174 個，第四輪 60 個）。每個移植的 commit 訊息都有 `Ported from: Koimsurai/Arke@<hash>`。
 
 ### 第一、二輪
 
@@ -73,26 +73,42 @@
 - `b57fbb06`、`5f276c50` 先移植了前置的 `5c1984cf`、`818d406e`。
 - `83d29cfc` 不需要 `page_caption`。
 
+### 第四輪
+
+維護者決定連同相依的上游功能一起移植。分成 E 到 I 五條線，依 E、F、I、H、G 的順序 cherry-pick 回本分支。
+
+帶入的上游功能（`feat`／`refactor` commit）：
+
+| 功能 | 上游 commit |
+|---|---|
+| 操作的暫停／繼續；只有互相干擾的工作才排隊 | `ed6c29a6`（連同 `f3ddf7ca` `c089ce02` `dae27f13` `ad346956`）；`op_queue.rs` 採用上游 `2488504b` 的整個檔案 |
+| 依地區格式顯示日期時間（#467） | `29dc50fb`（日期部分） |
+| 搜尋結果的「開啟檔案位置」與「在新分頁開啟檔案位置」 | `077d5a8e`、`69785a57`（glyph 部分） |
+| 側邊欄的「更多選項」 | `3dbecc3a`、`42d5cd53`、`f584faeb`（最近檔案部分） |
+| Windows handler 縮圖、raw、新版 `exif.rs` | `68ecb2d2` `94ab9530`、`897d473a`（部分）、`33c53563` |
+| 項目外觀集中計算（`Decoration`） | `0d119e49` |
+| 用鍵盤調整設定列的順序（`key_reorder.rs`） | 隨 `ce21a524` 帶入 |
+
+移植的修正：
+
+| 類別 | 上游 commit |
+|---|---|
+| 資料遺失 | `c8e4e274` |
+| 檔案操作 | `aacac839` `c85750a8` `b16164a8` `681dc5ac` `60d155ec` `46188d51`（#955 略去標題列分頁的位置）、`b2e9b2ce`、`98377148` 第二輪略去的 `cancel_anytime` |
+| 縮圖與預覽 | `1f191c46` `792b2c08` 其餘部分、`5154b215`、`74155419`（只帶 Windows 部分）、`492edd48` `c2dc0b53` `bdfdf221`（不含 SVG）、`86788c79` 的 #951 |
+| 選單與分頁 | `c2ef51f5`、`f584faeb`（改寫，見下） |
+| 外觀 | `d515599c`、`a84772d0`、`f6fad924`、`fca1bc31` `0b7bf766`、`3359bc22`、`06e8ff11`、`79de585b`（只帶主題）、`300a94e7`、`1d53ef3a` `fc0eb9be`、`bd988ede`、`9783292c`、`f2c7f3f6`、`ae58d4a0`（改寫）、`0fdbf8b5`、`e50b6955`、`459cbdc8`、`6e799c70`、`5061c010`、`c1cf8471`、`d41d1847` |
+| 無障礙 | `67bb4983` `545da354`、`bc836121`、`ce21a524`、`eff31c2e` |
+| 原本無法判定 | `5dc8fc50`、`e6e3de55`（部分） |
+
 ### 尚未移植
 
-需要先移植 Fylix 沒有的上游功能（要不要移植由維護者決定）：
-
-| 上游 commit | 缺少的上游功能 |
+| 上游 commit | 原因 |
 |---|---|
-| `c8e4e274` | `explorer/late_files.rs`（`aacac839` 系列）與暫停／繼續 |
-| `aacac839` `c85750a8` → `b16164a8` `681dc5ac` `60d155ec` `46188d51` | 約 1,300 行，跨 `shell_drop`、`op_center`、側邊欄樹狀；#955 需要標題列程式碼 |
-| `b2e9b2ce` | 回收筒頁的系統管理員對話框（367 行），且與 Fylix 的回收筒清除程式碼衝突 |
-| `c2ef51f5` | 「在新分頁開啟檔案位置」（`OpenLocations`） |
-| `f584faeb` | `explorer/menu/side.rs` |
-| `492edd48`、`c2dc0b53` `bdfdf221` 的 HEIC 預覽、`1f191c46` 的手機縮圖 | 上游 `media.rs` 的 handler 縮圖、raw、`asks_windows` 架構 |
-| `5154b215` | 上游較新的 `exif.rs`（TIFF 與 raw） |
-| `74155419` | HDD 輪流讀取（`DiskTurns`），`media.rs` 衝突大 |
-| `86788c79` 的 #951、#985 | `preview/select.rs`；側邊欄頂列的導覽按鈕 |
-| `0c586db1` | 標題列分頁（不適用） |
-
-未嘗試：`40400003`（可選）。
-
-第四輪處理中：外觀的易～中、中、難項目，`266d12c9` 的框選部分、`0fdbf8b5`、`e50b6955`、`459cbdc8`、`6e799c70`，無障礙的 `67bb4983` `545da354`、`bc836121`、`ce21a524`、`eff31c2e`，以及無法判定的 `5dc8fc50`、`e6e3de55`。
+| `f584faeb` 的「釘選指令出現在側邊欄選單第一層」 | 需要上游 `explorer/menu/side.rs`（`07635544` `0df0fbfe` `fb4fdab7`）。它依賴版面編輯器與其他不適用的側邊欄功能，上游這幾個檔案比 Fylix 多約 1,100 行。現在可從「更多選項」打開完整選單使用釘選指令。 |
+| `86788c79` 的 #985 | 修的是上游版面編輯器放在側邊欄頂列的導覽按鈕，Fylix 沒有這些按鈕，問題不存在。 |
+| `0c586db1` | 標題列分頁的 + 按鈕（不適用）。 |
+| `40400003` | 可選的執行檔縮小，約 380 行，改設定讀取器與 `build.rs`，風險不低，沒有做。 |
 
 ### 移植時的發現
 
@@ -122,14 +138,27 @@
 - `cb6a2214` 的 IME 範圍修正了上游誤用內容 offset 的地方。
 - `6b9473dd` 系列直接採用上游 `2488504b` 的 `e_hook.rs`。無法判定的 `a72d8ba4` 確認適用，已包含在內。
 - `83d29cfc` 的首頁通知被 A 線（`33e6f8a9`）與 B 線各帶一次，整合時只保留一份程式碼。
-- 新的 gpui patch：gpui-pre 到 0022，gpui-pre-windows 到 0029。兩條線各加了一個 0019，整合後重新編號（`d5458ae7`），套用順序不變。
+- 新的 gpui patch：gpui-pre 到 0022，gpui-pre-windows 到 0029。兩條線各加了一個 0019，整合後重新編號（`0f360b01`），套用順序不變。
 - 兩條線合在一起才出現的失敗有兩個，都已修正：`keyboard_reach::every_surface_is_listed`（`c3d8f7b5` 的對話框要列進 `NOT_SURFACES`），以及 `quick_look::up_and_down_in_quick_look_keep_the_columns_the_pane_leaves`（`5c1984cf` 讓欄數延後一個 frame 才量到，測試改依上游 `3ea94b99`）。
 - 測試 fixture `"Arke reads this back unchanged."` 不可以改名，改了會讓壓縮檔測試失敗。
 - 第一輪的移植沒有通過 CI 的 `cargo fmt --check` 與 `cargo clippy -- -D warnings`。第二輪起每輪以 `chore` commit 修正。
 
+第四輪：
+
+- 暫停／繼續帶入後，`1ddfd7b7` 的「喚醒暫停的工作」由 `request_cancel` 一併解除暫停；`4a22262d` 的「等候『兩者都保留』改名的資料夾」經由上游 `Turn::makes` 帶入。
+- 進度通知同時有暫停按鈕（G 線）與兩行式的剩餘時間和速度（E 線）。整合時依上游 `2488504b` 的版面：按鈕移到進度條那一行，並帶入上游對應的測試修改。`toast_buttons` 列進 `STAYS_LOCAL`。
+- `spoken_progress` 依上游：狀態加剩餘時間，不念速度。
+- `f584faeb` 改寫在 Fylix 的選單入口（`open_sidebar_menu`），沒有帶上游的 `side.rs` 架構。
+- `ae58d4a0` 改寫：保留 Fylix 的分頁寬度設定，釘選分頁的寬度上限是最寬的未釘選分頁。
+- `300a94e7` 的測試把俄文例子改成德文，因為 Fylix 沒有俄文介面。
+- `d41d1847` 的使用者資料夾圖示與 Fylix 的 Git 資料夾圖示並存，Git 圖示優先。
+- 新的 gpui patch：gpui-pre 到 0024，gpui-pre-windows 到 0030。
+- 整合後把三個超過 72 字元的 commit 標題改短（CI 的 `check-commit-msg.sh` 會擋），並把兩個測試修正併進引入問題的 commit，讓每個中間 commit 的測試都能編譯。
+- 第二輪移植的 `4ed8d8d5` 帶來一個不穩定測試 `a_tab_pinned_then_closed_with_the_window_comes_back`：兩個資料夾在真實執行緒上列出，先後不定。已改成依序等待（`2e737592`）。
+
 ### 驗證結果
 
-第三輪整合後（`e05d9b82`）：`cargo fmt --all --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings` 都通過；`cargo nextest run --workspace --no-fail-fast` 3,275 個全部通過。
+第四輪整合後（`c4fdc428`）：`cargo fmt --all --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo xtask gpui-patches check` 都通過；`cargo nextest run --workspace --no-fail-fast` 3,394 個全部通過。所有 commit 標題都通過 `tools/check-commit-msg.sh`。
 
 ### 尚未驗證
 
@@ -140,9 +169,9 @@
   - 磁碟：VHD／ISO 退出與光碟結束寫入（上游也未在真的燒錄機上測試）、BitLocker 隨身碟熱插拔、NoDrives 原則、Windows Terminal、「記住我的認證」、手機批次讀取。
   - 視窗：精確式觸控板滑動、顯示語言與地區格式不同時的語言、最大化後最小化的視窗、多螢幕新視窗位置、拖曳搜尋框移動視窗、Ditto／CopyQ 貼上、阿拉伯文／希伯來文點擊。
   - shell：Win+E hook 重裝與 Raycast、分享面板、`control fonts` 接管、即時環境變數。
+  - 第四輪：在大檔中途暫停與繼續、VMware 虛擬機內外貼上、從壓縮程式拖出還在解壓的檔案、其他帳號的回收筒項目、HEIC／壓縮檔／手機縮圖、傳統硬碟一次讀一張、真正的 RAW 檔、NVDA 實際朗讀、非英文地區的日期格式、使用者資料夾圖示。
 - 已知的環境問題，與移植無關：
   - `windows::fileops::tests` 有 4 個 recycle 測試，在開啟 Windows「顯示刪除確認對話方塊」的電腦上會 timeout。分支點也一樣。
-  - `tests::windows::a_tab_pinned_then_closed_with_the_window_comes_back` 在負載下會間歇失敗，在第二輪的 `b1f3fa2` 也會。
   - 其他 GPUI 計時測試在多個 build 平行時偶爾失敗，單獨重跑都通過。
 
 ## 方法與限制
@@ -443,7 +472,7 @@
 - 新的設定頁骨架、新功能卡片、新的歡迎頁
 - 右鍵選單的「新增」類型、「開啟方式」子選單、Shift 顯示完整 Windows 選單
 - 檔案加入我的最愛、「全部顯示為清單」、回收筒與 Shelf 獨立成區段
-- 暫停／繼續操作、操作完成的系統通知
+- 操作完成的系統通知（暫停／繼續已在第四輪移植）
 - BitLocker 解鎖頁、「取得存取權」頁
 - 雲端僅限線上檔案的縮圖、SVG 縮圖、app 圖示角標
 - 貼上圖片或文字成檔案、位址列開啟 shell 位置
@@ -456,9 +485,9 @@
 
 | 上游 commit | 說明 |
 |---|---|
-| `5dc8fc50` | 視窗在繪製中關閉後記錄錯誤。程式碼存在，但上游描述的症狀只在 Wayland。若 Fylix 的 log 出現「window not found」才值得移植。 |
+| `5dc8fc50` | **已移植（第四輪）**：Windows 上也會在視窗移除自己後繼續排下一個 frame，新增 gpui-pre patch `0024-closed-while-drawing`。 |
 | `a72d8ba4` | **已確認並移植（第三輪）**：與 `6b9473dd` 系列一起帶入上游的 `e_hook.rs`。 |
-| `e6e3de55` | `go.mod` 被當成影片（#1607）。Fylix 沒有該判斷路徑，但「類型」欄的文字若來自 registry 仍可能顯示成影片。 |
+| `e6e3de55` | **部分移植（第四輪）**：Fylix 不把 `.mod` 當影片，只帶 Go 檔名與「類型」欄文字的部分。 |
 
 ## 其他發現
 
