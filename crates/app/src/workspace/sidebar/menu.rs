@@ -18,7 +18,7 @@ use crate::explorer::{
     Cues, MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuHome, MenuLeft, MenuRight, MenuUp,
     access_key_text, access_text, assign_access, kind_icon,
 };
-use crate::settings::{FavoritesView, SettingsStore};
+use crate::settings::{FavoritesView, Settings, SettingsStore};
 use crate::shell::{Access, PlaceKind};
 use crate::theme::{self, UiFont as _};
 use crate::workspace::{Tab, Workspace};
@@ -56,6 +56,7 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::DiskCleanup(_) => Icon::Trash,
         A::DisconnectDrive(_) => Icon::Power,
         A::MapDrive => Icon::NetDrive,
+        A::MoreOptions(..) => Icon::Menu,
         A::ToggleSearchNetwork(_) => Icon::Search,
         A::RequireSecure(_) => Icon::Globe,
         A::ForgetShare(_)
@@ -90,6 +91,8 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
     use SidebarAction as A;
     Some(match action {
         A::OpenInNewTab(_) | A::OpenRecycleInNewTab => "open_tab",
+        // The file list's own letter for it.
+        A::MoreOptions(..) => "more",
         // "Add" and "Remove" are one row with two texts, and each has its own letter.
         A::TogglePin(_) if label != t!("sidebar.remove_favorite") => "fav_add",
         A::SetRecyclePinned(true) => "fav_add",
@@ -145,6 +148,54 @@ fn menu_access(items: &[SidebarRow]) -> Vec<Option<Access>> {
     assign_access(&rows)
 }
 
+/// The key of `action`'s row in Settings › Context menu (`menu_order::DEFAULT`), for the rows
+/// these menus share with the file list's.
+const fn pref_key(action: &SidebarAction) -> Option<&'static str> {
+    use SidebarAction as A;
+    match action {
+        A::OpenFile(_) => Some("open"),
+        A::MoreOptions(..) => Some("more_options"),
+        A::OpenInNewTab(_) => Some("new_tab"),
+        A::TogglePin(_) => Some("pin"),
+        A::OpenTerminal(_) => Some("terminal"),
+        A::OpenInExplorer(_) => Some("reveal"),
+        A::CopyPath(_) => Some("copy_path"),
+        A::Properties(..) => Some("properties"),
+        _ => None,
+    }
+}
+
+/// `items` as Settings › Context menu has the file list's menu: the rows turned off there left
+/// out, and the rest in the order dragged to there. The menus of the sidebar, Home and the address
+/// bar are drawn here, not by the list, and showed both settings no heed.
+fn follow_menu_settings(items: Vec<SidebarRow>, settings: &Settings) -> Vec<SidebarRow> {
+    use crate::menu_order::Slot;
+    let items = match crate::menu_order::ranks(&settings.menu_order) {
+        // No separator rows here (lines fall where the kind of row changes): `None` stands for
+        // one, and none comes back.
+        Some(ranks) => crate::menu_order::arrange(
+            items.into_iter().map(Some).collect(),
+            ranks,
+            |row| {
+                row.as_ref()
+                    .and_then(|(_, action)| pref_key(action))
+                    .map_or(Slot::Follow, Slot::Key)
+            },
+            || None,
+        )
+        .into_iter()
+        .flatten()
+        .collect(),
+        None => items,
+    };
+    items
+        .into_iter()
+        .filter(|(_, action)| {
+            pref_key(action).is_none_or(|key| !settings.menu_hidden.iter().any(|h| h == key))
+        })
+        .collect()
+}
+
 /// A line goes above row `ix`: it starts another group than the row above.
 fn line_before(items: &[SidebarRow], ix: usize) -> bool {
     ix.checked_sub(1)
@@ -178,7 +229,11 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::ForgetRemote(_)
         | A::RequireSecure(_)
         | A::MapDrive => 2,
-        A::OpenTerminal(_) | A::OpenInExplorer(_) | A::CopyPath(_) | A::Properties(..) => 3,
+        A::OpenTerminal(_)
+        | A::OpenInExplorer(_)
+        | A::CopyPath(_)
+        | A::Properties(..)
+        | A::MoreOptions(..) => 3,
         A::TogglePinTab(_) | A::DuplicateTab(_) => 4,
         A::CloseTab(_) | A::CloseOtherTabs(_) | A::CloseAllTabs | A::ReopenClosedTab => 5,
         A::Unsplit(_) | A::CloseSide(_) => 6,
@@ -217,13 +272,18 @@ pub(in crate::workspace) fn file_menu(path: &Path) -> Vec<SidebarRow> {
         row(t!("menu.copy_path"), SidebarAction::CopyPath(path.clone())),
         row(
             t!("menu.properties"),
-            SidebarAction::Properties(path, false),
+            SidebarAction::Properties(path.clone(), false),
+        ),
+        row(
+            t!("menu.more_options"),
+            SidebarAction::MoreOptions(path, false),
         ),
     ]
 }
 
 pub(in crate::workspace) struct SidebarMenu {
-    position: Point<Pixels>,
+    /// Where it was opened; "More options" opens the file list's menu there.
+    pub(super) position: Point<Pixels>,
     items: Vec<(SharedString, SidebarAction)>,
     /// The tabs when it opened: rows name tabs by index, so a tab opened or closed meanwhile
     /// would make them act on the wrong one; the menu closes instead.
@@ -415,7 +475,20 @@ impl Workspace {
         if !remote && !server {
             items.push(row(
                 t!("menu.properties"),
-                SidebarAction::Properties(place, true),
+                SidebarAction::Properties(place.clone(), true),
+            ));
+        }
+        // The file list's menu with Windows' items, after the rows above, as the file list's menu
+        // ends with them: for a drive, and for a folder of the tree or a favorite, so the parent
+        // folder needn't be opened first. Not for places Windows has no menu for (remote, a bare
+        // server).
+        let drive = places
+            .iter()
+            .any(|p| p.path == path && matches!(p.kind, PlaceKind::Drive { .. }));
+        if !remote && !server && (drive || !top || favorite) {
+            items.push(row(
+                t!("menu.more_options"),
+                SidebarAction::MoreOptions(place, true),
             ));
         }
         items
@@ -453,6 +526,7 @@ impl Workspace {
         items: Vec<(SharedString, SidebarAction)>,
         cx: &mut Context<Self>,
     ) {
+        let items = follow_menu_settings(items, &SettingsStore::global(cx).read(cx).settings);
         let tabs = self.tab_ids();
         // As a Windows menu: the underlines come with the first key, unless it is set to show
         // them always or the menu was opened from the keyboard (`show_menu_cues`).
@@ -802,7 +876,7 @@ impl Workspace {
                 .as_ref()
                 .map_or_else(Default::default, |s| s.read(cx).settings.shortcuts.clone());
             crate::commands::find(id)
-                .and_then(|c| crate::commands::shown_key(c, &overrides))
+                .and_then(|c| crate::commands::shown_key(c, &overrides, cx))
                 .map(SharedString::from)
         };
         match action {
@@ -1106,5 +1180,51 @@ impl Workspace {
             ));
         }
         items
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{SidebarAction, follow_menu_settings, row};
+    use crate::settings::Settings;
+
+    fn labels(items: &[super::SidebarRow]) -> Vec<&str> {
+        items.iter().map(|(label, _)| &**label).collect()
+    }
+
+    /// Rows turned off in Settings › Context menu are left out, the rest keep the order dragged
+    /// to there, and rows without an entry there stay after the row before them.
+    #[test]
+    fn side_menus_follow_the_menu_settings() {
+        let place = PathBuf::from(r"C:\w");
+        let items = || {
+            vec![
+                row("tab".into(), SidebarAction::OpenInNewTab(place.clone())),
+                row("pin".into(), SidebarAction::TogglePin(place.clone())),
+                row("rename".into(), SidebarAction::RenamePlace(place.clone())),
+                row("path".into(), SidebarAction::CopyPath(place.clone())),
+                row(
+                    "props".into(),
+                    SidebarAction::Properties(place.clone(), true),
+                ),
+            ]
+        };
+        let mut settings = Settings::default();
+        assert_eq!(
+            labels(&follow_menu_settings(items(), &settings)),
+            ["tab", "pin", "rename", "path", "props"],
+            "as built"
+        );
+        settings.menu_hidden = vec!["copy_path".into()];
+        let mut order = crate::menu_order::DEFAULT.to_vec();
+        order.retain(|k| *k != "pin");
+        order.push("pin");
+        settings.menu_order = crate::menu_order::stored(&order);
+        assert_eq!(
+            labels(&follow_menu_settings(items(), &settings)),
+            ["tab", "props", "pin", "rename"]
+        );
     }
 }

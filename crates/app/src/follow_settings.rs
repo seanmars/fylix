@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use gpui::App;
 
 use crate::explorer::Services;
+use crate::global_search::GlobalSearch;
 use crate::open_request::{answer_taken_over, open_fresh};
 use crate::{
     explorer, media, paths, platform, remote_shell, settings, theme, update, update_route,
@@ -29,7 +30,15 @@ pub(crate) fn follow_drive_removals(cx: &mut App, remotes: Arc<fylix_remote::Rem
                     cx.update(|cx| workspace::leave_drive_everywhere(&drive, cx));
                 }
                 platform::DriveEvent::Changed => {
+                    // Thumbnails go by drive letter: each is asked again (#1380).
+                    #[cfg(windows)]
+                    cx.update(media::MediaStore::drives_changed);
                     cx.update(workspace::reload_places_everywhere);
+                    cx.update(|cx| {
+                        if let Some(global) = GlobalSearch::global(cx) {
+                            global.read(cx).drives_changed();
+                        }
+                    });
                 }
                 platform::DriveEvent::Phones => {
                     let remotes = Arc::clone(&remotes);
@@ -247,6 +256,8 @@ pub(crate) fn follow_win_e_hook(
     let services = services.clone();
     cx.spawn(async move |cx| {
         while rx.recv_async().await.is_ok() {
+            // Logged here rather than in the hook, which must answer Windows at once.
+            log::info!("open from Win+E hook: took Win+E");
             // Like starting Fylix: where Settings › "New windows open to" says, last tabs
             // included (#73); in single window mode, a tab there.
             cx.update(|cx| open_fresh(cx, &services, Instant::now()));
@@ -254,7 +265,9 @@ pub(crate) fn follow_win_e_hook(
     })
     .detach();
     let hook: Rc<RefCell<Option<platform::takeover::KeyHook>>> = Rc::default();
-    let direct_launch = Rc::new(Cell::new(false));
+    // `None` until first read, so the first answer is logged as well as each change: a report
+    // then says which way Win+E was meant to go even where the hook never ran.
+    let direct_launch = Rc::new(Cell::new(None::<bool>));
     let apply = {
         let direct_launch = Rc::clone(&direct_launch);
         move |store: &settings::SettingsStore| {
@@ -263,10 +276,11 @@ pub(crate) fn follow_win_e_hook(
                 return;
             }
             let s = &store.settings;
-            let wanted = s.open_folders_in_fylix
-                && s.win_e_opens_fylix
-                && s.keep_running
-                && direct_launch.get();
+            let on = s.open_folders_in_fylix && s.win_e_opens_fylix && s.keep_running;
+            // The platform logs a File Explorer at Home or This PC with no hook running only
+            // while Win+E is to open Fylix.
+            platform::takeover::set_key_wanted(on);
+            let wanted = on && direct_launch.get() == Some(true);
             let mut hook = hook.borrow_mut();
             if wanted && hook.is_none() {
                 *hook = platform::takeover::KeyHook::start(tx.clone());
@@ -284,13 +298,21 @@ pub(crate) fn follow_win_e_hook(
     let store = store.downgrade();
     cx.spawn(async move |cx| {
         loop {
-            let active = cx
+            let before = direct_launch.get();
+            let (active, details) = cx
                 .background_executor()
-                .spawn(async move { forced || platform::takeover::key_skips_handler() })
+                .spawn(async move {
+                    let active = forced || platform::takeover::key_skips_handler();
+                    // What the check read, only when its answer changes: a few registry reads.
+                    let details = (before != Some(active))
+                        .then(platform::takeover::key_skips_handler_details);
+                    (active, details)
+                })
                 .await;
-            if direct_launch.replace(active) != active {
+            direct_launch.set(Some(active));
+            if let Some(details) = details {
                 log::info!(
-                    "Win+E: Windows direct launch {}",
+                    "Win+E: Windows direct launch {} ({details})",
                     if active { "on" } else { "off" }
                 );
             }
@@ -340,12 +362,16 @@ pub(crate) fn follow_language_setting(store: &gpui::Entity<settings::SettingsSto
 pub(crate) fn start_type_names(cx: &mut App) {
     let (tx, rx) = flume::bounded::<()>(1);
     let notify = tx.clone();
+    let notify_handlers = tx.clone();
     fylix_core::format::set_windows_language(platform::sys::system_display_locale());
     fylix_core::format::start_type_names(platform::sys::registered_type_name, move || {
         let _ = tx.try_send(());
     });
     media::start_icon_probe(platform::sys::registered_default_icon, move || {
         let _ = notify.try_send(());
+    });
+    media::start_handler_probe(platform::sys::has_thumbnail_handler, move || {
+        let _ = notify_handlers.try_send(());
     });
     cx.spawn(async move |cx| {
         while rx.recv_async().await.is_ok() {

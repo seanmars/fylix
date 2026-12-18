@@ -449,12 +449,14 @@ impl Explorer {
     // ───────────────────────── Listings ─────────────────────────
 
     /// How expanded folders and the column view's parent column are listed: the tab's sort and
-    /// hidden-items setting, watched.
+    /// hidden-items setting, watched. A folder shortcut shows what it holds: only opening it goes
+    /// to its target.
     pub(super) const fn tree_list_options(&self) -> ListOptions {
         ListOptions {
             sort: self.sort,
             show_hidden: self.display.show_hidden,
             watch: true,
+            follow_shortcut: false,
         }
     }
 
@@ -570,7 +572,7 @@ impl Explorer {
             return None;
         }
         let view = self.view()?;
-        let row_h = self.row_height();
+        let row_h = self.laid_out_row_height();
         if row_h <= px(0.) {
             return None;
         }
@@ -605,7 +607,7 @@ impl Explorer {
         else {
             return;
         };
-        let item_top = self.row_height() * self.display_row(ix) as f32;
+        let item_top = self.laid_out_row_height() * self.display_row(ix) as f32;
         let top = (item_top - anchor.offset).max(px(0.));
         let state = self.scroll.0.borrow();
         let x = state.base_handle.offset().x;

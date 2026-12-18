@@ -9,41 +9,53 @@ use fylix_core::{Entry, NavKind, SearchHit, Selection};
 use gpui::{App, Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, Window};
 
 use super::{
-    AppEvent, Escape, Explorer, ExplorerEvent, ExtendFirst, ExtendLast, ExtendNext, ExtendPageDown,
-    ExtendPageUp, ExtendPrev, GoUp, MoveLeft, MoveRight, OpenInNewTab, OpenLocation, OpenSelected,
-    SelectAll, SelectFirst, SelectLast, SelectNext, SelectPageDown, SelectPageUp, SelectPrev,
-    ShowProperties, Step, ToggleCursor, ViewColumns, ViewDetails, ViewMode, preview, spawn_thread,
+    AppEvent, Escape, Explorer, ExplorerEvent, ExtendFirst, ExtendLast, ExtendLeft, ExtendNext,
+    ExtendPageDown, ExtendPageUp, ExtendPrev, ExtendRight, GoUp, MoveLeft, MoveRight, OpenInNewTab,
+    OpenLocation, OpenSelected, SelectAll, SelectFirst, SelectLast, SelectNext, SelectPageDown,
+    SelectPageUp, SelectPrev, ShowProperties, Step, ToggleCursor, ViewColumns, ViewDetails,
+    ViewMode, preview, spawn_thread,
 };
 use crate::press_guard::is_double_click;
 use crate::settings::Density;
 use crate::theme;
 
+/// What letting go of a press on a selected item does to the selection, unless it was dragged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OnRelease {
+    /// Only the item stays selected (a plain click inside a multi-selection).
+    Narrow,
+    /// The item leaves the selection (Ctrl+click).
+    Unselect,
+}
+
 /// What a left press on item `ix` of `list` does to `selection`, the same in a folder's list
 /// and in search results: Shift selects a range (keeping the rest with Ctrl), Ctrl toggles,
-/// a plain press selects only the item. Returns `true` for a plain press inside a
-/// multi-selection, which keeps it (it may be dragged) and narrows to the item on release.
+/// a plain press selects only the item. A press on a selected item keeps the selection, as in
+/// File Explorer, since it may be dragged (copied, with Ctrl): returns what the release does.
 pub(super) fn press_selection(
     selection: &mut Selection,
     list: &[Entry],
     ix: usize,
     m: gpui::Modifiers,
     click_count: usize,
-) -> bool {
+) -> Option<OnRelease> {
     let in_selection = list.get(ix).is_some_and(|e| selection.contains(&e.name));
     if m.shift {
         selection.extend_to(list, ix, m.control);
     } else if m.control {
         // Ctrl+double-click opens a folder in a new tab: its second click leaves the item
         // selected, whether the first one selected it or (already selected) unselected it.
-        if !is_double_click(click_count) || !in_selection {
+        if !in_selection {
             selection.toggle(list, ix);
+        } else if !is_double_click(click_count) {
+            return Some(OnRelease::Unselect);
         }
     } else if in_selection && selection.len() > 1 {
-        return true;
+        return Some(OnRelease::Narrow);
     } else {
         selection.select_only(list, ix);
     }
-    false
+    None
 }
 
 impl Explorer {
@@ -347,6 +359,16 @@ impl Explorer {
         }
         self.extend_index(self.target(Step::Next, w), cx);
     }
+    pub(super) fn extend_left(&mut self, _: &ExtendLeft, w: &mut Window, cx: &mut Context<Self>) {
+        if self.grid_active() {
+            self.extend_index(self.target(Step::Left, w), cx);
+        }
+    }
+    pub(super) fn extend_right(&mut self, _: &ExtendRight, w: &mut Window, cx: &mut Context<Self>) {
+        if self.grid_active() {
+            self.extend_index(self.target(Step::Right, w), cx);
+        }
+    }
     pub(super) fn extend_page_up(
         &mut self,
         _: &ExtendPageUp,
@@ -450,13 +472,26 @@ impl Explorer {
         }
     }
 
-    /// Ctrl+Enter: opens the folder under the cursor in a new tab.
+    /// Ctrl+Enter: opens the folder under the cursor in a new tab, or, with several folders
+    /// selected, each of them in one of its own, as many as "Open file location in new tab" opens
+    /// ([`MAX_LOCATION_TABS`](super::search_select::MAX_LOCATION_TABS)).
     pub(super) fn open_in_new_tab(
         &mut self,
         _: &OpenInNewTab,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let folders: Vec<(PathBuf, Vec<Arc<str>>)> = self
+            .menu_targets()
+            .into_iter()
+            .filter(|(_, is_dir)| *is_dir)
+            .map(|(path, _)| (path, Vec::new()))
+            .take(super::search_select::MAX_LOCATION_TABS)
+            .collect();
+        if folders.len() > 1 {
+            cx.emit(ExplorerEvent::OpenLocations { folders });
+            return;
+        }
         if let Some(ix) = self.current_cursor()
             && let Some((path, true)) = self.path_at(ix)
         {
@@ -480,6 +515,14 @@ impl Explorer {
             && let Some(path) = self.current_path()
         {
             targets.push((path.to_path_buf(), true));
+        }
+        // The menu has no Properties on a server: the window would walk its folders and read its
+        // pictures, which means downloading them.
+        if targets
+            .iter()
+            .any(|(path, _)| fylix_core::remote::is_remote(path))
+        {
+            return;
         }
         self.open_properties(targets, cx);
     }
@@ -533,8 +576,20 @@ impl Explorer {
 
     /// Opens with the default app, in this view's sort order (Photos steps through the folder in
     /// it). ShellExecuteExW loads third-party shell extensions, so it runs on a dedicated STA
-    /// thread. Shortcuts (`.lnk`) to folders open in Fylix instead of Explorer.
+    /// thread. Shortcuts (`.lnk`) to folders open in Fylix instead of Explorer. A file whose type
+    /// Windows opens with Fylix itself isn't handed over: that would only start Fylix with it again,
+    /// over and over (#913); the tab says so instead.
     pub(super) fn open_file(&self, path: PathBuf, cx: &mut App) {
+        self.open_file_sorted(path, Some(self.sort), cx);
+    }
+
+    /// [`Self::open_file`] for a file that isn't in the folder shown, which has no view order to
+    /// step in: a recent file on Home, a favorite file in the sidebar (#348).
+    pub(crate) fn open_file_elsewhere(&self, path: PathBuf, cx: &mut App) {
+        self.open_file_sorted(path, None, cx);
+    }
+
+    fn open_file_sorted(&self, path: PathBuf, sort: Option<fylix_core::SortSpec>, cx: &mut App) {
         // Opened files rank first among same-name results in "This PC" search.
         crate::search_history::SearchHistory::record(&path, false, cx);
         let shell = Arc::clone(&self.services.shell);
@@ -542,14 +597,36 @@ impl Explorer {
         let shortcut = path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
-        let sort = self.sort;
         spawn_thread("shell-open", move || {
             if shortcut && let Some((target, true)) = shell.shortcut_target(&path) {
                 let _ = tx.send(AppEvent::OpenFolder(target));
                 return;
             }
-            if let Err(error) = shell.open(&path, Some(sort)) {
+            if shell.opens_with_fylix(&path) {
+                log::info!("{} opens with Fylix: not handed to Windows", path.display());
+                let error = crate::shell::ShellError::OpensWithArke;
                 let _ = tx.send(AppEvent::OpenFailed { path, error });
+                return;
+            }
+            if let Err(error) = shell.open(&path, sort) {
+                let _ = tx.send(AppEvent::OpenFailed { path, error });
+            }
+        });
+    }
+
+    /// Runs `task`, which asks the system for something on behalf of the sidebar or Home, on the
+    /// thread `name`; what it says went wrong shows on this pane's error toast, as for the same
+    /// thing asked in the list.
+    pub(crate) fn ask_shell(
+        &self,
+        name: &str,
+        task: impl FnOnce(&dyn crate::shell::Shell) -> Result<(), String> + Send + 'static,
+    ) {
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        spawn_thread(name, move || {
+            if let Err(error) = task(&*shell) {
+                let _ = tx.send(AppEvent::Notice(Err(error)));
             }
         });
     }
@@ -584,6 +661,16 @@ impl Explorer {
         let tx = self.events_tx.clone();
         let sort = self.sort;
         spawn_thread("shell-open", move || {
+            // As in `open_file`: what opens with Fylix itself isn't handed over (#913).
+            let (ours, files): (Vec<_>, Vec<_>) =
+                files.into_iter().partition(|p| shell.opens_with_fylix(p));
+            for path in ours {
+                let error = crate::shell::ShellError::OpensWithArke;
+                let _ = tx.send(AppEvent::OpenFailed { path, error });
+            }
+            if files.is_empty() {
+                return;
+            }
             for (path, error) in shell.open_many(&files, Some(sort)) {
                 let _ = tx.send(AppEvent::OpenFailed { path, error });
             }
@@ -600,6 +687,11 @@ impl Explorer {
         let list_was_focused = self.list_focus.is_focused(window);
         let on_name = self.press.name.take() == Some(ix);
         let on_location = self.take_location_press(ix);
+        // On the row's blank space, not its icon or a text: dragged, it draws a marquee, as in
+        // File Explorer (#917). Decided before this press changes the selection, which a marquee
+        // with Ctrl keeps.
+        let marquee_base = self.blank_press_base(ix, on_name, event, window);
+        self.press.after_marquee = false;
         window.focus(&self.list_focus, cx);
         self.press.row = true;
         // A press decides the selection; a pending point-to-select must not undo it.
@@ -628,10 +720,9 @@ impl Explorer {
         if self.search.mode {
             self.search_press(ix, m, event.click_count);
         } else if let Some(view) = self.view() {
-            self.press.narrow_to = None;
-            if press_selection(&mut self.selection, &view, ix, m, event.click_count) {
-                self.press.narrow_to = Some(ix);
-            }
+            self.press.on_release =
+                press_selection(&mut self.selection, &view, ix, m, event.click_count)
+                    .map(|what| (ix, what));
             if m.shift {
                 self.drop_hidden_selection();
             }
@@ -669,6 +760,9 @@ impl Explorer {
                 path,
                 activate: m.shift,
             });
+        }
+        if let Some(base) = marquee_base {
+            self.start_row_marquee(ix, event.position, base);
         }
         cx.notify();
     }
@@ -713,7 +807,8 @@ impl Explorer {
 
     /// Single-click mode (point to select, as in File Explorer): the pointer moved over item `ix`.
     /// Starts the hover timer unless the item already waits for it or the move is a drag, a
-    /// press, a modifier chord, or a finger or pen (#46).
+    /// press, a modifier chord, or a finger or pen (#46). Not while the list's menu is open,
+    /// either: it acts on the selection, which has to stay what was right-clicked (#935).
     pub(super) fn on_row_pointer_move(
         &mut self,
         ix: usize,
@@ -728,9 +823,9 @@ impl Explorer {
             || m.shift
             || m.alt
             || m.platform
-            || self.search.mode
             || self.renaming.is_some()
             || self.marquee.is_some()
+            || self.context_menu.open.is_some()
             || cx.has_active_drag()
             || crate::platform::sys::pointer_is_touch_or_pen()
         {
@@ -738,10 +833,7 @@ impl Explorer {
             self.press.hover_pick = None;
             return;
         }
-        let Some(name) = self
-            .view()
-            .and_then(|v| v.get(ix).map(|e| Arc::clone(&e.name)))
-        else {
+        let Some(name) = self.hover_key(ix) else {
             return;
         };
         if self
@@ -766,6 +858,16 @@ impl Explorer {
         self.press.hover_pick = Some((ix, name, task));
     }
 
+    /// What names item `ix` for the hover timer: its name in a folder's list, the hit's path below
+    /// the search root (`rel`) in search results, where names repeat across folders (#1275).
+    fn hover_key(&self, ix: usize) -> Option<Arc<str>> {
+        if self.search.mode {
+            return self.search_hit(Some(ix)).map(|hit| Arc::clone(&hit.rel));
+        }
+        self.view()
+            .and_then(|v| v.get(ix).map(|e| Arc::clone(&e.name)))
+    }
+
     /// The pointer left item `ix`: its pending selection is off.
     pub(super) fn on_row_pointer_left(&mut self, ix: usize) {
         if self
@@ -788,11 +890,28 @@ impl Explorer {
             || m.shift
             || m.alt
             || m.platform
-            || self.search.mode
             || self.renaming.is_some()
             || self.marquee.is_some()
+            || self.context_menu.open.is_some()
             || cx.has_active_drag()
         {
+            return;
+        }
+        if self.search.mode {
+            // Search results: the same pick, on the hits' own selection.
+            if self.hover_key(ix).is_none_or(|key| &*key != name) {
+                return;
+            }
+            if self.search_pick.picked
+                && self.search_pick.selection.len() == 1
+                && self.search_pick.selection.contains(name)
+                && self.search.cursor == Some(ix)
+            {
+                return;
+            }
+            self.search_select_only(ix);
+            self.press.on_release = None;
+            cx.notify();
             return;
         }
         let Some(view) = self.view() else { return };
@@ -804,7 +923,7 @@ impl Explorer {
         }
         self.selection.select_only(&view, ix);
         self.cursor = Some(ix);
-        self.press.narrow_to = None;
+        self.press.on_release = None;
         cx.notify();
     }
 
@@ -834,7 +953,7 @@ impl Explorer {
             // Explorer. Its double-click is two clicks, and the first one already opened the
             // window (#493).
             if !is_double_click(event.click_count()) {
-                self.press.narrow_to = None;
+                self.press.on_release = None;
                 self.press.alt_props_opened = true;
                 self.open_properties(self.menu_targets(), cx);
             }
@@ -844,7 +963,7 @@ impl Explorer {
         {
             return false;
         }
-        self.press.narrow_to = None;
+        self.press.on_release = None;
         let here = (
             self.path_at(ix).map(|(path, _)| path),
             self.current_path().map(Path::to_path_buf),
@@ -867,13 +986,29 @@ impl Explorer {
         true
     }
 
-    /// A click without a drag inside a multi-selection: only item `ix` stays selected.
-    pub(super) fn narrow_selection_to(&mut self, ix: usize) {
-        if self.search.mode {
-            self.search_select_only(ix);
-        } else if let Some(view) = self.view() {
-            self.selection.select_only(&view, ix);
+    /// A press on item `ix` was let go without a drag, the `clicks`th time in a row: does to the
+    /// selection what the press left for now. Whether it changed.
+    pub(super) fn release_selection(&mut self, ix: usize, clicks: usize) -> bool {
+        let Some((_, what)) = self.press.on_release.filter(|(on, _)| *on == ix) else {
+            return false;
+        };
+        match what {
+            OnRelease::Narrow if clicks != 1 => return false,
+            OnRelease::Narrow if self.search.mode => self.search_select_only(ix),
+            OnRelease::Unselect if self.search.mode => self.search_toggle(ix),
+            OnRelease::Narrow => {
+                if let Some(view) = self.view() {
+                    self.selection.select_only(&view, ix);
+                }
+            }
+            OnRelease::Unselect => {
+                if let Some(view) = self.view() {
+                    self.selection.toggle(&view, ix);
+                }
+            }
         }
+        self.press.on_release = None;
+        true
     }
 
     /// Middle click on a folder: a new tab in the background, in front with Ctrl (#591).

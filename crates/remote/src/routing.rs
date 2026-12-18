@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use fylix_core::Entry;
-use fylix_core::fs::{ChangeCallback, DirIter, Fs, WatchCallback};
+use fylix_core::fs::{ChangeCallback, DirIter, Fs, SizeItem, WatchCallback, scan_sizes_by_listing};
 use fylix_core::remote::RemoteUrl;
 
 use crate::hub::Remotes;
@@ -57,6 +57,15 @@ impl Fs for RoutingFs {
             return None;
         }
         self.local.listed_name(path)
+    }
+
+    /// A server only has its listing; a local folder is walked by the local file system's own
+    /// (much cheaper) walk, as it was before the router.
+    fn scan_sizes(&self, dir: &Path, each: &mut dyn FnMut(SizeItem)) -> io::Result<()> {
+        if RemoteUrl::from_path(dir).is_some() {
+            return scan_sizes_by_listing(self, dir, each);
+        }
+        self.local.scan_sizes(dir, each)
     }
 
     fn watch(&self, path: &Path, on_event: WatchCallback) -> io::Result<Box<dyn Send>> {

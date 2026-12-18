@@ -385,3 +385,20 @@ fn tab_walks_the_home_sections_then_leaves_the_page(cx: &mut TestAppContext) {
     distinct.dedup();
     assert!(distinct.len() > 2, "{distinct:?}");
 }
+
+/// #878: nothing is above Home, so Alt+Up there leaves it as it is, rather than stepping aside and
+/// going up from the folder under it.
+#[gpui::test]
+fn up_on_home_stays_on_home(cx: &mut TestAppContext) {
+    let (ws, _shell, cx) = window(cx);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    key(cx, "alt-up");
+    assert!(
+        cx.debug_bounds("home-path-row").is_some(),
+        "Home still shows"
+    );
+    assert!(
+        view.update(cx, |v, _| loaded(r"C:\work")(v)),
+        "the folder under it stays"
+    );
+}

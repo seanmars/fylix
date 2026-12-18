@@ -501,6 +501,55 @@ fn double_click_on_empty_space_goes_up_when_enabled(cx: &mut TestAppContext) {
     wait_until(cx, &view, "back up one level", loaded(r"C:\p"));
 }
 
+/// Retry on the error page is not empty space: a quick second press there, which lands on empty
+/// space while the folder is read again, is no double click that goes up (#1675).
+#[gpui::test]
+fn a_quick_second_press_on_retry_does_not_go_up(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\home", 1);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), r"C:\home\missing");
+    wait_until(cx, &view, "error page", |v| v.failed.is_some());
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.double_click_up = true, cx));
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let retry = cx
+        .debug_bounds("failed-retry")
+        .expect("Retry drawn")
+        .center();
+    fs.hang(r"C:\home\missing");
+    for click_count in [1, 2] {
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: retry,
+            modifiers: Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            button: MouseButton::Left,
+            position: retry,
+            modifiers: Modifiers::none(),
+            click_count,
+        });
+        // While the folder is read again the page and its button are gone, so the second press
+        // lands on empty space.
+        if click_count == 1 {
+            wait_until(cx, &view, "reads it again", |v| v.failed.is_none());
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("failed-retry"), None, "no button meanwhile");
+        }
+    }
+    fs.release_all();
+    // Going up would list the parent, and the page wouldn't come back.
+    wait_until(cx, &view, "refused as before", |v| v.failed.is_some());
+    assert!(!view.update(cx, |v, _| loaded(r"C:\home")(v)));
+}
+
 #[gpui::test]
 fn marquee_selects_rows(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, point, px};
@@ -672,6 +721,179 @@ fn item_checkboxes_add_to_the_selection(cx: &mut TestAppContext) {
     assert_eq!(view.update(cx, |v, _| selected_names(v)).len(), 5);
     cx.simulate_click(header, Modifiers::none());
     assert!(view.update(cx, |v, _| v.selection.is_empty()));
+}
+
+/// A marquee in grouped Icons view, scrolled far down, takes the tiles drawn under it: the one a
+/// click there picks, and others of its row (#1182). It used to take a row above, more so the
+/// further down.
+#[gpui::test]
+fn a_marquee_in_grouped_icons_takes_the_tiles_under_it(cx: &mut TestAppContext) {
+    // At 125% a tile is 245 px tall: a quarter of it isn't a whole pixel.
+    marquee_takes_the_tiles_under_it(cx, 2., 125, true);
+}
+
+/// The same at the display scales of Windows (#1270): the list lays its rows out at whole device
+/// pixels, so the marquee has to go by the height it laid out, not one it computed.
+#[gpui::test]
+fn a_marquee_in_grouped_icons_takes_the_tiles_under_it_at_125_percent_display(
+    cx: &mut TestAppContext,
+) {
+    marquee_takes_the_tiles_under_it(cx, 1.25, 100, true);
+}
+
+#[gpui::test]
+fn a_marquee_in_grouped_icons_takes_the_tiles_under_it_at_150_percent_display(
+    cx: &mut TestAppContext,
+) {
+    marquee_takes_the_tiles_under_it(cx, 1.5, 100, true);
+}
+
+#[gpui::test]
+fn a_marquee_in_plain_icons_takes_the_tiles_under_it_at_125_percent_display(
+    cx: &mut TestAppContext,
+) {
+    marquee_takes_the_tiles_under_it(cx, 1.25, 100, false);
+}
+
+#[gpui::test]
+fn a_marquee_in_plain_icons_takes_the_tiles_under_it_at_150_percent_display(
+    cx: &mut TestAppContext,
+) {
+    marquee_takes_the_tiles_under_it(cx, 1.5, 100, false);
+}
+
+/// Icons view with 144 px icons and 520 items, scrolled to the end, at a display scale of
+/// `window_scale` and an interface scale of `ui_pct` percent: a box drawn from the margin left of
+/// the grid to a point takes the tile there and the one before it.
+fn marquee_takes_the_tiles_under_it(
+    cx: &mut TestAppContext,
+    window_scale: f32,
+    ui_pct: u32,
+    grouped: bool,
+) {
+    use crate::settings::SettingsStore;
+    use gpui::{Modifiers, MouseButton, point, px};
+    let fs = FakeFs::new();
+    let names: Vec<String> = (b'a'..=b'z')
+        .flat_map(|c| (0..20).map(move |i| format!("{}{i:02}.txt", c as char)))
+        .collect();
+    fs.insert_dir(r"C:\g", names.iter().map(|n| file(n, 1)).collect());
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\g");
+    cx.simulate_scale_factor_change(window_scale);
+    wait_until(cx, &view, "load", loaded(r"C:\g"));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.group_rows = grouped, cx));
+    });
+    crate::theme::set_scale(ui_pct);
+    view.update(cx, |v, cx| {
+        v.pick_icon_size(crate::explorer::IconSize::LADDER[7], cx);
+    });
+    cx.run_until_parked();
+    // Far down: End goes to the last item.
+    cx.simulate_keystrokes("end");
+    for _ in 0..3 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    let (bounds, tile, left) = view.update(cx, |v, _| {
+        (v.list_bounds_for_test(), v.tile(), v.grid_left_for_test())
+    });
+    let mut checked = 0;
+    for step in 1..16 {
+        // Down the second column.
+        let at = point(
+            bounds.left() + left + tile.w * 1.5,
+            bounds.top() + bounds.size.height * (step as f32 / 16.),
+        );
+        cx.simulate_click(at, Modifiers::none());
+        let clicked = view.update(cx, |v, _| selected_names(v));
+        if clicked.len() != 1 {
+            // A header or the space after a short row.
+            continue;
+        }
+        // A point on the tile's top edge: a box from just above it reaches the row above, rightly.
+        let ix = names
+            .iter()
+            .position(|n| *n == clicked[0])
+            .expect("a listed name");
+        let visual: &'static str = format!("tile-visual-{ix}").leak();
+        let tile_top = cx.debug_bounds(visual).expect("the tile drawn").top() - crate::theme::s_4();
+        if at.y - tile_top < px(3.) {
+            continue;
+        }
+        // From the empty margin left of the grid to that point.
+        let from = point(bounds.left() + left / 2., at.y - px(2.));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        let boxed = view.update(cx, |v, _| selected_names(v));
+        assert!(
+            boxed.contains(&clicked[0]) && boxed.len() == 2,
+            "the box takes the clicked tile and the one before it: {boxed:?}, clicked {clicked:?}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 3, "enough tiles were under the points: {checked}");
+    crate::theme::set_scale(100);
+}
+
+/// A marquee in the views of rows takes the rows under it however far down, at every density and
+/// display scale (#1449): at 125% a compact row is 26.25 px, drawn 26 px tall, and a box 100 rows
+/// down took the row above the one it was on.
+#[gpui::test]
+fn a_marquee_takes_the_rows_under_it(cx: &mut TestAppContext) {
+    use crate::explorer::ViewMode;
+    use crate::settings::{Density, SettingsStore};
+    use gpui::{Modifiers, MouseButton, point, px};
+    let fs = FakeFs::new();
+    let names: Vec<String> = (0..520).map(|i| format!("f{i:03}.txt")).collect();
+    fs.insert_dir(r"C:\g", names.iter().map(|n| file(n, 1)).collect());
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\g");
+    wait_until(cx, &view, "load", loaded(r"C:\g"));
+    for mode in [ViewMode::Details, ViewMode::Columns] {
+        view.update(cx, |v, cx| v.pick_view_mode(mode, cx));
+        for density in [Density::Compact, Density::Standard, Density::Comfortable] {
+            cx.update(|_, cx| {
+                SettingsStore::global(cx)
+                    .update(cx, |s, cx| s.update(|st| st.density = density, cx));
+            });
+            for scale in [1., 1.25, 1.5, 1.75, 2.25] {
+                cx.simulate_scale_factor_change(scale);
+                cx.simulate_keystrokes("end");
+                for _ in 0..3 {
+                    cx.update(|window, _| window.refresh());
+                    cx.run_until_parked();
+                }
+                let list = view.update(cx, |v, _| v.list_bounds_for_test());
+                let mut checked = 0;
+                for ix in (400..520).step_by(3) {
+                    let id: &'static str = format!("row-{ix}").leak();
+                    let Some(row) = cx
+                        .debug_bounds(id)
+                        .filter(|r| r.top() > list.top() && r.bottom() < list.bottom())
+                    else {
+                        continue;
+                    };
+                    // From the empty inset left of the rows into this one only.
+                    let y = row.center().y;
+                    let (from, to) = (
+                        point(row.left() - px(2.), y - px(2.)),
+                        point(row.left() + px(60.), y + px(2.)),
+                    );
+                    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+                    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+                    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+                    assert_eq!(
+                        view.update(cx, |v, _| selected_names(v)),
+                        [names[ix].as_str()],
+                        "{mode:?}, {density:?}, {scale}"
+                    );
+                    checked += 1;
+                }
+                assert!(checked > 2, "{mode:?}, {density:?}, {scale}: {checked}");
+            }
+        }
+    }
 }
 
 /// Grouped details: sections by sort column; headers take rows but aren't items. Clicking a header

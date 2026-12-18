@@ -235,3 +235,89 @@ fn wheel_turns_pdf_pages_after_scrolling_them(cx: &mut TestAppContext) {
         "the next page starts at its top"
     );
 }
+
+/// With the preview pane open, Up and Down in Quick Look over icons step by the columns the grid
+/// has beside the pane: the pane keeps its room, so the list behind doesn't reflow wider (#1483).
+#[gpui::test]
+fn up_and_down_in_quick_look_keep_the_columns_the_pane_leaves(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\many", 300);
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\many");
+    wait_until(cx, &view, "load", loaded(r"C:\many"));
+    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    cx.simulate_keystrokes("ctrl-shift-3");
+    // The columns are measured as the grid is drawn: a frame first, so neither count is the one
+    // from before the change.
+    let cols = |cx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        view.update(cx, |v, _| v.measured.grid_cols)
+    };
+    let without = cols(cx);
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        cx.notify();
+    });
+    let cols = cols(cx);
+    assert!(view.update(cx, |v, _| v.preview_shown()), "the pane fits");
+    assert!(1 < cols && cols < without, "the pane takes room: {cols}");
+    view.update(cx, |v, cx| v.select_index(0, cx));
+    cx.simulate_keystrokes("space");
+    assert!(view.update(cx, |v, _| v.quick_look.open));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down down");
+    cx.run_until_parked();
+    assert_eq!(
+        view.update(cx, |v, _| v.cursor),
+        Some(2 * cols),
+        "two rows down"
+    );
+}
+
+/// Stepping to the next picture in Quick Look keeps the one shown on the stage while the next
+/// loads, instead of a blank stage between them (#1184); once it takes longer than a moment, the
+/// placeholder shows, and the next picture once it is in.
+#[gpui::test]
+fn the_picture_stays_while_the_next_one_loads(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let png = png_bytes(40, 30);
+    fs.insert_dir(
+        r"C:\q",
+        vec![
+            file("a.png", png.len() as u64),
+            file("b.png", png.len() as u64),
+        ],
+    );
+    for name in ["a", "b"] {
+        fs.set_content(Path::new(&format!(r"C:\q\{name}.png")), png.clone());
+    }
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), r"C:\q");
+    wait_until(cx, &view, "load", loaded(r"C:\q"));
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    cx.simulate_keystrokes("down space");
+    wait_until_app(cx, &view, "a.png previewed", previewed);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("ql-image").is_some(), "a.png on the stage");
+    let b = Path::new(r"C:\q\b.png");
+    fs.hang(b);
+    // Down steps to the next item in Details, as Quick Look follows the cursor.
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    let loading = view.update(cx, |v, cx| {
+        v.preview
+            .read(cx)
+            .shown()
+            .is_some_and(|p| p.path == b && matches!(p.body, PreviewBody::Loading(_)))
+    });
+    assert!(loading, "b.png is loading");
+    assert!(
+        cx.debug_bounds("ql-image").is_some(),
+        "a.png stays on the stage meanwhile"
+    );
+    fs.release(b);
+    wait_until_app(cx, &view, "b.png previewed", previewed);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("ql-image").is_some(), "b.png on the stage");
+}

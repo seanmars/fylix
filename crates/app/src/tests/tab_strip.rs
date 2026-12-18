@@ -432,3 +432,47 @@ fn tabs_can_be_as_wide_as_their_titles(cx: &mut TestAppContext) {
         "the tab keeps its width under the pointer: {hovered:?}, {long:?}"
     );
 }
+
+/// A pinned tab on top is as wide as its title needs, so a name shows whole in a strip with room,
+/// up to the widest an unpinned tab gets in the width setting: before, it had a fixed width that
+/// cut a name of ten characters.
+fn pinned_tab_sizes(cx: &mut TestAppContext, tab_width: TabWidth) -> (Pixels, Pixels, bool) {
+    let (ws, cx) = strip_sized(cx, 2, 2, 1400., tab_width, false);
+    ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
+    settle(cx);
+    // Pinned tabs draw their title a size smaller.
+    let whole = cx.update(|window, _| {
+        let run = gpui::TextRun {
+            len: NAME.len(),
+            font: theme::ui_font_at(gpui::FontWeight::NORMAL),
+            color: gpui::Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(NAME.into(), theme::fs_13(), &[run], None)
+            .width
+    });
+    let title = bounds(cx, "tab-title-0").size.width;
+    let pinned = bounds(cx, "tab-0").size.width;
+    let other = bounds(cx, "tab-1").size.width;
+    (pinned, other, title >= whole - px(0.5))
+}
+
+#[gpui::test]
+fn a_pinned_tab_is_as_wide_as_an_unpinned_one_at_most(cx: &mut TestAppContext) {
+    let (pinned, other, _) = pinned_tab_sizes(cx, TabWidth::Fixed);
+    assert!(
+        pinned > crate::theme::scaled_px(132.),
+        "wider than the old fixed width: {pinned:?}"
+    );
+    assert!(pinned <= other + px(0.5), "{pinned:?}, {other:?}");
+}
+
+#[gpui::test]
+fn a_pinned_tab_shows_its_whole_title(cx: &mut TestAppContext) {
+    let (pinned, _, whole) = pinned_tab_sizes(cx, TabWidth::FitTitle);
+    assert!(whole, "the title is whole: {pinned:?}");
+}

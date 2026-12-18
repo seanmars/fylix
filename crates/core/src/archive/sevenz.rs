@@ -6,7 +6,7 @@
 
 use super::{
     ArchiveError, ArchiveItem, ArchiveListing, ExtractOptions, ExtractProgress, ExtractSummary,
-    Written, cancelled, display_name, safe_relative_path, write_new_file,
+    Places, Written, cancelled, dates, display_name, write_new_file,
 };
 use sevenz_rust2::{Archive, ArchiveEntry, ArchiveReader, EntryDecision, Password};
 use std::fs::{self, File};
@@ -98,6 +98,7 @@ pub(super) fn extract(
         ..ExtractProgress::default()
     };
     (opts.progress)(progress);
+    let places = Places::new(dest);
     let mut summary = ExtractSummary::default();
     // The callback must return the crate's error type; ours is kept here and wins.
     let mut failure = None;
@@ -108,7 +109,7 @@ pub(super) fn extract(
         if entry.is_anti_item {
             return Ok(EntryDecision::Continue);
         }
-        let rel = safe_relative_path(entry.name.as_bytes(), opts.decode_legacy);
+        let rel = places.relative(entry.name.as_bytes(), opts.decode_legacy);
         let Some(rel) = rel.filter(|_| !is_link(entry)) else {
             summary.skipped_unsafe += 1;
             // Skipped data is still decoded (and the bar must reach the end).
@@ -117,6 +118,10 @@ pub(super) fn extract(
             return Ok(EntryDecision::Continue);
         };
         let target = dest.join(&rel);
+        let modified = entry
+            .has_last_modified_date
+            .then(|| dates::from_filetime(entry.last_modified_date.into()))
+            .flatten();
         if entry.is_directory {
             if let Err(source) = fs::create_dir_all(&target) {
                 failure = Some(ArchiveError::Create {
@@ -125,6 +130,7 @@ pub(super) fn extract(
                 });
                 return Ok(EntryDecision::Stop);
             }
+            places.date_folder(rel, modified);
             summary.dirs += 1;
             return Ok(EntryDecision::Continue);
         }
@@ -132,7 +138,7 @@ pub(super) fn extract(
             progress.done = progress.done.saturating_add(n);
             (opts.progress)(progress);
         };
-        match write_new_file(&target, data, None, &mut on_bytes, opts) {
+        match write_new_file(&target, data, None, modified, &mut on_bytes, opts) {
             Ok(Written::Done) => {
                 summary.files += 1;
                 progress.files = summary.files;
@@ -168,6 +174,7 @@ pub(super) fn extract(
         ArchiveError::CorruptSevenZip { .. } if encrypted => ArchiveError::WrongPassword,
         e => e,
     })?;
+    places.set_folder_dates();
     summary.cancelled = cancelled(opts);
     Ok(summary)
 }

@@ -105,8 +105,8 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   21 MB for a maximized window on a 2880x1800 screen. On GPUs that share system memory
   (integrated graphics), that memory counts as the process's private bytes. (#95)
 - Idle vsync (`src/frame_gate.rs`, new; `src/platform.rs` `begin_vsync_thread`; `src/window.rs`
-  `frame_waker`, `schedule_frame` and `draw`; `src/events.rs` `draw_window`, `report_visibility`,
-  and the resize failure path). Upstream, the `VSyncProvider` thread invalidates every window on
+  `frame_waker`, `schedule_frame` and `draw`, which also has the resize failure path; `src/events.rs`
+  `draw_window` and `report_visibility`). Upstream, the `VSyncProvider` thread invalidates every window on
   every vblank, so an idle Arke woke its UI thread about twice per refresh (about 1,300 context
   switches a second at 164 Hz), minimized, or with no window at all in the tray. GPUI's core
   already calls a window's `frame_waker` and `schedule_frame` whenever it needs a frame, and
@@ -124,20 +124,43 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   `GetWindowPlacement` is logged only while the window still exists (it fails for every window
   being closed), and a failed `GetCursorPos` (the screen is locked) is a debug line, not an
   error.
+- Quieter log on older Windows 10 (`src/util.rs` `configure_dwm_dark_mode`, `dark_mode_attribute`,
+  `windows_build_number`; `src/window.rs` `mouse_position`): the dark frame attribute is 20 only
+  from build 18985; 1809 to 1909 know it as 19 (`DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1`, not
+  in the windows crate) and earlier builds have none, so asking for 20 there failed with an
+  invalid parameter error for every window opened. It is now asked with the attribute the build
+  has, and not at all before 1809. A failed `ScreenToClient` in `mouse_position` is logged only
+  while the window still exists. Test: `dark_mode_attribute_follows_the_build`. (#909)
 - Touchpad gestures over an idle window (`src/events.rs` `handle_dm_pointer_hit_test` and
   `draw_window`, `src/direct_manipulation.rs` `interacting`): Direct Manipulation's updates are
   only read in `draw_window`, and an idle window doesn't draw (see Idle vsync above). A touchpad
   contact now wakes the window, and the window keeps drawing while the gesture runs or glides
   on (`RUNNING`, `INERTIA`). Before, a two-finger scroll over a window that hadn't been clicked
   read one update and stopped until a click woke the window. (#258)
+- `src/events.rs` `handle_mouse_wheel_msg`: the wheel event's Ctrl is also set when the message's
+  key state has `MK_CONTROL`. Upstream reads only the thread's key state, and a touchpad pinch
+  that arrives as a wheel message (Ctrl in the message, no Ctrl key down) scrolled instead of
+  zooming. Pinches Direct Manipulation takes come as `PinchEvent`s, which Arke's icon zoom
+  handles. (#825)
 - `src/window.rs` `PlatformWindow::start_window_move` (upstream's Windows window leaves the
-  default, which does nothing): posts `WM_NCLBUTTONDOWN` with `HTCAPTION` at the cursor after
-  `ReleaseCapture`, so the system's move loop takes over as if the title bar had been pressed.
-  Arke uses it when the search box is dragged.
+  default, which does nothing): posts `WM_SYSCOMMAND` with `SC_MOVE | HTCAPTION` at the cursor
+  after `ReleaseCapture`, so the system's move loop takes over as if the title bar had been
+  pressed. Arke uses it when the search box is dragged. (A posted `WM_NCLBUTTONDOWN` reached the
+  app as a press first, which the search box took, so the window didn't move.)
+- `src/window.rs` `WindowsWindow::new` with gpui-pre's `WindowParams::maximized`: a focused window
+  that opens as `WindowBounds::Maximized` gets `SW_SHOWMAXIMIZED` in its first placement (the
+  bounds stay its restore bounds). Upstream showed it at those bounds and maximized it with
+  `ShowWindowAsync` a moment later, a visible flash at the restored size. (#244)
 - `src/window.rs` `impl Drop for WindowsWindow`: a window closed from its title bar has already
   been destroyed by Windows when GPUI drops it, so hiding it, revoking its drop target and
   destroying it again each failed and logged an "invalid window handle" error (four per closed
   Properties window). They are skipped when `IsWindow` says the window is gone.
+- `src/events.rs` `handle_destroy_msg`: the drop target is revoked in `WM_DESTROY`. It holds the
+  window's state, renderer included, and OLE only lets go of it while the window exists; revoked
+  when GPUI dropped the window, as upstream does, it stayed for good after a close from the title
+  bar or Alt+F4: about 30 MB and 90 MB of GPU memory per window, for as long as Arke ran in the
+  tray. Measured on the ARM64 test PC after 15 windows: 569 MB and 1.45 GB of GPU memory before,
+  118 MB and none after. Worth offering upstream. (#986, #658)
 - `src/window.rs` `WindowsDragDropHandler::Drop`: the dropped files are asked for again when the
   drop happens, not only when the drag enters. 7-Zip and NanaZip list placeholder paths during the
   drag and only extract to a temp folder when asked after the button is released (and delete it
@@ -259,6 +282,24 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   not dispatched to GPUI, as in zed-industries/zed#67410. Upstream dispatched it first: a
   listener that stopped it kept the window from resizing, and since the system's resize loop
   takes the release, the others were left with a press that never ended. (#658)
+- `src/events.rs` `WM_PASTE`, `handle_paste_msg`, `paste_keystroke`: the message is delivered
+  to the app as a Ctrl+V key press (carrying its own Ctrl, not the thread's key state), so the
+  focused element pastes through its Ctrl+V binding: text in a text box, files in the file list.
+  Upstream left it to `DefWindowProc`, which drops it for a window without an edit control, so a
+  clipboard manager that pastes with `WM_PASTE` did nothing. Worth offering upstream.
+- `src/events.rs` `handle_mouse_leave_msg`: `WM_MOUSELEAVE` also reaches the app as
+  `PlatformInput::MouseExited` at the last pointer position. Upstream only updated the window's
+  hovered status, and since Windows sends no move once the pointer is out, whatever was resting
+  under the pointer (a hover, a popup opened for it) stayed as it was. (#841)
+- `src/events.rs` `handle_system_theme_changed`: the appearance callback runs on every
+  `ImmersiveColorSet`, not only when light or dark changed: Windows sends the same message when
+  the accent color changes, which Arke follows. (#958)
+- `src/dispatcher.rs` `dispatch_on_main_thread`: a task that comes in while the app quits, after
+  its platform window is gone, is no longer logged as an "Invalid window handle" error. (#934)
+- `src/shaders.hlsl` `polychrome_sprite_vertex`, `polychrome_sprite_fragment`: an image is only
+  sampled inside its own atlas tile. Drawn bigger than it is, its outer edge blended in the
+  image beside it in the atlas, as a faint line along its right or bottom. Worth offering
+  upstream.
 - `src/window.rs` `a11y_init`: the accessibility adapter starts out knowing the window is focused
   when it is the active window (`GetActiveWindow`, what `WM_ACTIVATE` reports), not only when it
   is the foreground window. The first `WM_ACTIVATE` comes before the adapter exists, and the
@@ -271,6 +312,16 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   the system folder, so there is no screen reader support but also no crash (every other a11y
   path does nothing without an adapter). `create_destination_list` counts the description's
   UTF-16 units itself instead of calling ICU's `u_strlen`, so `icuuc.dll` isn't needed. (#462)
+- `src/window.rs` `WindowsWindow::new`, `show_pending`, `a11y_init`, `show_deferred`: a window
+  opened to be shown keeps its placement in `pending_show` and is shown (`SetWindowPlacement`) as
+  soon as its accessibility adapter exists, at the end of `a11y_init`, or by `show_deferred` when
+  there is none. Upstream showed it before the adapter existed: a screen reader that looked at it
+  as it appeared got the bare window, decided it wasn't a UI Automation window and ignored its
+  focus from then on, so NVDA running before Fylix read nothing as the keyboard moved (about one
+  start in two on the ARM test machine; every start after the change). Popups show as before.
+  `src/window.rs` `a11y_tree_update` and `src/events.rs` `handle_activate_msg`: `told_focused`
+  remembers what the adapter was told; a `WM_ACTIVATE` that found the adapter borrowed is told on
+  the next tree update instead of being lost.
 - Windows 10 top border, ported from Zed PR #63821 (not merged upstream yet; every hunk is marked
   `zed#63821`): `src/util.rs` `is_windows_10`, `top_border_color` and `configure_dwm_dark_mode`;
   `src/events.rs` `top_border_height`, `needs_win10_top_border`, `update_top_border`,
@@ -391,6 +442,30 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   renderer sets its rasterizer state when it is made and binds everything else every frame. The
   log says how long it took (`GPU memory released`). Test:
   `releasing_idle_memory_keeps_the_device`. Worth offering upstream. (#658)
+- `src/direct_write.rs` `DirectWriteState::picked_faces`, `font_drawing` and `same_font_file` (and a
+  test): a glyph is drawn with the font its id is from. Upstream remembers the font of a face
+  DirectWrite picked itself by the face's address, without holding the face: once it was let go, a
+  face of another font could be made at that address and its text was drawn as unrelated
+  characters. It also finds that font by name, which can lead to another file of the same name.
+  The faces are now held, and a face from another file is drawn with itself.
+- `src/directx_renderer.rs`: the tests import the standard `test` attribute, which `gpui::test`
+  hid, so the crate's tests build (`cargo test -p gpui-pre-windows --lib`).
+- `src/window.rs` `comes_back_maximized` (and a test): `window_bounds` of a minimized window that
+  was maximized is `Maximized`. Upstream said `Windowed`, so Fylix, which saves it as it changes,
+  opened that window at its restored size after a shutdown, a crash or Task Manager ended it.
+- Live resizing (`src/directx_renderer.rs` `resize`, `apply_pending_resize`, `resize_buffers`,
+  `render_to_image`; `src/events.rs` `handle_size_change`, `handle_timer_msg`; `src/window.rs`
+  `draw`). While a window edge is dragged, Windows sends a `WM_SIZE` for every pointer move,
+  often several per frame with a fast mouse, and upstream resized the swap chain
+  (`ResizeBuffers`, which reallocates the back buffers) in each one. `WM_SIZE` now only notes the
+  size, and `draw` resizes the swap chain to the last one noted before it draws, so a frame costs
+  one resize however many sizes came before it; a failed resize invalidates the devices from
+  there, as it did from `WM_SIZE`. A cheaper `WM_SIZE` also lets the size loop's queue empty
+  sooner, which is when it dispatches `WM_PAINT`. And the size and move loop's timer (about
+  64 Hz) no longer draws a window the vsync thread ticks: that window's `WM_PAINT` comes once per
+  vblank anyway, so the timer added a second render out of step with the display while the edge
+  moved. It still runs the queued tasks, and draws an idle window as before. Worth offering
+  upstream. (#1340)
 
 ## accesskit_windows 0.34.0
 
@@ -404,10 +479,25 @@ for (its `CHANGELOG.md` is left out):
   menus. Worth offering upstream. Not kept by `cargo xtask gpui-patches`: compare the copy with
   the crates.io package of the same version by hand. (#795)
 
+## nucleo-matcher 0.3.1
+
+The matcher of nucleo (MPL-2.0), unchanged except for:
+
+- `src/exact.rs` `Matcher::substring_match_non_ascii`: the search for a substring in a haystack
+  with a non-ASCII char stopped one place short, so a substring that ends the haystack was never
+  found: `.png` didn't match `4_🌷_x.png`, and `72_娜维娅！_x.png` was listed under "similar results"
+  (only the names with pinyin or ASCII readings were saved by their spellings). The last place the
+  substring can start is now searched too. Offer it upstream; drop this copy once a release has
+  it. Only `src`, `Cargo.toml`, `LICENSE` and `README.md` are kept. Not kept by
+  `cargo xtask gpui-patches`: compare the copy with the crates.io package by hand. (#1648)
+
 ## gpui-pre 0.3.14
 
 Zed's GPUI (Apache-2.0), unchanged except for:
 
+- `src/platform.rs` `WindowParams::maximized`, set in `src/window.rs` `Window::new` when the options say
+  `WindowBounds::Maximized`: tells the platform to show the window maximized from the start (see
+  `WindowsWindow::new` under gpui-pre-windows). Other platforms ignore it. (#244)
 - `src/text_system/line_layout.rs` `LineLayout::split_at` (and a test in `line.rs`): from
   zed-industries/zed#67281, with the right-to-left glyph runs in gpui-pre-windows. It assumed
   glyph byte indices ascend, but a right-to-left run is in visual order, so splitting such a
@@ -444,6 +534,11 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   long Arabic and a long Hebrew name in a medium icon's tile fill both lines, stay inside it,
   start on the first line and end with the ellipsis at the left). Worth offering upstream.
   (#277)
+- `src/text_system/line_wrapper.rs` `trim_before_affix` (used by `truncate_line` and
+  `truncate_wrapped_line`): a text cut at its end drops the spaces and punctuation before the
+  affix (`foo-bar` is not `foo-…`), but not when that is all that is left: `-Attack` cut right
+  after its dash is `-…`, not a lone `…`. Test: `a_name_cut_after_its_dash_keeps_the_dash`
+  (arke-app). Worth offering upstream. (#1345)
 - `Cargo.toml` `image` features: only `bmp`, `gif`, `jpeg`, `png`, `rayon`, `tiff` and `webp`.
   Upstream also enables `dds`, `exr`, `ff`, `hdr`, `ico`, `pnm`, `qoi` and `tga`, which compiled
   decoders (`exr` and `qoi` with their own crates) that Arke never reaches: its thumbnails,
@@ -523,6 +618,14 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   beside `MicaBackdrop` and `MicaAltBackdrop`, applied by gpui-pre-windows (see there). Other
   platforms compare against `Blurred` only, so they treat it like any other non-blurred
   appearance.
+- `src/platform.rs` `PlatformWindow::show_deferred` (no-op by default) and `src/window.rs`
+  `Window::new`: right after `a11y_init` the platform window is asked to show a window it kept
+  hidden until then (gpui-pre-windows does, see there), and only after that are its activation,
+  visibility and maximized or fullscreen state read and applied, so they are the shown window's.
+- `src/window.rs` the frame callback in `Window::new`: a window that closes itself while drawing
+  (a menu once it has faded out) ends that frame there. Upstream went on to schedule the next
+  frame for a window that was gone, which logged an error each time a menu closed (seen on
+  Wayland; the same path runs on Windows).
 
 The test platform, which only builds with the `test-support` feature:
 

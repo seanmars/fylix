@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, FocusHandle, KeyBinding, Window, div, prelude::*, svg,
+    AnyElement, App, ClickEvent, Context, FocusHandle, KeyBinding, MouseButton, Window, div,
+    prelude::*, svg,
 };
 
 use super::super::{ErrorAction, Explorer};
@@ -92,16 +93,30 @@ struct ToastKeys {
 
 impl Explorer {
     /// Regular toasts close after a while; errors and progress don't.
+    ///
+    /// The countdown waits while the pointer is on the toast and starts over when it leaves.
+    /// A finished (or abandoned) countdown is forgotten, so the same text shown again later (a
+    /// second delete: "Moved to Recycle Bin") gets a timer of its own (#887).
     pub(super) fn schedule_notice_dismiss(&mut self, cx: &mut Context<Self>) {
         let Some(notice) = self.notice.text.clone() else {
+            self.notice.toast.timer = None;
+            self.notice.toast.hovered = false;
             return;
         };
+        if self.notice.toast.hovered {
+            self.notice.toast.timer = None;
+            return;
+        }
+        // The same notice still counting down: let it. A notice set again, even with the same
+        // words (a second delete within the time: "Moved to Recycle Bin"), is a new string, and
+        // counts down from the start, so its Undo gets its whole time (#887).
+        let id = Self::notice_id(self.notice.text.as_ref());
         if self
             .notice
             .toast
             .timer
             .as_ref()
-            .is_some_and(|(n, _)| *n == notice)
+            .is_some_and(|(shown_id, _)| *shown_id == id)
         {
             return;
         }
@@ -124,13 +139,24 @@ impl Explorer {
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ttl).await;
             let _ = this.update(cx, |this, cx| {
+                // This task is finished: let go of it without cancelling it from inside.
+                if let Some((_, done)) = this.notice.toast.timer.take() {
+                    done.detach();
+                }
                 if this.notice.text.as_deref() == Some(shown.as_str()) {
                     this.notice.text = None;
                     cx.notify();
                 }
             });
         });
-        self.notice.toast.timer = Some((notice, task));
+        self.notice.toast.timer = Some((id, task));
+    }
+
+    /// Which notice `text` is: where its string lives. Every notice is set as a new `String`
+    /// (`notice.text = Some(..)`), made while the one it replaces still exists, so a notice set
+    /// again with the same words is told apart from the one counting down.
+    fn notice_id(text: Option<&String>) -> usize {
+        text.map_or(0, |text| text.as_ptr() as usize)
     }
 
     /// Running file operation: current item, progress bar, cancel. Also drawn by other views
@@ -147,26 +173,41 @@ impl Explorer {
         let cancelling = progress.cancel.load(Ordering::Relaxed);
         let op = t!(verb);
         // If the operation center has this job, use its text (percent, speed, time left) and
-        // progress so both match.
+        // progress so both match: what is done beside Cancel, and the time left and the speed on
+        // a line of their own under it, so neither is cut off in a long language. The second line
+        // is there from the start, so the toast doesn't grow when they become known.
         let job = crate::op_center::OpCenter::jobs(cx)
             .iter()
             .find(|job| Arc::ptr_eq(&job.progress, progress))
-            .map(|job| (job.detail(), job.fraction()));
-        if let Some((detail, fraction)) = job.filter(|_| !cancelling) {
+            .map(|job| {
+                let pause = job.can_pause().then(|| job.paused());
+                (job.toast_lines(), job.fraction(), pause)
+            });
+        if let Some(((status, pace), fraction, pause)) = job {
             let cancel = Arc::clone(progress);
-            return toast(
+            return progress_toast(
                 "toast-ops",
                 crate::op_center::op_icon(verb),
-                t!("toast.op_detail", op = op, detail = detail).into_owned(),
-                Tone::Normal,
-                fraction.map_or(Progress::Indeterminate, Progress::Fraction),
-                vec![(
-                    t!("toast.cancel"),
-                    Box::new(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        cancel.cancel.store(true, Ordering::Relaxed);
-                        cx.notify();
-                    })) as Listener,
-                )],
+                t!("toast.op_detail", op = op, detail = status).into_owned(),
+                pace,
+                match (fraction, pause) {
+                    (f, Some(true)) => Progress::Paused(f),
+                    (Some(f), _) => Progress::Fraction(f),
+                    (None, _) => Progress::Indeterminate,
+                },
+                pause.map(|paused| pause_button(progress, paused, cx)),
+                (!cancelling)
+                    .then(|| {
+                        (
+                            t!("toast.cancel"),
+                            Box::new(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                cancel.request_cancel();
+                                cx.notify();
+                            })) as Listener,
+                        )
+                    })
+                    .into_iter()
+                    .collect(),
             );
         }
         let text = if cancelling {
@@ -200,7 +241,7 @@ impl Explorer {
                     (
                         t!("toast.cancel"),
                         Box::new(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                            cancel.cancel.store(true, Ordering::Relaxed);
+                            cancel.request_cancel();
                             cx.notify();
                         })) as Listener,
                     )
@@ -208,6 +249,29 @@ impl Explorer {
                 .into_iter()
                 .collect(),
         )
+    }
+
+    /// [`Self::op_toast`] that opens the list of file operations when clicked: the jobs waiting
+    /// and "Pause queue" are there. The keyboard and screen readers have the list's own button. No
+    /// tooltip: it would cover the text.
+    fn own_op_toast(
+        progress: &Arc<crate::shell::OpProgress>,
+        verb: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use std::sync::atomic::Ordering;
+        let running = Arc::clone(progress);
+        div()
+            .id("toast-ops-open")
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                // Its Cancel hears the click first.
+                if !running.cancel.load(Ordering::Relaxed) {
+                    this.open_ops(cx);
+                }
+            }))
+            .child(Self::op_toast(progress, verb, cx))
+            .into_any_element()
     }
 
     /// Short message with Close, plus Undo when it reports an operation that can still be undone.
@@ -249,14 +313,25 @@ impl Explorer {
                 cx.notify();
             })),
         ));
-        toast(
-            "toast-notice",
-            Icon::ArrowRight,
-            notice.to_owned(),
-            Tone::Normal,
-            Progress::None,
-            actions,
-        )
+        // The countdown to close waits while the pointer is on the toast (see
+        // `schedule_notice_dismiss`).
+        div()
+            .id("toast-notice-hover")
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if this.notice.toast.hovered != *hovered {
+                    this.notice.toast.hovered = *hovered;
+                    cx.notify();
+                }
+            }))
+            .child(toast(
+                "toast-notice",
+                Icon::ArrowRight,
+                notice.to_owned(),
+                Tone::Normal,
+                Progress::None,
+                actions,
+            ))
+            .into_any_element()
     }
 
     #[expect(
@@ -316,7 +391,7 @@ impl Explorer {
                 });
             if !own_card && ToastDelays::shown(cx, view, OPS_TOAST) {
                 if let Some((progress, verb)) = &self.running.progress {
-                    toasts.push(Self::op_toast(progress, verb, cx));
+                    toasts.push(Self::own_op_toast(progress, verb, cx));
                 } else {
                     toasts.push(toast(
                         "toast-ops",
@@ -429,6 +504,11 @@ impl Explorer {
                 .flex()
                 .flex_col()
                 .gap(theme::s_8())
+                // The toasts take their presses: what is under them (the list, its sideways scroll
+                // bar) doesn't hear them. The buttons run first, as the stack's listener is the
+                // outermost.
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .children(toasts)
                 .into_any_element(),
         )
@@ -570,7 +650,7 @@ impl Explorer {
     }
 
     /// The toasts up now, or else a notice that is fading out.
-    pub(super) fn render_toast_stack(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_toast_stack(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.render_toasts(cx)
             .or_else(|| self.render_leaving_notice())
     }
@@ -591,8 +671,10 @@ impl Explorer {
             "toast-notice",
             Icon::ArrowRight,
             text.clone(),
+            None,
             Tone::Normal,
             Progress::None,
+            None,
             actions,
             None,
         );
@@ -624,6 +706,8 @@ enum Progress {
     /// Unknown remaining time: draw a fixed-length segment
     Indeterminate,
     Fraction(f32),
+    /// A paused job: how far it got (if known), in grey, so it reads as standing still.
+    Paused(Option<f32>),
 }
 
 /// An error toast with Close, for views outside the file list (the Recycle Bin page). The
@@ -812,7 +896,41 @@ fn toast_keyed(
     keys: Option<&ToastKeys>,
 ) -> AnyElement {
     crate::motion::appear(
-        div().child(toast_body(id, icon, text, tone, progress, actions, keys)),
+        div().child(toast_body(
+            id, icon, text, None, tone, progress, None, actions, keys,
+        )),
+        gpui::ElementId::Name(format!("{id}-appear").into()),
+        0.,
+        crate::motion::NUDGE,
+    )
+}
+
+/// A file operation's progress toast: `text` (the operation and what is done) beside its buttons,
+/// and `pace` (the time left and the speed) on a smaller line under it, kept while it is still
+/// unknown so the toast keeps its height. `pause`: its Pause button, before the others.
+fn progress_toast(
+    id: &'static str,
+    icon: Icon,
+    text: String,
+    pace: Option<String>,
+    progress: Progress,
+    pause: Option<AnyElement>,
+    actions: Vec<(std::borrow::Cow<'static, str>, Listener)>,
+) -> AnyElement {
+    // A no-break space holds the line's height.
+    let pace = pace.unwrap_or_else(|| "\u{a0}".to_owned());
+    crate::motion::appear(
+        div().child(toast_body(
+            id,
+            icon,
+            text,
+            Some(pace),
+            Tone::Normal,
+            progress,
+            pause,
+            actions,
+            None,
+        )),
         gpui::ElementId::Name(format!("{id}-appear").into()),
         0.,
         crate::motion::NUDGE,
@@ -840,12 +958,46 @@ fn failure_list_card(lines: &std::sync::Arc<[String]>) -> AnyElement {
         .into_any_element()
 }
 
+/// Pause (or Resume, while `paused`) on a running operation's toast: a word beside its Cancel,
+/// as Cancel is one, so what it does reads without a tooltip. A click pauses or resumes it, and
+/// doesn't open the list of operations as a click elsewhere on the toast does.
+fn pause_button<V: 'static>(
+    progress: &Arc<crate::shell::OpProgress>,
+    paused: bool,
+    cx: &Context<V>,
+) -> AnyElement {
+    let label = if paused {
+        t!("ops.resume")
+    } else {
+        t!("ops.pause")
+    };
+    let progress = Arc::clone(progress);
+    // An id of its own for each state, so the button is made again with its new word.
+    crate::components::Button::new(("toast-ops-pause", usize::from(paused)), label.into_owned())
+        .variant(crate::components::ButtonVariant::Subtle)
+        .selector("toast-ops-pause")
+        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            crate::op_center::OpCenter::set_paused(cx, &progress, !paused);
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+/// A toast's card: its icon, `text` and buttons (`lead`, an icon button, before the others),
+/// `under` (a line under the text, see [`toast_row`]) and its progress bar.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a toast's parts, each passed through from its maker"
+)]
 fn toast_body(
     id: &'static str,
     icon: Icon,
     text: String,
+    under: Option<String>,
     tone: Tone,
     progress: Progress,
+    lead: Option<AnyElement>,
     actions: Vec<(std::borrow::Cow<'static, str>, Listener)>,
     keys: Option<&ToastKeys>,
 ) -> AnyElement {
@@ -869,12 +1021,17 @@ fn toast_body(
         svg().path(icon.path()).text_color(theme::text_muted())
     };
     // Messages are read out when they appear; progress text changes too often for that, so a
-    // reader finds it by moving there (the bar below reports the percentage).
+    // reader finds it by moving there (the bar below reports the percentage). The line under the
+    // text is read after it.
+    let spoken = match under.as_deref().map(str::trim) {
+        Some(under) if !under.is_empty() => format!("{text}{}{under}", t!("ops.separator")),
+        _ => text.clone(),
+    };
     let toast = div().id(id);
     let toast = if matches!(progress, Progress::None) {
-        toast.a11y_live(a11y_role, text.clone())
+        toast.a11y_live(a11y_role, spoken)
     } else {
-        toast.a11y(a11y_role, text.clone())
+        toast.a11y(a11y_role, spoken)
     };
     toast
         .flex()
@@ -889,41 +1046,115 @@ fn toast_body(
             theme::overlay()
         })
         .shadow(theme::elev_float())
-        .child(toast_row(
-            id,
-            glyph.size(theme::icon()).flex_none(),
-            text,
-            actions,
-            // Progress text changes as the job runs: its Cancel stays beside it rather than
-            // jumping between lines whenever the text gets a little longer or shorter.
-            matches!(progress, Progress::None),
-            keys,
-        ))
-        .children(
-            match progress {
+        .map(|toast| {
+            let bar = match progress {
                 Progress::None => None,
-                Progress::Indeterminate => Some((0.3, None)),
-                Progress::Fraction(f) => Some((f, Some(f))),
+                Progress::Indeterminate => Some((0.3, None, false)),
+                Progress::Fraction(f) => Some((f, Some(f), false)),
+                Progress::Paused(f) => Some((f.unwrap_or(0.3), f, true)),
             }
-            .map(|(fraction, known)| {
-                div()
-                    .id("toast-progress")
-                    .a11y_progress(known)
-                    .h(theme::s_4())
-                    .w_full()
-                    .rounded(theme::R_FULL)
-                    .bg(theme::line())
-                    .overflow_hidden()
+            .map(|(fraction, known, paused)| progress_bar(fraction, known, paused));
+            // A progress toast's time left and speed have their line to themselves, whole in any
+            // language: its buttons (Pause, Cancel) go at the end of the bar's line instead.
+            match bar {
+                Some(bar) if under.is_some() => toast
+                    .child(toast_row(
+                        id,
+                        glyph.size(theme::icon()).flex_none(),
+                        text,
+                        under,
+                        None,
+                        Vec::new(),
+                        false,
+                        keys,
+                    ))
                     .child(
                         div()
-                            .h_full()
-                            .rounded(theme::R_FULL)
-                            .bg(theme::signal())
-                            .w(gpui::relative(fraction)),
-                    )
-            }),
-        )
+                            .flex()
+                            .items_center()
+                            .gap(theme::s_12())
+                            .child(bar)
+                            .children(toast_buttons(id, lead, actions, keys)),
+                    ),
+                bar => toast
+                    .child(toast_row(
+                        id,
+                        glyph.size(theme::icon()).flex_none(),
+                        text,
+                        under,
+                        lead,
+                        actions,
+                        // Progress text changes as the job runs: its Cancel stays beside it
+                        // rather than jumping between lines whenever the text gets a little
+                        // longer or shorter.
+                        matches!(progress, Progress::None),
+                        keys,
+                    ))
+                    .children(bar),
+            }
+        })
         .into_any_element()
+}
+
+/// A toast's progress bar: `fraction` of it filled (`known`: the share a screen reader hears),
+/// grey while the job is `paused`.
+fn progress_bar(fraction: f32, known: Option<f32>, paused: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("toast-progress")
+        .a11y_progress(known)
+        .flex_1()
+        .min_w_0()
+        .h(theme::s_4())
+        .rounded(theme::R_FULL)
+        .bg(theme::line())
+        .overflow_hidden()
+        .child(
+            div()
+                .debug_selector(move || {
+                    if paused {
+                        "toast-bar-paused"
+                    } else {
+                        "toast-bar"
+                    }
+                    .to_owned()
+                })
+                .h_full()
+                .rounded(theme::R_FULL)
+                .bg(if paused {
+                    theme::text_subtle()
+                } else {
+                    theme::signal()
+                })
+                .w(gpui::relative(fraction)),
+        )
+}
+
+/// A toast's buttons, `lead` (Pause) before the others, at the end of the line they are on.
+fn toast_buttons(
+    id: &'static str,
+    lead: Option<AnyElement>,
+    actions: Vec<(std::borrow::Cow<'static, str>, Listener)>,
+    keys: Option<&ToastKeys>,
+) -> Option<gpui::Div> {
+    (lead.is_some() || !actions.is_empty()).then(|| {
+        div()
+            .debug_selector(move || format!("{id}-actions"))
+            .ml_auto()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_8())
+            .children(lead)
+            .children(
+                actions
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, (label, on_click))| {
+                        let key = keys.and_then(|k| Some((k.handles.get(ix)?, k.about.as_str())));
+                        toast_button(id, ix, label.into_owned(), on_click, key)
+                    }),
+            )
+    })
 }
 
 /// Most lines a toast's message takes before it ends in "…". With the buttons out of the way the
@@ -937,59 +1168,73 @@ const TOAST_LINES: usize = 6;
 /// whole width instead of a narrow column beside them. Without `wrap` (progress) the message stays
 /// on one line, ending in "…" when it is too long, so the icon, the text and Cancel stay lined
 /// up on its middle (the operation center shows the whole line).
+///
+/// `under` is a smaller, fainter line below the message, which also stays on one line (a progress
+/// toast's time left and speed): with it the message takes the toast's whole width and the
+/// buttons sit at the end of that line instead, so the toast is always one line taller.
 fn toast_row(
     id: &'static str,
     glyph: impl IntoElement,
     text: String,
+    under: Option<String>,
+    lead: Option<AnyElement>,
     actions: Vec<(std::borrow::Cow<'static, str>, Listener)>,
     wrap: bool,
     keys: Option<&ToastKeys>,
-) -> impl IntoElement {
-    let buttons = (!actions.is_empty()).then(|| {
-        div()
-            .debug_selector(move || format!("{id}-actions"))
-            .ml_auto()
+) -> AnyElement {
+    let buttons = toast_buttons(id, lead, actions, keys);
+    // Grows from the message's own width (not `flex_1`'s zero basis), so a message too wide to
+    // sit beside the buttons pushes them to the next line.
+    let lead = div()
+        .flex_auto()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(theme::s_8())
+        .child(glyph)
+        .child({
+            let message = div().debug_selector(move || format!("{id}-text")).min_w_0();
+            let message = if wrap {
+                message.line_clamp(TOAST_LINES).text_ellipsis()
+            } else {
+                message.truncate()
+            };
+            message.child(text)
+        });
+    if let Some(under) = under {
+        // The message across the whole toast; below it the fainter line and the buttons.
+        return div()
             .flex()
-            .flex_none()
-            .items_center()
-            .gap(theme::s_8())
-            .children(
-                actions
-                    .into_iter()
-                    .enumerate()
-                    .map(|(ix, (label, on_click))| {
-                        let key = keys.and_then(|k| Some((k.handles.get(ix)?, k.about.as_str())));
-                        toast_button(id, ix, label.into_owned(), on_click, key)
-                    }),
+            .flex_col()
+            .child(lead)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_x(theme::s_8())
+                    .child(
+                        // Lined up with the message, past the icon.
+                        div()
+                            .debug_selector(move || format!("{id}-under"))
+                            .flex_auto()
+                            .min_w_0()
+                            .pl(theme::icon() + theme::s_8())
+                            .truncate()
+                            .text_size(theme::fs_12())
+                            .text_color(theme::text_muted())
+                            .child(under),
+                    )
+                    .children(buttons),
             )
-    });
+            .into_any_element();
+    }
     let row = div()
         .flex()
         .items_center()
         .gap_x(theme::s_8())
         .gap_y(theme::s_4());
     let row = if wrap { row.flex_wrap() } else { row };
-    row.child(
-        // Grows from the message's own width (not `flex_1`'s zero basis), so a message too wide
-        // to sit beside the buttons pushes them to the next line.
-        div()
-            .flex_auto()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(theme::s_8())
-            .child(glyph)
-            .child({
-                let message = div().debug_selector(move || format!("{id}-text")).min_w_0();
-                let message = if wrap {
-                    message.line_clamp(TOAST_LINES).text_ellipsis()
-                } else {
-                    message.truncate()
-                };
-                message.child(text)
-            }),
-    )
-    .children(buttons)
+    row.child(lead).children(buttons).into_any_element()
 }
 
 /// One of a toast's buttons: quiet text that lights up on hover. With `key` (its focus handle and
@@ -1046,8 +1291,10 @@ impl Notice {
 /// The notice toast's own state: the timer that closes it, what was drawn last frame and the
 /// toast fading out. Only this module changes it; tests read the fading toast.
 pub(crate) struct NoticeToast {
-    /// The notice counting down to close, and its timer.
-    timer: Option<(String, gpui::Task<()>)>,
+    /// The notice counting down to close (`Explorer::notice_id`), and its timer.
+    timer: Option<(usize, gpui::Task<()>)>,
+    /// The pointer is on the toast: the countdown waits.
+    hovered: bool,
     /// The toast drawn last frame (text, offers Undo), to notice it going away.
     shown: Option<(String, bool)>,
     /// A toast that just went away, fading out.
@@ -1058,6 +1305,7 @@ impl NoticeToast {
     pub(super) const fn new() -> Self {
         Self {
             timer: None,
+            hovered: false,
             shown: None,
             closing: None,
         }

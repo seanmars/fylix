@@ -32,12 +32,15 @@ mod compare;
 mod confirm;
 mod conflict_dialog;
 mod conflicts;
+mod copying;
 mod details;
 mod dnd;
+mod favorite_ops;
 // The shared drop policy: every place that takes drops asks it (through `dnd.rs`).
 pub(crate) mod drop_policy;
 pub(crate) mod elevate;
 mod events;
+mod extract_undo;
 mod filters;
 mod fold;
 mod folder_view;
@@ -46,6 +49,7 @@ pub(crate) mod gesture;
 mod git_roots;
 pub(crate) mod groups;
 mod icons;
+mod late_files;
 mod layout;
 mod localized_names;
 mod markdown_view;
@@ -57,6 +61,7 @@ mod path_bar;
 mod path_edit;
 mod preview;
 mod refresh_flash;
+pub(crate) mod restore_undo;
 #[cfg(test)]
 pub(crate) use refresh_flash::TINT as REFRESH_TINT;
 pub(crate) mod scope;
@@ -67,7 +72,7 @@ mod selection;
 mod selection_totals;
 mod shelf_ops;
 pub(crate) mod similar;
-mod sizes;
+pub(crate) mod sizes;
 mod sort_filter;
 mod sortopts;
 mod status_chip;
@@ -102,8 +107,12 @@ pub(crate) use preview::VideoShown;
 pub(crate) use preview::{PreviewBody, PreviewData};
 #[cfg(test)]
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
-pub(crate) use top_bar::TitleLayout;
+pub(crate) use top_bar::{AdminAlone, TitleLayout};
 
+// The confirmation's keys, which the Recycle Bin's confirmation uses too (#844).
+pub(crate) use confirm::{ConfirmButton, ConfirmKeys, confirm_keys};
+// What the Properties window asks before and after a rename, as the list does.
+pub(crate) use confirm::{admin_item, extension_changed};
 pub(crate) use conflicts::Answers;
 #[cfg(test)]
 pub(crate) use conflicts::Choice;
@@ -115,8 +124,9 @@ pub(crate) use ops::{
 #[cfg(test)]
 pub(crate) use ops::{changes_share_list, typing_problem};
 pub(crate) use view::buttons::{caption_buttons, ghost_button, ghost_button_signal};
-#[cfg(test)]
-pub(crate) use view::cells::{date_cell, location_box};
+pub(crate) use view::cells::date_cell;
+pub(crate) use view::cells::location_box;
+pub(crate) use view::cells::shown_file_name;
 pub(crate) use view::cells::{git_folder_icon, kind_icon};
 pub(crate) use view::toasts::error_toast_keyed;
 
@@ -139,6 +149,10 @@ actions!(
         SelectLast,
         ExtendPrev,
         ExtendNext,
+        /// Shift+Left and Shift+Right: one item back or on in the views with several to a row
+        /// (#990).
+        ExtendLeft,
+        ExtendRight,
         ExtendPageUp,
         ExtendPageDown,
         ExtendFirst,
@@ -212,6 +226,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("end", SelectLast, list),
         KeyBinding::new("shift-up", ExtendPrev, list),
         KeyBinding::new("shift-down", ExtendNext, list),
+        KeyBinding::new("shift-left", ExtendLeft, list),
+        KeyBinding::new("shift-right", ExtendRight, list),
         KeyBinding::new("shift-pageup", ExtendPageUp, list),
         KeyBinding::new("shift-pagedown", ExtendPageDown, list),
         KeyBinding::new("shift-home", ExtendFirst, list),
@@ -322,6 +338,12 @@ pub(crate) enum AppEvent {
     Places(Vec<Place>),
     /// Refreshed disk capacity: (root, (free, total)).
     DiskSpace(Vec<(PathBuf, (u64, u64))>),
+    /// The folder shown (`gone`) no longer exists: `to` is the nearest folder above it that does,
+    /// which the pane goes to if it still shows `gone`.
+    FolderGone {
+        gone: PathBuf,
+        to: PathBuf,
+    },
     OpenFailed {
         path: PathBuf,
         error: crate::shell::ShellError,
@@ -344,8 +366,20 @@ pub(crate) enum AppEvent {
     ConflictAsk(Box<conflicts::Ask>),
     /// Status bar message (Ok) or error (Err), already as display text.
     Notice(Result<String, String>),
+    /// Items made by something other than a file operation (its name's locale key), recorded for
+    /// Ctrl+Z.
+    Made {
+        verb: &'static str,
+        items: Vec<PathBuf>,
+    },
     /// Open this folder in Fylix (e.g. a shortcut to a folder).
     OpenFolder(PathBuf),
+    /// Where the folder shortcut just opened leads; `token` is the pane's `retry_token` when it was
+    /// looked up.
+    ShortcutTarget {
+        target: PathBuf,
+        token: u64,
+    },
     /// Go to the item's folder and select it ("Open file location" on a shortcut).
     RevealPath(PathBuf),
     /// Progress of the extraction or compression with this progress center id.
@@ -369,6 +403,7 @@ pub(crate) enum AppEvent {
         job: u64,
         result: Result<fylix_core::archive::ExtractSummary, fylix_core::archive::ArchiveError>,
         folder: Option<String>,
+        undo: extract_undo::ExtractUndo,
     },
     /// The queued extraction or compression with this id was cancelled before it started.
     ArchiveJobDropped(u64),
@@ -436,12 +471,12 @@ pub(crate) enum AppEvent {
     },
     /// The shell hints that the items of this folder changed (`explorer/cloud.rs`).
     CloudFolderHint(PathBuf),
-    /// Which of the items `checked` of `dir` (the flag: a folder) are still uploading, or hold
-    /// something uploading (#619, `explorer/cloud.rs`).
+    /// What the sync client says of the items `checked` of `dir` (the flag: a folder) beyond their
+    /// attributes: still uploading, or holding something online-only (#619, `explorer/cloud.rs`).
     CloudItems {
         dir: PathBuf,
         checked: Vec<(Arc<str>, bool)>,
-        pending: Vec<Arc<str>>,
+        found: Vec<(Arc<str>, fylix_core::entry::CloudSync)>,
     },
     /// Listing the folder shown as `generation` (at `version`) again finished; `changed`: items
     /// came or went.
@@ -494,6 +529,12 @@ pub(crate) enum ExplorerEvent {
     LockedNav {
         path: PathBuf,
         select: Vec<Arc<str>>,
+    },
+    /// "Open file location in new tab" on search results (#487, #695): each folder opens in a
+    /// tab of its own, with the hits of the selection that are in it selected. The first
+    /// comes to the front.
+    OpenLocations {
+        folders: Vec<(PathBuf, Vec<Arc<str>>)>,
     },
     /// "New folder in…" / "New file in…" on a subfolder of a pinned tab: `dir` opens in a new
     /// tab (or the one already on it), and the item is made there.
@@ -551,6 +592,19 @@ pub(crate) enum ExplorerEvent {
     /// An operation changed this remote folder (servers send no change notifications; panes
     /// showing it relist).
     RemoteChanged(PathBuf),
+    /// The watcher of the folder `dir` shown here reported entries that left it (`gone`) and
+    /// entries that arrived or changed (`new`: folders only): the sidebar's tree follows (#914).
+    FoldersChanged {
+        dir: PathBuf,
+        gone: Vec<Arc<str>>,
+        new: Vec<Arc<str>>,
+    },
+    /// An operation here took these paths away (deleted, or moved elsewhere): the sidebar's tree
+    /// drops them (#914).
+    PathsGone(Vec<PathBuf>),
+    /// The watcher of the folder shown lost changes and the list reads it again: the sidebar's
+    /// tree reads it again too (#914).
+    FolderRescanned(PathBuf),
     /// Right-click on the empty part of the top bar (window drag area): window menu, owned by
     /// Workspace.
     WindowMenu(gpui::Point<gpui::Pixels>),
@@ -607,6 +661,8 @@ pub(crate) struct PaneInfo {
     /// Dual pane: the sync and compare toggles go in this pane's context bar. They act on the
     /// pair, so a split tab draws them once (the rightmost pane), not once per side.
     pub(crate) pair_toggles: bool,
+    /// Dual pane: synchronized browsing can be turned on (a pinned tab has none).
+    pub(crate) syncable: bool,
 }
 
 impl Default for PaneInfo {
@@ -622,6 +678,7 @@ impl Default for PaneInfo {
             synced: false,
             comparing: false,
             pair_toggles: false,
+            syncable: false,
         }
     }
 }
@@ -952,6 +1009,10 @@ pub(crate) struct Explorer {
     pub(crate) showing_cached: bool,
     /// Changes on every navigation; auto-retry only reopens if the user hasn't gone elsewhere.
     retry_token: u64,
+    /// Folders this pane reached through a folder shortcut. They are listed as they are, even when
+    /// they look like a folder shortcut themselves: a share whose root holds a `desktop.ini` and
+    /// `target.lnk` pointing back at it was opened over and over (#1007).
+    shortcut_targets: Vec<PathBuf>,
     last_timing: Option<ListTiming>,
     started_at: Instant,
     pub(crate) metrics: Metrics,
@@ -1020,12 +1081,17 @@ impl DisplayPrefs {
 struct Press {
     /// The left press landed on an item, so the list's own handler doesn't start a marquee.
     row: bool,
+    /// When the last left press landed on the list's empty space, if it did.
+    empty_at: Option<Instant>,
     /// The last press landed on this item's name (set by the name, read by the item's handler,
     /// which runs after it).
     name: Option<usize>,
-    /// Press inside a multi-selection: keep the selection (it may be dragged) and narrow to this
-    /// item on release if no drag happened.
-    narrow_to: Option<usize>,
+    /// A marquee drawn from a row's blank space (#917) just ended: the release over that row is
+    /// no click on its item. Cleared by the next press on an item.
+    after_marquee: bool,
+    /// A press on a selected item keeps the selection (it may be dragged): what its release does
+    /// to it, on which item, if no drag happened.
+    on_release: Option<(usize, selection::OnRelease)>,
     /// What the last single-click-mode click opened: the item and the folder it was in. A later
     /// click of the same quick run that lands on the same item in the same folder must not open
     /// it again (a file would launch twice; a folder that did not navigate is not worth a retry).
@@ -1041,6 +1107,23 @@ struct Press {
     /// Single-click mode, point to select: the item the pointer rests on (row, name) and the
     /// timer that selects it when the system hover time has passed (#46).
     hover_pick: Option<(usize, Arc<str>, Task<()>)>,
+}
+
+impl Press {
+    /// A left press reached the list (`double`: the system counts it as a double click's second):
+    /// whether it is a double click on empty space, with both presses there. The first one may
+    /// have been on something that went away with it: Retry, which reads the folder again
+    /// (#1675), a notice's Close, or a folder opened with one click.
+    fn twice_on_empty(&mut self, double: bool) -> bool {
+        /// Longer than any double click: only tells the press just before from an older one.
+        const JUST_NOW: Duration = Duration::from_secs(1);
+        let before = self.empty_at.take();
+        if self.row {
+            return false;
+        }
+        self.empty_at = Some(Instant::now());
+        double && before.is_some_and(|at| at.elapsed() < JUST_NOW)
+    }
 }
 
 /// Path for messages: only the last two components (`…\Projects\Reports`), since a full path crowds
@@ -1123,9 +1206,10 @@ impl Explorer {
         ];
         // The rest of the shared state the list draws from: the progress center (start, finish,
         // the periodic poll: the top bar's ring and overlay), Undo and Redo, the items cut to the
-        // clipboard (drawn faded) and the column widths, which a drag in any window changes.
+        // clipboard (drawn faded), the column widths, which a drag in any window changes, and
+        // folder sizes another tab found out of date.
         subscriptions.extend(crate::redraw::follow(
-            Stores::OPS | Stores::UNDO | Stores::CUT | Stores::PREFS,
+            Stores::OPS | Stores::UNDO | Stores::CUT | Stores::PREFS | Stores::SIZES,
             cx,
         ));
 
@@ -1248,6 +1332,7 @@ impl Explorer {
             failed_keys: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
             showing_cached: false,
             retry_token: 0,
+            shortcut_targets: Vec::new(),
             last_timing: None,
             started_at,
             metrics: Metrics::default(),

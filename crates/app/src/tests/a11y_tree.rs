@@ -918,6 +918,51 @@ fn press(cx: &mut VisualTestContext, key: &'static str) {
     cx.run_until_parked();
 }
 
+/// Turning off "Keep running" also stops folders opening in Fylix, which its row says while they
+/// do; once they don't, the row says what it does on its own.
+#[gpui::test]
+fn keep_running_says_it_stops_opening_folders_in_fylix(cx: &mut TestAppContext) {
+    use crate::settings::SettingsStore;
+    let (_ws, cx) = window(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1400.)));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.keep_running = true;
+                    st.open_folders_in_fylix = true;
+                },
+                cx,
+            );
+        });
+    });
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    let t = tree(cx);
+    cx.simulate_a11y_action(
+        node_id(&t, &t!("settings.startup")),
+        gpui::AccessibleAction::Click,
+    );
+    cx.run_until_parked();
+    let warning = t!("settings.keep_running_takeover");
+    assert!(
+        tree(cx).to_string().contains(&*warning),
+        "said before it's off"
+    );
+    let at = cx
+        .debug_bounds("keep-running")
+        .expect("keep-running")
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    let s = cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.clone());
+    assert!(!s.keep_running && !s.open_folders_in_fylix);
+    assert!(
+        !tree(cx).to_string().contains(&*warning),
+        "said only while it would happen"
+    );
+}
+
 /// Opens Settings on the category `down` steps below the first, with the focus on the categories.
 fn settings_at(cx: &mut VisualTestContext, down: usize) {
     cx.dispatch_action(crate::workspace::OpenSettings);
@@ -1906,8 +1951,40 @@ fn a_favorite_on_home_is_renamed_with_the_sidebar_collapsed(cx: &mut TestAppCont
     // F2 on the card: the same box.
     cx.simulate_keystrokes("home f2");
     cx.run_until_parked();
-    assert_eq!(focused(&tree(cx)), ("TextInput".to_owned(), rename));
+    assert_eq!(focused(&tree(cx)), ("TextInput".to_owned(), rename.clone()));
     cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // With Favorites folded to its heading too (wmhn, 12-05): the box shows all the same, and
+    // the section stays folded after.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.toggle_collapsed(crate::settings::SidebarSection::Favorites),
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("home f2");
+    cx.run_until_parked();
+    assert_eq!(
+        focused(&tree(cx)),
+        ("TextInput".to_owned(), rename),
+        "folded Favorites"
+    );
+    cx.simulate_input("songs");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let (name, folded) = cx.update(|_, cx| {
+        let st = &crate::settings::SettingsStore::global(cx).read(cx).settings;
+        (
+            st.favorite_name(Path::new(r"C:\w")).map(str::to_owned),
+            st.is_collapsed(crate::settings::SidebarSection::Favorites),
+        )
+    });
+    assert_eq!(name.as_deref(), Some("songs"));
+    assert!(folded, "still folded");
 }
 
 /// Every menu the keyboard opens stays open, on the same row, when Ctrl, Shift or Alt is pressed
@@ -2015,6 +2092,25 @@ fn a_clicked_tab_menu_gives_the_keys_back(cx: &mut TestAppContext) {
     assert_eq!(focused(&tree(cx)), file, "back on the file");
 }
 
+/// #880: a file is read by the name the list shows, without its extension while extensions are
+/// hidden.
+#[gpui::test]
+fn a_file_is_read_without_a_hidden_extension(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    cx.simulate_keystrokes("down");
+    let name = |cx: &mut VisualTestContext| {
+        let (_, label) = focused(&tree(cx));
+        label.split(", ").next().unwrap_or_default().to_owned()
+    };
+    let whole = name(cx);
+    let (stem, _) = whole.rsplit_once('.').expect("a name with an extension");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.show_extensions = false, cx));
+    });
+    assert_eq!(name(cx), stem);
+}
+
 /// Quick look is read as what is focused while it is open, with its details (type, size) as the
 /// description; the arrows still move the list and the card follows, and once it closes the file
 /// under the cursor is read again (#795).
@@ -2028,12 +2124,15 @@ fn quick_look_is_read_while_it_is_open(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("space");
     let t = tree(cx);
     let look = focused(&t);
-    assert_eq!(look.0, "Dialog", "{look:?}");
+    assert_eq!(
+        look.0, "Application",
+        "not a dialog or document, so NVDA stays in focus mode: {look:?}"
+    );
     assert!(
         !look.1.is_empty() && file.1.starts_with(&look.1),
         "{look:?} for {file:?}"
     );
-    let card = named_as(&t, "Dialog", &look.1);
+    let card = named_as(&t, "Application", &look.1);
     assert!(
         card["aria"]["description"]
             .as_str()
@@ -2043,13 +2142,52 @@ fn quick_look_is_read_while_it_is_open(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("down");
     let next = focused(&tree(cx));
-    assert_eq!(next.0, "Dialog", "{next:?}");
+    assert_eq!(next.0, "Application", "{next:?}");
     assert_ne!(next.1, look.1, "the next file");
 
     cx.simulate_keystrokes("escape");
     let back = focused(&tree(cx));
     assert_eq!(back.0, "ListBoxOption", "{back:?}");
     assert!(back.1.starts_with(&next.1), "{back:?} after {next:?}");
+}
+
+/// What Quick Look's card tells besides its name and description: the status line under it,
+/// read as it changes.
+fn look_said(t: &Value) -> Option<String> {
+    let (role_is, name) = focused(t);
+    assert_eq!(role_is, "Application", "Quick Look has the keys");
+    let card = named_as(t, "Application", &name);
+    card["children"]
+        .as_array()?
+        .iter()
+        .filter_map(|c| c.as_str())
+        .map(|k| &t["nodes"][k])
+        .find(|n| role(n) == "Status")
+        .map(|n| label(n).to_owned())
+}
+
+/// Quick Look moved to another file with the arrows tells that file's details (type, size) as
+/// well as its name, as when it opened: a screen reader read only the name (#795). Opening it
+/// tells them once, as the card's description.
+#[gpui::test]
+fn quick_look_tells_the_details_of_the_next_file(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    cx.simulate_keystrokes("down space");
+    let t = tree(cx);
+    assert_eq!(look_said(&t), None, "opening: the description says it");
+
+    for _ in 0..2 {
+        cx.simulate_keystrokes("down");
+        let t = tree(cx);
+        let (_, name) = focused(&t);
+        let details = named_as(&t, "Application", &name)["aria"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(!details.is_empty(), "{name} has its details");
+        assert_eq!(look_said(&t), Some(details), "{name}: its details are told");
+    }
+    cx.simulate_keystrokes("escape");
 }
 
 /// The rows of the file list's menu tell their key and their access key, as a Windows menu's
@@ -2290,5 +2428,44 @@ fn the_page_of_a_folder_that_cant_be_opened_has_the_keyboard(cx: &mut TestAppCon
     assert!(
         ["ListBox", "ListBoxOption"].contains(&on.0.as_str()),
         "back on the list: {on:?}"
+    );
+}
+
+/// A file is read as its view shows it: the name and the shown columns in Details, the name
+/// alone in the icon views, which show nothing else.
+#[gpui::test]
+fn an_item_is_read_as_its_view_shows_it(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\r", vec![file("a.txt", 2048)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\r");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\r"));
+    cx.simulate_a11y_activation();
+    let read = |cx: &mut VisualTestContext, done: &dyn Fn(&str) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            let t = tree(cx);
+            let row = nodes(&t)
+                .find(|n| role(n) == "ListBoxOption")
+                .map(|n| label(n).to_owned());
+            if row.as_deref().is_some_and(done) || Instant::now() > deadline {
+                break row;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let details = read(cx, &|r| r.starts_with("a.txt, ")).expect("the file's row");
+    assert!(
+        details.contains(&fylix_core::format::format_size(2048)),
+        "Details reads the Size column: {details}"
+    );
+    cx.simulate_keystrokes("ctrl-shift-3");
+    let icons = read(cx, &|r| r == "a.txt");
+    assert_eq!(
+        icons.as_deref(),
+        Some("a.txt"),
+        "the icon view shows the name alone"
     );
 }

@@ -14,6 +14,7 @@ use crate::explorer::ops::{
 };
 use crate::explorer::{AppEvent, Explorer, ExplorerEvent, Refresh, ViewDetails, spawn_thread};
 use crate::settings::SettingsStore;
+use crate::shell::SHARE_VERB;
 
 impl Explorer {
     #[expect(
@@ -43,11 +44,21 @@ impl Explorer {
             MenuCommand::ShellPart { session, .. } => Some(session),
             _ => None,
         };
-        self.release_shell_menus_but(keep);
+        // With a Windows command to run, the others are released once it has run: an extension
+        // that crashes as it is released would take the command's process with it (#949).
+        let others = if keep.is_some() {
+            self.take_shell_menus_but(keep)
+        } else {
+            self.release_shell_menu();
+            Vec::new()
+        };
         let Some(menu) = self.context_menu.open.take() else {
             return;
         };
         window.focus(&self.list_focus, cx);
+        let shares = menu
+            .verb_of(command)
+            .is_some_and(|verb| verb.eq_ignore_ascii_case(SHARE_VERB));
         let targets = menu.targets;
         let pending_drop = self.pending_drop.take();
         match command {
@@ -224,6 +235,8 @@ impl Explorer {
                     });
                 }
             }
+            C::OpenHitLocation => self.open_selected_hit_location(cx),
+            C::OpenHitLocationInNewTab => self.open_selected_hit_locations_in_tabs(cx),
             C::GoToLinkTarget => {
                 if let Some((path, _)) = targets.first().cloned() {
                     let fs = Arc::clone(&self.services.fs);
@@ -275,27 +288,18 @@ impl Explorer {
             }
             // Disabled rows like "Loading..."; never executed.
             C::DropCancel | C::MoreOptions | C::PinPending(_) => {}
+            C::Shell(_) | C::ShellPart { .. } if shares => {
+                self.share_files(&targets, keep.into_iter().chain(others), cx);
+            }
             C::Shell(id) => {
                 if let Some(session) = menu.shell_session {
-                    self.invoke_shell_menu(session, id, menu.position, window);
+                    self.invoke_shell_menu(session, id, others, menu.position, window);
                 }
             }
             C::ShellPart { session, id } => {
-                self.invoke_shell_menu(session, id, menu.position, window);
+                self.invoke_shell_menu(session, id, others, menu.position, window);
             }
-            C::TogglePin => {
-                let path = match targets.first() {
-                    Some((path, true)) => Some(path.clone()),
-                    Some(_) => None,
-                    None => self.current_path().map(PathBuf::from),
-                };
-                if let Some(path) = path {
-                    let places = Arc::clone(&self.places);
-                    SettingsStore::global(cx).update(cx, |s, cx| {
-                        s.update(|st| st.toggle_pin(&path, &places), cx);
-                    });
-                }
-            }
+            C::TogglePin => self.toggle_favorite(&targets, cx),
         }
         cx.notify();
     }
@@ -415,13 +419,18 @@ impl Explorer {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         crate::explorer::spawn_thread("create-shortcuts", move || {
-            if let Err(err) = shell.create_shortcuts(&sources, &dest) {
-                let _ = tx.send(crate::explorer::AppEvent::Notice(Err(t!(
-                    "dnd.shortcut_failed",
-                    error = err
-                )
-                .into_owned())));
-            }
+            let event = match shell.create_shortcuts(&sources, &dest) {
+                Ok(items) if items.is_empty() => return,
+                Ok(items) => {
+                    let verb = "menu.new_shortcut";
+                    AppEvent::Made { verb, items }
+                }
+                Err(err) => {
+                    let why = t!("dnd.shortcut_failed", error = err);
+                    AppEvent::Notice(Err(why.into_owned()))
+                }
+            };
+            let _ = tx.send(event);
         });
         cx.notify();
     }

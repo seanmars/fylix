@@ -82,6 +82,9 @@ const HISTORY_MAX: usize = 20;
 const TICK: Duration = Duration::from_millis(200);
 /// Speed averages over this window
 const RATE_WINDOW: Duration = Duration::from_secs(4);
+/// A cancelled job not stopped this long after is let go (see [`OpCenter::tick`]): the drive it
+/// waits on doesn't answer. Windows stops a job that can stop well within it.
+const LET_GO_AFTER: Duration = Duration::from_secs(3);
 /// Estimate time left only past this fraction and running time (early estimates jump around)
 const ETA_MIN_FRACTION: f64 = 0.03;
 const ETA_MIN_ELAPSED: Duration = Duration::from_secs(3);
@@ -119,6 +122,15 @@ pub(crate) struct Job {
     answers: crate::explorer::Answers,
     /// Was waiting in the queue at the last poll; the clock restarts when it starts for real.
     was_queued: bool,
+    /// When Cancel was seen while it ran. A job not stopped [`LET_GO_AFTER`] later is let go
+    /// ([`OpCenter::tick`]).
+    stopping_since: Option<Instant>,
+    /// Since when it is paused, as the last poll saw: the time it stays paused counts for neither
+    /// the speed nor the time left ([`OpCenter::tick`]).
+    paused_at: Option<Instant>,
+    /// Where the time left is counted from: when it started, or when its work started over
+    /// ([`OpProgress::restart`]). `started` keeps the time it took in all.
+    pace_from: Instant,
     /// Recent (time, items done, bytes done) samples for speed
     samples: VecDeque<(Instant, u64, u64)>,
 }
@@ -193,6 +205,23 @@ impl Job {
         self.running() && self.progress.queued.load(Ordering::Relaxed)
     }
 
+    /// Paused from its card (and not cancelled since).
+    pub(crate) fn paused(&self) -> bool {
+        self.running()
+            && self.progress.pause.is_on()
+            && !self.progress.cancel.load(Ordering::Relaxed)
+    }
+
+    /// Whether its card offers Pause (or Resume): it runs, past its turn in the queue, and isn't
+    /// stopping or waiting on the user's answer about names taken.
+    pub(crate) fn can_pause(&self) -> bool {
+        self.running()
+            && !self.queued()
+            && !self.asks_admin()
+            && !self.progress.cancel.load(Ordering::Relaxed)
+            && !self.progress.asking.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn done_items(&self) -> u64 {
         self.progress.done.load(Ordering::Relaxed)
     }
@@ -203,6 +232,44 @@ impl Job {
         let total = self.progress.work_total.load(Ordering::Relaxed);
         let so_far = self.progress.work_done.load(Ordering::Relaxed);
         (total > 0 && so_far > 0).then(|| so_far.min(total) as f32 / total as f32)
+    }
+
+    /// All of the work is handed over, and Windows isn't done with it yet: writing out its cache to
+    /// a slow drive, or an antivirus reading the new file (#1058).
+    fn finishing(&self) -> bool {
+        let total = self.progress.work_total.load(Ordering::Relaxed);
+        self.running() && total > 0 && self.progress.work_done.load(Ordering::Relaxed) >= total
+    }
+
+    /// Progress in whole percent; 100 only says that it is over, which a running job isn't.
+    pub(crate) fn percent(fraction: f32) -> u32 {
+        ((fraction * 100.).floor() as u32).min(99)
+    }
+
+    /// It is getting on with its work: past the queue and the questions, and not stopping.
+    pub(crate) fn moving(&self) -> bool {
+        let flag = |f: &std::sync::atomic::AtomicBool| f.load(Ordering::Relaxed);
+        self.running()
+            && !self.queued()
+            && self.admin.is_none()
+            && !flag(&self.progress.cancel)
+            && !flag(&self.progress.asking)
+            && !flag(&self.progress.checking)
+    }
+
+    /// How far it got and the time left, to be read out ([`crate::op_news`]): the percent rather
+    /// than the items done, and no speed.
+    pub(crate) fn spoken_progress(&self) -> String {
+        let done = match self.fraction() {
+            Some(f) if !self.finishing() => {
+                t!("ops.state_percent", percent = Self::percent(f)).into_owned()
+            }
+            _ => self.detail_parts().status,
+        };
+        match self.left_text() {
+            Some(left) => format!("{done}{}{left}", t!("ops.separator")),
+            None => done,
+        }
     }
 
     /// Bytes done: progress times total size when the total is known (counts a half-copied large
@@ -233,6 +300,7 @@ impl Job {
     pub(crate) fn speed_text(&self) -> Option<String> {
         if !self.running()
             || self.progress.cancel.load(Ordering::Relaxed)
+            || self.progress.pause.is_on()
             || self.progress.queued.load(Ordering::Relaxed)
             || self.progress.verifying.load(Ordering::Relaxed)
             || self.progress.checking.load(Ordering::Relaxed)
@@ -250,9 +318,13 @@ impl Job {
         })
     }
 
-    /// Estimated time left.
+    /// Estimated time left; none while paused. The time spent paused doesn't count (`pace_from`
+    /// moves on by it when the job is resumed).
     pub(crate) fn remaining(&self) -> Option<Duration> {
-        remaining(f64::from(self.fraction()?), self.started.elapsed())
+        if self.paused_at.is_some() || self.progress.pause.is_on() {
+            return None;
+        }
+        remaining(f64::from(self.fraction()?), self.pace_from.elapsed())
     }
 
     /// Title: what is done to what, as one string (the list draws it from [`Self::title_parts`]).
@@ -268,15 +340,96 @@ impl Job {
             .subject
             .as_ref()
             .map(|(name, count)| (name.as_str(), *count));
-        title_parts(self.verb, subject, &rust_i18n::locale())
+        // Windows asked about items too big for the Recycle Bin, and the user agreed (#1132).
+        let for_good = self
+            .progress
+            .deleted_for_good
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let verb = match self.verb {
+            "op.recycle" if for_good => "op.delete_permanently",
+            verb => verb,
+        };
+        title_parts(verb, subject, &rust_i18n::locale())
     }
 
     /// Line below the title: progress, speed, time left, or the final result.
     pub(crate) fn detail(&self) -> String {
+        let Detail {
+            status,
+            left,
+            speed,
+        } = self.detail_parts();
+        let parts: Vec<String> = [Some(status), speed, left].into_iter().flatten().collect();
+        parts.join(&t!("ops.separator"))
+    }
+
+    /// [`Self::detail`] for the toast, in two lines that each fit its width in every language:
+    /// what is done (or the state), and under it the time left and the speed (`None` while
+    /// neither is known). One line held all of it and was cut off in Chinese, German, Russian.
+    pub(crate) fn toast_lines(&self) -> (String, Option<String>) {
+        let Detail {
+            status,
+            left,
+            speed,
+        } = self.detail_parts();
+        let pace: Vec<String> = left.into_iter().chain(speed).collect();
+        let pace = (!pace.is_empty()).then(|| pace.join(&t!("ops.separator")));
+        (status, pace)
+    }
+
+    /// How much of how much is done: "5.6 GB / 15 GB" while bytes are counted, "3 / 10" for
+    /// items; `None` before a total is known.
+    fn amount_text(&self) -> Option<String> {
+        let total = self.progress.work_total.load(Ordering::Relaxed);
+        if total == 0 {
+            return None;
+        }
+        let done = self.progress.work_done.load(Ordering::Relaxed).min(total);
+        Some(if self.progress.work_in_bytes.load(Ordering::Relaxed) {
+            format!(
+                "{} / {}",
+                fylix_core::format::format_size(done),
+                fylix_core::format::format_size(total)
+            )
+        } else {
+            format!("{done} / {total}")
+        })
+    }
+
+    /// `done` (the percent or the items so far) with the speed and the time left, as far as they
+    /// are known.
+    fn pace(&self, done: String) -> Detail {
+        Detail {
+            status: done,
+            left: self.left_text(),
+            speed: self.speed_text(),
+        }
+    }
+
+    /// "about 3 min left", once it can be told.
+    fn left_text(&self) -> Option<String> {
+        self.remaining()
+            .map(|left| t!("ops.eta", time = duration_text(round_eta(left))).into_owned())
+    }
+
+    fn detail_parts(&self) -> Detail {
         let items = usize::try_from(self.done_items()).unwrap_or(usize::MAX);
-        match &self.state {
+        let status = match &self.state {
             JobState::Running if self.progress.cancel.load(Ordering::Relaxed) => {
                 t!("ops.state_stopping").into_owned()
+            }
+            // Paused: said first, with how far it got (the bar, greyed, shows it too), then how
+            // much of how much is done.
+            JobState::Running if self.paused() => {
+                let percent = self
+                    .fraction()
+                    .map(|f| t!("ops.state_percent", percent = Self::percent(f)).into_owned());
+                let parts: Vec<String> = [t!("ops.state_paused").into_owned()]
+                    .into_iter()
+                    .chain(percent)
+                    .chain(self.amount_text())
+                    .collect();
+                parts.join(&t!("ops.separator"))
             }
             // Extractions and compressions wait in a queue of their own, which doesn't pause.
             JobState::Running if self.queued() => {
@@ -299,57 +452,60 @@ impl Job {
                 self.fraction().map_or_else(
                     || t!("ops.state_verifying").into_owned(),
                     |f| {
-                        let percent = (f * 100.).floor() as u32;
+                        let percent = Self::percent(f);
                         t!("ops.state_verifying_percent", percent = percent).into_owned()
                     },
                 )
             }
+            JobState::Running if self.finishing() => t!("ops.state_finishing").into_owned(),
             JobState::Running if self.done_items() == 0 => {
                 // One large file: no item finished yet, but there is progress.
                 if let Some(f) = self.fraction() {
-                    let percent = (f * 100.).floor() as u32;
-                    let mut parts = vec![t!("ops.state_percent", percent = percent).into_owned()];
-                    parts.extend(self.speed_text());
-                    if let Some(left) = self.remaining() {
-                        parts.push(
-                            t!("ops.eta", time = duration_text(round_eta(left))).into_owned(),
-                        );
-                    }
-                    parts.join(&t!("ops.separator"))
+                    let percent = Self::percent(f);
+                    return self.pace(t!("ops.state_percent", percent = percent).into_owned());
+                }
+                let total = self.progress.work_total.load(Ordering::Relaxed);
+                // Bytes coming with no total known before (a virtual machine's tools bringing
+                // files over, #678): how much has come, and how fast.
+                let received = self.progress.bytes.load(Ordering::Relaxed);
+                if received > 0 && total == 0 {
+                    let size = fylix_core::format::format_size(received);
+                    return self.pace(t!("ops.state_received", size = size).into_owned());
+                }
+                // The copy engine counted the items but reports nothing until one finishes (a big
+                // folder going to the Recycle Bin is a single item): say how many. A total of
+                // bytes isn't a count (a file dragged out of a zip, before any arrived).
+                if total == 0 || self.progress.work_in_bytes.load(Ordering::Relaxed) {
+                    t!("ops.state_preparing").into_owned()
                 } else {
-                    // The copy engine counted the items but reports nothing until one finishes
-                    // (a big folder going to the Recycle Bin is a single item): say how many. A
-                    // total of bytes isn't a count (a file dragged out of a zip, before any
-                    // arrived).
-                    let total = self.progress.work_total.load(Ordering::Relaxed);
-                    if total == 0 || self.progress.work_in_bytes.load(Ordering::Relaxed) {
-                        t!("ops.state_preparing").into_owned()
-                    } else {
-                        tn!(
-                            "ops.state_preparing_items",
-                            usize::try_from(total).unwrap_or(usize::MAX)
-                        )
-                        .into_owned()
-                    }
+                    tn!(
+                        "ops.state_preparing_items",
+                        usize::try_from(total).unwrap_or(usize::MAX)
+                    )
+                    .into_owned()
                 }
             }
-            JobState::Running => {
-                let mut parts = vec![tn!("ops.state_running", items).into_owned()];
-                if let Some(speed) = self.speed_text() {
-                    parts.push(speed);
-                }
-                if let Some(left) = self.remaining() {
-                    parts.push(t!("ops.eta", time = duration_text(round_eta(left))).into_owned());
-                }
-                parts.join(&t!("ops.separator"))
-            }
+            JobState::Running => return self.pace(tn!("ops.state_running", items).into_owned()),
             JobState::Done { took } => {
                 tn!("ops.state_done", items, time = duration_text(*took)).into_owned()
             }
             JobState::Cancelled => tn!("ops.state_cancelled", items).into_owned(),
             JobState::Failed(why) => t!("ops.state_failed", error = why).into_owned(),
+        };
+        Detail {
+            status,
+            left: None,
+            speed: None,
         }
     }
+}
+
+/// A job's detail in its pieces: what is done (or the state, or the result), and while it runs,
+/// the time left and the speed as far as they are known.
+struct Detail {
+    status: String,
+    left: Option<String>,
+    speed: Option<String>,
 }
 
 /// Stand-ins for the name and the count while a title's template is filled in: private-use
@@ -500,6 +656,8 @@ pub(crate) struct OpCenter {
     ticking: bool,
     /// Something finished while the list was closed: mark the button (`true` if anything failed)
     unseen: Option<bool>,
+    /// What a screen reader is told of the jobs.
+    news: crate::op_news::OpNews,
 }
 
 impl Global for OpCenter {}
@@ -529,8 +687,12 @@ impl OpCenter {
             failures: None,
             answers: Vec::new(),
             was_queued: false,
+            stopping_since: None,
+            paused_at: None,
+            pace_from: Instant::now(),
             samples: VecDeque::new(),
         });
+        log::info!("op {id} ({verb}): started");
         // Notify views watching this global that a job was added.
         cx.update_global::<Self, _>(|_, _| {});
         Self::keep_ticking(cx);
@@ -570,6 +732,31 @@ impl OpCenter {
             let Some(job) = center.jobs.iter_mut().find(|job| job.id == id) else {
                 return;
             };
+            let outcome = match result {
+                Ok(OpOutcome::Done) => "done",
+                Ok(OpOutcome::Cancelled) => "cancelled",
+                Err(_) => "failed",
+            };
+            // Timed from the click when the cancel came through it, else from when the periodic
+            // tick first saw it.
+            let after_cancel = job
+                .progress
+                .cancelled_at()
+                .or(job.stopping_since)
+                .map_or_else(String::new, |since| {
+                    format!(", {:?} after cancel", since.elapsed())
+                });
+            // Let go while stuck (`tick`): it stays cancelled, as its card has said since.
+            if !job.running() && job.stopping_since.is_some() {
+                log::info!(
+                    "op {id} ({verb}): let go before, came back at last: {outcome}{after_cancel}"
+                );
+                return;
+            }
+            log::info!(
+                "op {id} ({verb}): {outcome} in {:?}{after_cancel}",
+                job.started.elapsed()
+            );
             job.verb = verb;
             // Run as administrator: the card is answered, whatever came of it.
             if job
@@ -586,6 +773,7 @@ impl OpCenter {
                 Ok(OpOutcome::Cancelled) => JobState::Cancelled,
                 Err(why) => JobState::Failed(why.to_string()),
             };
+            center.news.finished(job, Instant::now());
             let failed = matches!(job.state, JobState::Failed(_));
             center.unseen = Some(center.unseen.unwrap_or(false) || failed);
             center.trim();
@@ -689,8 +877,11 @@ impl OpCenter {
             job.progress = Arc::clone(&progress);
             job.state = JobState::Running;
             job.started = Instant::now();
+            job.pace_from = job.started;
             job.samples.clear();
             job.was_queued = false;
+            job.paused_at = None;
+            job.stopping_since = None;
             Some((op, progress, job.answers.clone()))
         });
         if started.is_some() {
@@ -748,6 +939,34 @@ impl OpCenter {
                 job.admin = None;
             }
         });
+    }
+
+    /// Pause or Resume on the card of the job with `progress` (its row here, or its toast): see
+    /// [`crate::op_queue::pause_job`].
+    pub(crate) fn set_paused(cx: &mut App, progress: &Arc<OpProgress>, paused: bool) {
+        let job = Self::jobs(cx)
+            .iter()
+            .find(|job| Arc::ptr_eq(&job.progress, progress))
+            .filter(|job| job.can_pause())
+            .map(|job| (job.id, job.verb));
+        let Some((id, verb)) = job else {
+            return;
+        };
+        log::info!(
+            "op {id} ({verb}): {}",
+            if paused { "paused" } else { "resumed" }
+        );
+        crate::op_queue::pause_job(progress, paused);
+        // Redraws the views showing it.
+        cx.update_global::<Self, _>(|_, _| {});
+    }
+
+    /// Resumes every paused job: with no window left, nobody could (a quit waiting for them).
+    pub(crate) fn resume_all(cx: &App) {
+        for job in Self::jobs(cx).iter().filter(|job| job.paused()) {
+            log::info!("op {} ({}): resumed, no window is left", job.id, job.verb);
+            crate::op_queue::pause_job(&job.progress, false);
+        }
     }
 
     /// A job's card asks to run items as administrator: the top bar's button shows a dot.
@@ -821,6 +1040,39 @@ impl OpCenter {
                 job.state = JobState::Done {
                     took: job.started.elapsed(),
                 };
+                self.news.finished(job, now);
+                continue;
+            }
+            // Cancelled, and not stopped a while later: it is stuck in Windows (a drive that
+            // doesn't answer), which may never return. The card says it is cancelled and the
+            // jobs behind it on its drives go on; its thread stays until Windows lets go.
+            if job.progress.cancel.load(Ordering::Relaxed) {
+                let id = job.id;
+                let since = *job.stopping_since.get_or_insert_with(|| {
+                    log::info!("op {id}: cancel asked");
+                    now
+                });
+                if now.duration_since(since) >= LET_GO_AFTER {
+                    log::warn!(
+                        "op {id} ({}): not stopped {:?} after cancel, stuck in Windows: let go",
+                        job.verb,
+                        now.duration_since(since)
+                    );
+                    crate::op_queue::let_go(&job.progress);
+                    job.state = JobState::Cancelled;
+                    continue;
+                }
+            }
+            // Paused: no speed, and the time it stays paused doesn't count toward the time left,
+            // which counts from `pace_from`: that moves on by the pause once it is resumed.
+            if job.progress.pause.is_on() {
+                job.paused_at.get_or_insert(now);
+                job.samples.clear();
+                continue;
+            }
+            if let Some(since) = job.paused_at.take() {
+                job.pace_from += now.duration_since(since);
+                job.samples.clear();
                 continue;
             }
             // Waiting in the queue: no speed, and time spent waiting doesn't count.
@@ -828,6 +1080,13 @@ impl OpCenter {
             let was_queued = std::mem::replace(&mut job.was_queued, queued);
             if queued || was_queued {
                 job.started = now;
+                job.pace_from = now;
+                job.samples.clear();
+                continue;
+            }
+            // Its work starts over (#678): what came before counts for neither speed nor time left.
+            if job.progress.restart.swap(false, Ordering::Relaxed) {
+                job.pace_from = now;
                 job.samples.clear();
                 continue;
             }
@@ -841,8 +1100,26 @@ impl OpCenter {
                 job.samples.pop_front();
             }
         }
+        self.news.progress(&self.jobs, now);
         self.ticking = self.jobs.iter().any(Job::running);
         self.ticking
+    }
+
+    /// Makes every job `by` older than it is (tests).
+    #[cfg(test)]
+    pub(crate) fn backdate(cx: &mut App, by: Duration) {
+        cx.update_global::<Self, _>(|center, _| {
+            for job in &mut center.jobs {
+                job.started = job.started.checked_sub(by).unwrap();
+            }
+        });
+    }
+
+    /// What a screen reader is to be told of the jobs now, with the line's number
+    /// ([`crate::op_news`]).
+    pub(crate) fn news(cx: &App) -> Option<(usize, String)> {
+        let (turn, line) = cx.try_global::<Self>()?.news.line()?;
+        Some((turn, line.to_owned()))
     }
 
     /// Keep only the latest finished jobs.
@@ -973,11 +1250,23 @@ mod tests {
             failures: None,
             answers: Vec::new(),
             was_queued: false,
+            stopping_since: None,
+            paused_at: None,
+            pace_from: Instant::now(),
             samples: VecDeque::new(),
         };
         assert_eq!(job.detail(), t!("ops.state_preparing"));
         progress.work_total.store(20_022, Ordering::Relaxed);
         assert_eq!(job.detail(), tn!("ops.state_preparing_items", 20_022));
+        // Too big for the Recycle Bin, and deleted for good once Windows had asked (#1132).
+        let recycled = t!("ops.recycle_one", name = "big");
+        assert_eq!(job.title(), recycled);
+        progress.deleted_for_good.store(true, Ordering::Relaxed);
+        assert!(
+            job.title().contains(&*t!("op.delete_permanently")),
+            "{}",
+            job.title()
+        );
     }
 
     /// A job counted in bytes that hasn't read any yet (a big file dragged out of a zip while
@@ -999,6 +1288,9 @@ mod tests {
             failures: None,
             answers: Vec::new(),
             was_queued: false,
+            stopping_since: None,
+            paused_at: None,
+            pace_from: Instant::now(),
             samples: VecDeque::new(),
         };
         progress.work_in_bytes.store(true, Ordering::Relaxed);
@@ -1009,6 +1301,101 @@ mod tests {
             job.detail()
                 .starts_with(&*t!("ops.state_percent", percent = 50))
         );
+        // #1058: never "100%" while it runs, however close.
+        progress.work_done.store(1_572_863_999, Ordering::Relaxed);
+        assert!(
+            job.detail()
+                .starts_with(&*t!("ops.state_percent", percent = 99))
+        );
+        progress.work_done.store(1_572_864_000, Ordering::Relaxed);
+        assert_eq!(job.detail(), t!("ops.state_finishing"));
+    }
+
+    /// The toast's text in two lines: what is done, then the time left and the speed under it,
+    /// once they are known. The operation center keeps them on one line, the time last.
+    #[test]
+    fn the_toast_puts_the_pace_on_a_line_of_its_own() {
+        let progress = Arc::new(OpProgress::default());
+        let now = Instant::now();
+        let mut job = Job {
+            id: 1,
+            verb: "op.paste",
+            subject: None,
+            progress: Arc::clone(&progress),
+            started: now.checked_sub(Duration::from_secs(20)).unwrap(),
+            pace_from: now.checked_sub(Duration::from_secs(20)).unwrap(),
+            state: JobState::Running,
+            undo: None,
+            redo: None,
+            retry: None,
+            admin: None,
+            failures: None,
+            answers: Vec::new(),
+            was_queued: false,
+            samples: VecDeque::new(),
+            stopping_since: None,
+            paused_at: None,
+        };
+        progress.done.store(226, Ordering::Relaxed);
+        let done = tn!("ops.state_running", 226).into_owned();
+        assert_eq!(job.toast_lines(), (done.clone(), None), "no pace known yet");
+        assert_eq!(job.detail(), done);
+
+        // Half done in 20 seconds, 136 MB in the last 2.
+        progress.work_total.store(1000, Ordering::Relaxed);
+        progress.work_done.store(500, Ordering::Relaxed);
+        job.samples
+            .push_back((now.checked_sub(Duration::from_secs(2)).unwrap(), 100, 0));
+        job.samples.push_back((now, 226, 136_000_000));
+        let speed = job.speed_text().expect("a speed");
+        let left = t!(
+            "ops.eta",
+            time = duration_text(round_eta(Duration::from_secs(20)))
+        )
+        .into_owned();
+        let sep = t!("ops.separator").into_owned();
+        assert_eq!(
+            job.toast_lines(),
+            (done.clone(), Some(format!("{left}{sep}{speed}")))
+        );
+        assert_eq!(job.detail(), format!("{done}{sep}{speed}{sep}{left}"));
+
+        // Stopping: the state, and nothing under it.
+        progress.cancel.store(true, Ordering::Relaxed);
+        assert_eq!(
+            job.toast_lines(),
+            (t!("ops.state_stopping").into_owned(), None)
+        );
+    }
+
+    /// #678: bytes coming with no total known (a virtual machine's tools bringing files over
+    /// before Fylix copies them) show how much has come instead of "Getting ready".
+    #[test]
+    fn bytes_coming_with_no_total_show_how_much_has_come() {
+        let progress = Arc::new(OpProgress::default());
+        let job = Job {
+            id: 1,
+            verb: "op.copy",
+            subject: Some(("big.bin".into(), 1)),
+            progress: Arc::clone(&progress),
+            started: Instant::now(),
+            state: JobState::Running,
+            undo: None,
+            redo: None,
+            retry: None,
+            admin: None,
+            failures: None,
+            answers: Vec::new(),
+            was_queued: false,
+            stopping_since: None,
+            paused_at: None,
+            pace_from: Instant::now(),
+            samples: VecDeque::new(),
+        };
+        assert_eq!(job.detail(), t!("ops.state_preparing"));
+        progress.bytes.store(947 << 20, Ordering::Relaxed);
+        let size = fylix_core::format::format_size(947 << 20);
+        assert_eq!(job.detail(), t!("ops.state_received", size = size));
     }
 
     #[test]
@@ -1077,6 +1464,9 @@ mod tests {
             failures: None,
             answers: Vec::new(),
             was_queued: false,
+            stopping_since: None,
+            paused_at: None,
+            pace_from: Instant::now(),
             samples: VecDeque::new(),
         };
         let mut center = OpCenter::default();
@@ -1090,7 +1480,241 @@ mod tests {
         assert_eq!(center.jobs[1].id, 6, "the oldest are evicted");
     }
 
+    /// A cancelled job that doesn't stop (stuck in Windows) is let go after a few seconds: its card
+    /// says cancelled and it no longer counts as running (a quit waits no more); one that stops in
+    /// time isn't.
+    #[test]
+    fn a_cancelled_job_stuck_in_windows_is_let_go() {
+        let mut center = OpCenter::default();
+        let progress = Arc::new(OpProgress::default());
+        center.jobs.push(Job {
+            id: 1,
+            verb: "op.copy",
+            subject: None,
+            progress: Arc::clone(&progress),
+            started: Instant::now(),
+            state: JobState::Running,
+            undo: None,
+            redo: None,
+            retry: None,
+            admin: None,
+            failures: None,
+            answers: Vec::new(),
+            was_queued: false,
+            stopping_since: None,
+            paused_at: None,
+            pace_from: Instant::now(),
+            samples: VecDeque::new(),
+        });
+        assert!(center.tick(), "running");
+        assert_eq!(center.jobs[0].stopping_since, None, "not cancelled yet");
+        progress.cancel.store(true, Ordering::Relaxed);
+        assert!(center.tick());
+        assert!(center.jobs[0].running(), "just cancelled: still stopping");
+        assert!(center.jobs[0].stopping_since.is_some());
+        center.jobs[0].stopping_since = Instant::now().checked_sub(LET_GO_AFTER);
+        assert!(!center.tick(), "nothing runs once it is let go");
+        assert_eq!(center.jobs[0].state, JobState::Cancelled);
+    }
+
+    /// #678: once the work starts over (a paste copying what a virtual machine brought over),
+    /// the time left counts from then, while the time it took in all still counts from the start.
+    #[test]
+    fn the_time_left_counts_from_where_the_work_started_over() {
+        let mut center = OpCenter::default();
+        let progress = Arc::new(OpProgress::default());
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
+        center.jobs.push(Job {
+            id: 1,
+            verb: "op.paste",
+            subject: None,
+            progress: Arc::clone(&progress),
+            started: long_ago,
+            state: JobState::Running,
+            undo: None,
+            redo: None,
+            retry: None,
+            admin: None,
+            failures: None,
+            answers: Vec::new(),
+            was_queued: false,
+            stopping_since: None,
+            paused_at: None,
+            pace_from: long_ago,
+            samples: VecDeque::new(),
+        });
+        progress.work_total.store(100, Ordering::Relaxed);
+        progress.work_done.store(50, Ordering::Relaxed);
+        center.tick();
+        let before = center.jobs[0].remaining().unwrap();
+        assert!(
+            before >= Duration::from_secs(50),
+            "half in a minute: {before:?}"
+        );
+        progress.restart.store(true, Ordering::Relaxed);
+        center.tick();
+        assert!(!progress.restart.load(Ordering::Relaxed), "taken back");
+        // Counted from now: too soon to tell, as at any job's start.
+        assert_eq!(center.jobs[0].remaining(), None);
+        assert!(center.jobs[0].pace_from > long_ago);
+        assert_eq!(
+            center.jobs[0].started, long_ago,
+            "the time it took counts it all"
+        );
+        assert!(
+            center.jobs[0].samples.is_empty(),
+            "the speed starts over too"
+        );
+    }
+
+    /// A paused job says so, with neither speed nor time left; resumed, the time it stayed paused
+    /// doesn't count toward the time left.
+    #[test]
+    fn the_time_left_leaves_out_the_time_paused() {
+        let mut center = OpCenter::default();
+        let progress = Arc::new(OpProgress::default());
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
+        center.jobs.push(Job {
+            id: 1,
+            verb: "op.copy",
+            subject: None,
+            progress: Arc::clone(&progress),
+            started: long_ago,
+            state: JobState::Running,
+            undo: None,
+            redo: None,
+            retry: None,
+            admin: None,
+            failures: None,
+            answers: Vec::new(),
+            was_queued: false,
+            stopping_since: None,
+            paused_at: None,
+            pace_from: long_ago,
+            samples: VecDeque::new(),
+        });
+        progress.work_total.store(100, Ordering::Relaxed);
+        progress.work_done.store(50, Ordering::Relaxed);
+        center.tick();
+        let before = center.jobs[0].remaining().unwrap();
+        assert!(
+            before >= Duration::from_secs(55),
+            "half in a minute: {before:?}"
+        );
+
+        crate::op_queue::pause_job(&progress, true);
+        center.tick();
+        let job = &center.jobs[0];
+        assert!(job.paused() && job.can_pause(), "Resume is offered");
+        assert_eq!(job.remaining(), None);
+        assert_eq!(job.speed_text(), None);
+        // Paused first, then how far it got, then how much of how much.
+        assert_eq!(
+            job.detail(),
+            [
+                t!("ops.state_paused").into_owned(),
+                t!("ops.state_percent", percent = 50).into_owned(),
+                "50 / 100".to_owned(),
+            ]
+            .join(&t!("ops.separator"))
+        );
+
+        // Paused for half a minute, then resumed: counted from 30 s later, half done in 30 s.
+        center.jobs[0].paused_at = Instant::now().checked_sub(Duration::from_secs(30));
+        crate::op_queue::pause_job(&progress, false);
+        center.tick();
+        let job = &center.jobs[0];
+        assert!(!job.paused());
+        assert!(job.pace_from >= long_ago + Duration::from_secs(30));
+        assert_eq!(job.started, long_ago, "the time it took counts it all");
+        let after = job.remaining().unwrap();
+        assert!(
+            after <= Duration::from_secs(35),
+            "the pause left out: {after:?} (before {before:?})"
+        );
+
+        // Cancelled while paused: it stops rather than waiting to be resumed.
+        crate::op_queue::pause_job(&progress, true);
+        progress.request_cancel();
+        assert!(!progress.pause.is_on());
+        assert_eq!(center.jobs[0].detail(), t!("ops.state_stopping"));
+        assert!(!center.jobs[0].can_pause());
+    }
+
     /// Time spent waiting in the queue doesn't count toward the job's duration or speed.
+    /// A long job is read out once under way, then at every tenth of its work but not more often
+    /// than every ten seconds, and when it is done; a short one, a stopping one, and one that gets
+    /// nowhere are not.
+    #[test]
+    fn a_long_job_is_read_out_now_and_then() {
+        let progress = Arc::new(OpProgress::default());
+        let start = Instant::now();
+        let mut job = Job {
+            id: 7,
+            verb: "op.copy",
+            subject: Some(("big.iso".into(), 1)),
+            progress: Arc::clone(&progress),
+            started: start,
+            pace_from: start,
+            state: JobState::Running,
+            undo: None,
+            redo: None,
+            retry: None,
+            admin: None,
+            failures: None,
+            answers: Vec::new(),
+            was_queued: false,
+            stopping_since: None,
+            paused_at: None,
+            samples: VecDeque::new(),
+        };
+        let mut news = crate::op_news::OpNews::default();
+        // Whether a line came `secs` after the start with `done` percent, and which.
+        let at = |news: &mut crate::op_news::OpNews, job: &Job, secs: u64, done: u64| {
+            progress.work_total.store(100, Ordering::Relaxed);
+            progress.work_done.store(done, Ordering::Relaxed);
+            let before = news.line().map(|(turn, _)| turn);
+            // Lines are dated now, so they stay fresh for this test.
+            news.progress(std::slice::from_ref(job), start + Duration::from_secs(secs));
+            news.line()
+                .filter(|(turn, _)| Some(*turn) != before)
+                .map(|(_, line)| line.to_owned())
+        };
+        assert_eq!(
+            at(&mut news, &job, 2, 4),
+            None,
+            "it may be over in a moment"
+        );
+        let first = at(&mut news, &job, 5, 8).expect("under way");
+        assert!(first.contains("big.iso"), "{first}");
+        assert!(
+            first.contains(&*t!("ops.state_percent", percent = 8)),
+            "{first}"
+        );
+        assert_eq!(at(&mut news, &job, 12, 15), None, "too soon");
+        assert!(at(&mut news, &job, 16, 19).is_some(), "the next tenth");
+        assert_eq!(at(&mut news, &job, 60, 19), None, "no further");
+        progress.cancel.store(true, Ordering::Relaxed);
+        assert_eq!(at(&mut news, &job, 70, 40), None, "stopping");
+        progress.cancel.store(false, Ordering::Relaxed);
+        assert!(at(&mut news, &job, 71, 40).is_some());
+
+        job.state = JobState::Done {
+            took: Duration::from_secs(90),
+        };
+        news.finished(&job, Instant::now());
+        let (_, done) = news.line().expect("done");
+        assert!(done.contains(&job.detail()), "{done}");
+
+        // A short one ends without a word.
+        let mut quiet = crate::op_news::OpNews::default();
+        job.state = JobState::Done {
+            took: Duration::from_secs(2),
+        };
+        quiet.finished(&job, Instant::now());
+        assert_eq!(quiet.line(), None);
+    }
+
     #[test]
     fn the_clock_starts_when_a_queued_job_leaves_the_queue() {
         let mut center = OpCenter::default();
@@ -1111,6 +1735,9 @@ mod tests {
             failures: None,
             answers: Vec::new(),
             was_queued: false,
+            stopping_since: None,
+            paused_at: None,
+            pace_from: long_ago,
             samples: VecDeque::new(),
         });
         assert!(center.jobs[0].queued());
@@ -1149,6 +1776,9 @@ mod tests {
                 failures: None,
                 answers: Vec::new(),
                 was_queued: false,
+                stopping_since: None,
+                paused_at: None,
+                pace_from: Instant::now(),
                 samples: VecDeque::new(),
             });
         }

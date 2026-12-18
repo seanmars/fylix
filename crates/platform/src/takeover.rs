@@ -1,6 +1,9 @@
 //! "Open folders in Fylix": what the system's file manager would have shown, handed to Fylix
 //! (Windows: `windows/takeover.rs` and the app's folder handler).
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
 use fylix_core::takeover::Target;
 
 /// A folder to show in Fylix.
@@ -22,4 +25,9 @@ pub struct OpenRequest {
     pub unchecked: bool,
     /// Answered `true` once Fylix has a window for it; Explorer's window is closed only then.
     pub reply: flume::Sender<bool>,
+    /// Set once the watcher stopped waiting for the answer and showed File Explorer's window
+    /// again: File Explorer shows the folder, so Fylix opens nothing, or it would show twice and
+    /// File Explorer's window would stay once Fylix's closes (#1336). Never set on the early path,
+    /// whose launcher was ended: Fylix is the only one left to show its folder, however late.
+    pub explorer_kept: Arc<AtomicBool>,
 }

@@ -791,3 +791,24 @@ fn ctrl_shift_v_in_the_file_list_does_not_paste_files(cx: &mut TestAppContext) {
     assert!(view.update(cx, |v, _| v.renaming.is_none()));
     assert_eq!(view.update(cx, |v, _| v.running.count()), 0);
 }
+
+/// Shift+Down and Shift+Up in the rename box select to the end and the start of the name, as in a
+/// Windows edit box of one line, and keep the box open (#1593).
+#[gpui::test]
+fn shift_up_and_down_select_to_the_ends_of_the_name(cx: &mut TestAppContext) {
+    let (view, cx) = rename_setup(cx);
+    cx.simulate_keystrokes("end f2");
+    let input = rename_input(&view, cx);
+    cx.run_until_parked();
+    // The stem "report" is selected; Shift+Down takes the selection to the end.
+    cx.simulate_keystrokes("shift-down");
+    assert_eq!(input.read_with(cx, |i, _| i.selection()), 0..11);
+    cx.simulate_keystrokes("end shift-up");
+    assert_eq!(input.read_with(cx, |i, _| i.selection()), 0..11);
+    cx.simulate_keystrokes("right left left shift-up");
+    assert_eq!(input.read_with(cx, |i, _| i.selection()), 0..9);
+    assert!(
+        view.update(cx, |v, _| v.renaming.is_some()),
+        "still renaming"
+    );
+}

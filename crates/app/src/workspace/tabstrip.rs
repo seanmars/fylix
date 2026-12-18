@@ -59,6 +59,17 @@ impl TabSizing {
         self.width == TabWidth::FitTitle
     }
 
+    /// Sizes the slot of a pinned tab on the strip: as wide as its title needs beside the icon
+    /// and the pin, up to an unpinned tab's widest, and it doesn't shrink, like a browser's. It
+    /// was a fixed width, which cut a name of ten characters in an empty strip.
+    pub(super) fn apply_pinned(self, slot: Div) -> Div {
+        let widest = match self.width {
+            TabWidth::Fixed => TAB_W,
+            TabWidth::FitTitle => TAB_FIT_MAX_W,
+        };
+        slot.max_w(crate::theme::scaled_px(widest)).flex_none()
+    }
+
     /// Sizes the slot of an unpinned tab on the strip.
     pub(super) fn apply(self, slot: Div) -> Div {
         let scaled = crate::theme::scaled_px;

@@ -51,10 +51,12 @@ use super::drop_policy::{
 use super::{Explorer, kind_icon, spawn_thread};
 
 mod hold;
+mod writable;
 use crate::media::MediaKey;
 use crate::shell::{DragImage, DragImageRequest};
 use crate::theme::{self, UiFont as _};
-pub(crate) use hold::{hold_temp_drop, in_temp_folder, new_drop_folder};
+pub(crate) use hold::{hold_temp_drop, in_temp_folder, new_drop_folder, settle};
+pub(crate) use writable::Writable;
 
 /// Longest edge when decoding the drag image ourselves.
 const DRAG_THUMBNAIL: u32 = 96;
@@ -353,6 +355,10 @@ impl DragPreview {
             ..Self::new(dragged, cx)
         };
         let paths = dragged.paths(cx);
+        // An Esc from before this drag doesn't count (`render_drag_out`).
+        if let Some(source) = dragged.source.upgrade() {
+            source.read(cx).services.shell.escape_pressed();
+        }
         let id = DRAG_ID.fetch_add(1, Ordering::Relaxed) + 1;
         let count = paths.len();
         let first = paths.first().cloned();
@@ -651,6 +657,10 @@ fn report<T: 'static>(
     cx: &mut App,
 ) {
     let pos = e.event.position;
+    let shows_effect = shows_ole_effect(
+        TypeId::of::<T>() == TypeId::of::<ExternalPaths>(),
+        cx.has_global::<DraggingOutside>(),
+    );
     let hover = cx.default_global::<DropHover>();
     if hover.at != pos {
         *hover = DropHover {
@@ -679,10 +689,20 @@ fn report<T: 'static>(
             });
         }
     }
-    if TypeId::of::<T>() == TypeId::of::<ExternalPaths>() {
+    if shows_effect {
         let effect = hover.place.as_ref().and_then(|p| p.decision.ole_effect);
         crate::platform::sys::show_drop_effect(effect);
     }
+}
+
+/// Whether the cursor of Windows' drag shows the drop's effect on this move: for a drag from
+/// another program, and for one of Fylix's own files that Fylix handed to Windows
+/// ([`DraggingOutside`]) and that is now over another Fylix window of this process (#1259). There
+/// Windows' drop target finds Fylix's own drag still running, so the window sees the files as
+/// `DraggedFiles` and not as `ExternalPaths`; without this the cursor stayed a copy, whatever the
+/// drop did and the keys held.
+const fn shows_ole_effect(external_paths: bool, own_drag_outside: bool) -> bool {
+    external_paths || own_drag_outside
 }
 
 impl Render for DragPreview {
@@ -1991,9 +2011,16 @@ fn transfer_into(
             let (paths, held) = hold_temp_drop(paths);
             if transfer == Transfer::Link && !held {
                 runner.update(cx, |e, cx| e.create_shortcuts(paths, dest, cx));
+            } else if held || transfer == Transfer::Move {
+                runner.update(cx, |e, cx| e.transfer_paths(paths, dest, true, cx));
             } else {
-                let is_move = held || transfer == Transfer::Move;
-                runner.update(cx, |e, cx| e.transfer_paths(paths, dest, is_move, cx));
+                runner.update(cx, |e, cx| {
+                    let shell = Arc::clone(&e.services.shell);
+                    let writable = Writable::note(&paths, move |p| shell.is_fixed_disk(p));
+                    if useful_drop(&paths, &dest) || already_in(&paths, &dest) {
+                        e.run_dropped_copy(paths, dest, writable, cx);
+                    }
+                });
             }
         }
         Source::Files | Source::Shelf | Source::Shell | Source::Favorite | Source::Tab { .. } => {
@@ -2320,6 +2347,15 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cursor_follows_the_drop_for_drags_windows_carries() {
+        // From another program, or Fylix's own files handed to Windows (#1259).
+        assert!(shows_ole_effect(true, false));
+        assert!(shows_ole_effect(false, true));
+        // An ordinary drag inside the window has Fylix's own cursor and no OLE loop to tell.
+        assert!(!shows_ole_effect(false, false));
+    }
 
     #[test]
     fn a_volume_is_a_drive_a_share_or_a_server() {

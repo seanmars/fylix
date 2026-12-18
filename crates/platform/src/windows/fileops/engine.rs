@@ -14,21 +14,22 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{
     FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NO_UI, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR,
-    FOF_RENAMEONCOLLISION, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE, FOFX_REQUIREELEVATION,
-    FileOperation, IFileOperation, IFileOperationProgressSink, IShellItem,
+    FOF_NOERRORUI, FOF_RENAMEONCOLLISION, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE,
+    FOFX_REQUIREELEVATION, FileOperation, IFileOperation, IFileOperationProgressSink, IShellItem,
     SHCreateItemFromParsingName,
 };
-use windows::core::PCWSTR;
+use windows::core::{Interface as _, PCWSTR};
 
-use super::recorder::{Done, Recorder};
+use super::recorder::{CancelWindow, Done, Recorder};
 use super::{
-    COPYENGINE_E_USER_CANCELLED, Com, Guard, HIDE_PROGRESS, TopItems, explain, failures, message,
-    shell_item,
+    COPYENGINE_E_USER_CANCELLED, Com, Guard, HIDE_PROGRESS, TopItems, WINDOWS_ASKS, explain,
+    failures, message, shell_item,
 };
 use crate::error::PlatformError;
 use crate::types::WindowRef;
 use crate::types::{FileOp, ItemFailure, Landing, OpOutcome, PutBack, SettledOp, Undo};
-use crate::windows::long_path;
+use crate::windows::stuck_io::{Cutter, IoThreads};
+use crate::windows::{long_path, shell_notify};
 
 /// Turns completed items into undo steps.
 fn undo_from(done: Vec<Done>) -> Option<Undo> {
@@ -210,6 +211,78 @@ pub(super) fn perform_recorded(
     (result, EngineUndo::Recorded(undo_from(done)))
 }
 
+/// Copies the items of `data`, the clipboard's data object, into `dest` through the copy engine,
+/// with the [`Recorder`] as its progress sink, as File Explorer's paste does (#678).
+///
+/// For the files a virtual machine's tools put on the clipboard: they list paths that aren't
+/// there (just a name, or a folder of theirs that is still empty), and bring the files over only
+/// once the copy engine takes the data object itself. Nothing else does it: reading the list,
+/// asking for the data, saying the paste happened or copying the listed paths (fast copy, or the
+/// engine given the paths). Handed the data object, the engine gets them, and runs as any copy
+/// here does: Fylix's progress, no window of its own. A name already taken gets a new one, as
+/// Fylix can't settle names it only learns as they land.
+pub(super) fn perform_data_object(
+    data: &windows::Win32::System::Com::IDataObject,
+    dest: &Path,
+    owner: Option<WindowRef>,
+    progress: std::sync::Arc<crate::types::OpProgress>,
+) -> (Result<OpOutcome, PlatformError>, EngineUndo) {
+    let recorder: IFileOperationProgressSink = Recorder {
+        done: std::cell::RefCell::new(Vec::new()),
+        progress: Some(progress),
+        failed: std::cell::RefCell::new(Vec::new()),
+        top: None,
+        guard: None,
+    }
+    .into();
+    let mut unrecorded = false;
+    let result = (|| {
+        let _com = Com::init()?;
+        // SAFETY: COM is initialized on this thread.
+        let fo: IFileOperation = unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL) }?;
+        let items: windows::core::IUnknown = data.cast()?;
+        // SAFETY: valid interfaces that outlive the call.
+        unsafe { fo.CopyItems(&items, &shell_item(dest)?) }?;
+        // SAFETY: valid interfaces; the sink stays registered until Unadvise below.
+        let cookie = unsafe { fo.Advise(&recorder) }
+            .inspect_err(|e| {
+                log::warn!("copy engine didn't take the progress sink: {e}");
+                unrecorded = true;
+            })
+            .ok();
+        // SAFETY: the sink is a Recorder of this process.
+        unsafe { cancel_anytime(&fo, &recorder) };
+        // SAFETY: COM is initialized on this thread and fo was created on it.
+        let result = unsafe {
+            finish(
+                &fo,
+                FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR,
+                owner,
+                false,
+                false,
+            )
+        };
+        if let Some(cookie) = cookie {
+            // SAFETY: the cookie came from Advise on this operation.
+            let _ = unsafe { fo.Unadvise(cookie) };
+        }
+        result
+    })();
+    // SAFETY: recorder wraps the Recorder created above on this thread; as_impl returns it.
+    let sink = unsafe { windows::core::AsImpl::<Recorder>::as_impl(&recorder) };
+    let done = sink.done.take();
+    let mut failed = failures(sink.failed.take());
+    explain(&mut failed);
+    let result = match result {
+        Ok(_) if !failed.is_empty() => Err(PlatformError::Items { failed }),
+        other => other,
+    };
+    if unrecorded {
+        return (result, EngineUndo::Unrecorded);
+    }
+    (result, EngineUndo::Recorded(undo_from(done)))
+}
+
 /// A recycled item's key for [`long_names_back`]: its folder in long form ([`fylix_core::path::key`])
 /// plus its own name, lowercased. The folder still exists after the item is gone, so it can be
 /// expanded, and any mix of short and long folder names (a temp folder like `RUNNER~1`) compares
@@ -222,7 +295,7 @@ pub(super) fn recycled_key(folder: &Path, name: &std::ffi::OsStr) -> (String, St
 }
 
 /// `path` with every 8.3 component expanded, or as given when that fails.
-pub(super) fn long_form(path: &Path) -> PathBuf {
+pub(crate) fn long_form(path: &Path) -> PathBuf {
     use windows::Win32::Storage::FileSystem::GetLongPathNameW;
     let wide = windows::core::HSTRING::from(fylix_core::path::verbatim(path).as_os_str());
     let mut buf = vec![0u16; 32_768];
@@ -272,8 +345,9 @@ fn long_names_back(shorts: &[((String, String), PathBuf)], done: &mut [Done]) {
 /// path is past `MAX_PATH` (#645). The shell can't take such a path on a share at all, and on a
 /// drive the engine works by 8.3 names and reports the item by them, so its undo would bring back
 /// the 8.3 name. Done here by the file system with `\\?\` paths ([`long_path`]), each as the
-/// engine would do it: nothing is replaced, and what fails is reported with the rest. Returns what
-/// is left for the engine, `None` when nothing is; for an operation with no such path, all of it.
+/// engine would do it: nothing is replaced, and what fails is reported with the rest, and the shell
+/// is told what was done ([`shell_notify`]). Returns what is left for the engine, `None` when
+/// nothing is; for an operation with no such path, all of it.
 fn direct_part<'a>(
     op: &'a FileOp,
     progress: Option<&crate::types::OpProgress>,
@@ -285,16 +359,17 @@ fn direct_part<'a>(
     let long = |path: &Path, name: &str| {
         over_max_path(path) || path.parent().is_some_and(|p| over_max_path(&p.join(name)))
     };
-    match op {
+    let mut changes = Vec::new();
+    let rest = match op {
         FileOp::Rename { path, new_name } if long(path, new_name) => {
-            direct_rename(path, new_name, progress, done, failed);
+            direct_rename(path, new_name, progress, done, failed, &mut changes);
             None
         }
         FileOp::RenameMany { items } if items.iter().any(|(p, n)| long(p, n)) => {
             let mut rest = Vec::new();
             for (path, new_name) in items {
                 if long(path, new_name) {
-                    direct_rename(path, new_name, progress, done, failed);
+                    direct_rename(path, new_name, progress, done, failed, &mut changes);
                 } else {
                     rest.push((path.clone(), new_name.clone()));
                 }
@@ -307,7 +382,8 @@ fn direct_part<'a>(
             let path = parent.join(name);
             let folder = matches!(op, FileOp::NewFolder { .. });
             match long_path::create(&path, folder) {
-                Ok(()) => {
+                Ok(change) => {
+                    changes.push(change);
                     done.push(Done::Created(path));
                     if let Some(p) = progress {
                         p.done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -322,23 +398,28 @@ fn direct_part<'a>(
             None
         }
         _ => Some(Cow::Borrowed(op)),
-    }
+    };
+    shell_notify::tell(&changes);
+    rest
 }
 
-/// Renames `path` to `new_name` in its folder with `\\?\` paths ([`direct_part`]).
+/// Renames `path` to `new_name` in its folder with `\\?\` paths ([`direct_part`]); what it did
+/// goes to `changes`, for the shell.
 fn direct_rename(
     path: &Path,
     new_name: &str,
     progress: Option<&crate::types::OpProgress>,
     done: &mut Vec<Done>,
     failed: &mut Vec<ItemFailure>,
+    changes: &mut Vec<shell_notify::Change>,
 ) {
     let Some(folder) = path.parent() else {
         return;
     };
     let target = folder.join(new_name);
     match long_path::rename(path, &target) {
-        Ok(()) => {
+        Ok(change) => {
+            changes.push(change);
             done.push(Done::Relocated {
                 from: path.to_path_buf(),
                 now: target.to_string_lossy().into_owned(),
@@ -522,13 +603,10 @@ pub(super) fn run(
         }
         FileOp::Delete { paths, recycle } => {
             if *recycle {
-                flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE;
-                if elevate {
-                    // With no window of the engine's own (FOF_NO_UI), an item that can't go to
-                    // the Recycle Bin after all would be deleted for good without a word; this
-                    // makes the engine warn first instead (#586).
-                    flags |= FOF_WANTNUKEWARNING;
-                }
+                // Fylix hands over only what fits its drive's bin (`Limits::take`). Where it can't
+                // tell, Windows asks before deleting anything for good, as in File Explorer
+                // (`WINDOWS_ASKS`), instead of doing it without a word (#586, #1132).
+                flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING;
             } else {
                 // Fylix has already confirmed the permanent delete.
                 flags |= FOF_NOCONFIRMATION;
@@ -608,6 +686,10 @@ pub(super) fn run(
             })
             .ok()
     });
+    if let Some(sink) = sink {
+        // SAFETY: every sink given here is a Recorder of this process.
+        unsafe { cancel_anytime(&fo, sink) };
+    }
     // SAFETY: COM is initialized on this thread and fo was created on it.
     let result = unsafe { finish(&fo, flags, owner, silent, elevate) };
     if let Some(cookie) = cookie {
@@ -740,6 +822,88 @@ fn settled_flags(settled: &SettledOp) -> FILEOPERATION_FLAGS {
     }
 }
 
+/// Logs while the copy engine is still in `PerformOperations` after [`EngineWatch::FIRST`] and
+/// then every [`EngineWatch::EVERY`], so an operation that hangs inside it (a lock, a shell
+/// extension, a dialog nobody sees) shows in the log while it hangs, not only once it ends. Once
+/// the operation is cancelled (`progress`), cuts short the I/O the engine's thread (`io`) is stuck
+/// in (`stuck_io.rs`): the engine looks at a cancel only between two reads or writes. Dropping it
+/// stops the watch.
+struct EngineWatch(Option<std::sync::mpsc::Sender<()>>);
+
+impl EngineWatch {
+    const FIRST: std::time::Duration = std::time::Duration::from_secs(10);
+    const EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+    fn start(
+        flags: FILEOPERATION_FLAGS,
+        progress: Option<std::sync::Arc<crate::types::OpProgress>>,
+        io: std::sync::Arc<IoThreads>,
+    ) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let spawned = std::thread::Builder::new()
+            .name("copy engine watch".into())
+            .spawn(move || {
+                let started = std::time::Instant::now();
+                let mut log_at = Self::FIRST;
+                let mut cutter = Cutter::default();
+                while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                    rx.recv_timeout(Cutter::EVERY)
+                {
+                    if let Some(progress) = &progress {
+                        cutter.look(&progress.cancel, &io);
+                    }
+                    if started.elapsed() >= log_at {
+                        log::info!(
+                            "copy engine: still running after {:?} (flags {:#x})",
+                            started.elapsed(),
+                            flags.0
+                        );
+                        log_at += Self::EVERY;
+                    }
+                }
+            });
+        Self(spawned.is_ok().then_some(tx))
+    }
+}
+
+thread_local! {
+    /// The progress of the operation about to run on this thread, from its sink
+    /// ([`cancel_anytime`]), for [`finish`]'s watch.
+    static WATCHED: std::cell::RefCell<Option<std::sync::Arc<crate::types::OpProgress>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+impl Drop for EngineWatch {
+    fn drop(&mut self) {
+        if let Some(tx) = self.0.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+/// With Fylix's progress, lets a cancel stop the engine in the middle of an item ([`CancelWindow`]).
+///
+/// # Safety
+/// `fo` must be valid on this thread and `sink` wrap a [`Recorder`] of this process.
+pub(super) unsafe fn cancel_anytime(fo: &IFileOperation, sink: &IFileOperationProgressSink) {
+    // SAFETY: guaranteed by the caller.
+    let progress = unsafe { CancelWindow::progress_of(sink) };
+    WATCHED.with(|watched| *watched.borrow_mut() = progress);
+    // Windows asks about items that don't fit the Recycle Bin in its own window (#1132), which a
+    // stand-in progress window would take the place of.
+    if !HIDE_PROGRESS.get() || WINDOWS_ASKS.get() {
+        return;
+    }
+    // SAFETY: guaranteed by the caller.
+    if let Some(window) = unsafe { CancelWindow::of(sink) } {
+        // Without it a cancel still stops the engine after the item.
+        // SAFETY: both are valid interfaces; the engine keeps its own reference.
+        if let Err(err) = unsafe { fo.SetProgressDialog(&window) } {
+            log::info!("copy engine didn't take the progress window: {err}");
+        }
+    }
+}
+
 /// Sets flags and owner window, performs the operations and maps the result. `elevate`: `fo` runs
 /// in an elevated server ([`Elevated`]) and shows no window of its own; progress goes to the sink.
 ///
@@ -766,7 +930,13 @@ pub(super) unsafe fn finish(
     // about a paste's names). So nothing that can meet a taken name runs here without
     // FOF_NOCONFIRMATION or FOF_RENAMEONCOLLISION (`settled_flags`, `undo_with`).
     let flags = if HIDE_PROGRESS.get() {
-        flags | windows::Win32::UI::Shell::FOF_SILENT | windows::Win32::UI::Shell::FOF_NOERRORUI
+        flags | FOF_SILENT | FOF_NOERRORUI
+    } else {
+        flags
+    };
+    // Its question about items that don't fit the Recycle Bin needs its window (#1132).
+    let flags = if WINDOWS_ASKS.get() {
+        FILEOPERATION_FLAGS(flags.0 & !FOF_SILENT.0)
     } else {
         flags
     };
@@ -777,8 +947,14 @@ pub(super) unsafe fn finish(
         // SAFETY: guaranteed by the caller; the window handle is only a parent for dialogs.
         let _ = unsafe { fo.SetOwnerWindow(HWND(hwnd.raw() as *mut _)) };
     }
+    let io = std::sync::Arc::new(IoThreads::default());
+    let entered = io.enter();
+    let progress = WATCHED.with(|watched| watched.borrow_mut().take());
+    let watch = EngineWatch::start(flags, progress, std::sync::Arc::clone(&io));
     // SAFETY: guaranteed by the caller, see `# Safety`.
     let result = unsafe { fo.PerformOperations() };
+    drop(watch);
+    drop(entered);
     // SAFETY: guaranteed by the caller, see `# Safety`.
     let aborted = unsafe { fo.GetAnyOperationsAborted() }.is_ok_and(windows::core::BOOL::as_bool);
     match result {

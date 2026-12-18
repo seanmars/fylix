@@ -127,7 +127,7 @@ impl Workspace {
             .map(|c| Command {
                 id: c.id,
                 label: c.label(),
-                shortcut: crate::commands::shown_key(c, &settings.shortcuts),
+                shortcut: crate::commands::shown_key(c, &settings.shortcuts, cx),
             })
             .collect();
         let palette = cx.new(|cx| {
@@ -184,6 +184,10 @@ impl Workspace {
                 None => return,
             },
             Target::Path(path) => path.clone(),
+            Target::WebPage(url) => {
+                super::update_page::open_url(url, cx);
+                return;
+            }
             Target::Workspace(name) => {
                 self.open_saved_workspace(name, window, cx);
                 return;

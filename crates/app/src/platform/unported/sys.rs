@@ -281,6 +281,11 @@ pub(crate) fn is_network_path(_path: &Path) -> bool {
     false
 }
 
+/// The room left on the drive holding `dir`: not known here.
+pub(crate) fn free_space(_dir: &Path) -> Option<u64> {
+    None
+}
+
 /// Network paths: no mapped drives to resolve, and whether a server answers isn't known.
 pub(crate) struct SystemNetProbe;
 
@@ -333,6 +338,34 @@ pub(crate) struct ThreadSetup;
 /// Sets this thread up for the clipboard's data: nothing to set up here.
 pub(crate) fn clipboard_thread() -> ThreadSetup {
     ThreadSetup
+}
+
+/// Asks the program that put files on the clipboard for them: not asked here.
+pub(crate) fn ask_for_clipboard_files() -> Option<ThreadSetup> {
+    None
+}
+
+/// Pastes the clipboard's data object through the copy engine (#678): no such engine here, so
+/// files the clipboard lists that aren't there can't be pasted.
+pub(crate) fn paste_clipboard_object(
+    _dest: &std::path::Path,
+    _owner: Option<WindowRef>,
+    _progress: &std::sync::Arc<crate::shell::OpProgress>,
+) -> (
+    Result<crate::shell::OpOutcome, crate::shell::ShellError>,
+    Option<crate::shell::Undo>,
+) {
+    (Err(crate::shell::ShellError::ClipboardEmpty), None)
+}
+
+/// Has a virtual machine's tools bring over the files the clipboard lists (#678): there is no
+/// shell here to make them do it.
+pub(crate) fn bring_over_files(
+    _listed: &[std::path::PathBuf],
+    _dest: &std::path::Path,
+    _progress: &std::sync::Arc<crate::shell::OpProgress>,
+) -> Result<crate::shell::BroughtOver, crate::shell::ShellError> {
+    Err(crate::shell::ShellError::ClipboardEmpty)
 }
 
 /// Sets this thread up for a drop's data: nothing to set up here.
@@ -418,6 +451,19 @@ pub(crate) fn remembered_redirection_policy(stored: bool) -> bool {
 
 /// Starts Fylix again without RedirectionGuard: no such mitigation here, so it runs on.
 pub(crate) fn restart_unguarded(_by_policy: impl FnOnce() -> bool) -> bool {
+    false
+}
+
+/// The desktop's account's light or dark mode when Fylix runs as another account: not known here.
+pub(crate) fn desktop_user_light_theme() -> Option<bool> {
+    None
+}
+
+/// Marks an Fylix the installer starts; the same as on Windows, so it never reads as a path.
+pub(crate) const FROM_SETUP_ARG: &str = "--from-setup";
+
+/// Starts Fylix again outside the installer: no installer here, so it runs on.
+pub(crate) fn restart_outside_setup(_from_setup: bool) -> bool {
     false
 }
 
@@ -665,6 +711,11 @@ pub(crate) fn update_jump_list(
 /// The icon the system registered for files of type `ext`: none known here.
 pub(crate) fn registered_default_icon(_ext: &str) -> Option<String> {
     None
+}
+
+/// Whether the system has a thumbnail provider for files of type `ext`: none known here.
+pub(crate) fn has_thumbnail_handler(_ext: &str) -> bool {
+    false
 }
 
 /// What the system calls files of type `ext`: none known here, Fylix's own names stay.

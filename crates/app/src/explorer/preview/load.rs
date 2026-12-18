@@ -114,6 +114,18 @@ pub(super) fn close_enough(have: (u32, u32), want: (u32, u32)) -> bool {
     near(have.0, want.0) && near(have.1, want.1)
 }
 
+/// Device pixels for a logical length at the window's scale factor.
+pub(super) fn device_px(v: Pixels, scale: f32) -> u32 {
+    (f32::from(v) * scale).round().max(1.) as u32
+}
+
+/// Whether the page on screen, `image` pixels, still serves a box of `want` device pixels
+/// rendered for `have` before: the box is about the same, or the page already fills the new one
+/// on a side (a taller frame around a page that is as wide as it can be needs no new render).
+pub(super) fn page_serves(have: (u32, u32), image: (u32, u32), want: (u32, u32)) -> bool {
+    close_enough(have, want) || super::pdf_pane::fills(image, want)
+}
+
 /// Render a PDF page on a background thread.
 pub(super) fn load_pdf(
     shell: &dyn Shell,
@@ -152,7 +164,8 @@ pub(super) fn is_markdown(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
 }
 
-/// List a folder: folders first, natural name order, at most [`FOLDER_ITEMS`] entries.
+/// List a folder: folders first, natural name order, at most [`FOLDER_ITEMS`] entries, without
+/// what its own listing would hide ([`Entry::concealed`]).
 pub(super) fn load_folder(
     fs: &dyn Fs,
     path: &Path,
@@ -164,7 +177,7 @@ pub(super) fn load_folder(
     };
     let mut entries: Vec<Entry> = iter
         .filter_map(Result::ok)
-        .filter(|e| show_hidden || !e.is_hidden())
+        .filter(|e| !e.concealed(show_hidden))
         .collect();
     sort.sort(&mut entries);
     let total = entries.len();
@@ -400,6 +413,7 @@ pub(super) fn picture_data(picture: fylix_core::thumbs::Thumbnail) -> PreviewDat
 pub(super) fn shows_pixel_size(path: &Path, entry: &Entry) -> bool {
     !matches!(known_kind(path, entry), FileKind::Video | FileKind::Audio)
         && entry.extension() != "svg"
+        && !fylix_core::filetype::is_shell_image_extension(entry.extension())
         && fylix_core::filetype::design_file(entry.extension()).is_none()
 }
 
@@ -444,6 +458,18 @@ pub(super) fn media_details_of(
     known.insert(key, read);
     drop(known);
     read
+}
+
+/// A decoded photo with its own size and capture info.
+fn photo_data(photo: fylix_core::thumbs::Photo) -> PreviewData {
+    crate::media::to_render_image(photo.image).map_or(PreviewData::Nothing, |image| {
+        PreviewData::Image {
+            image,
+            width: photo.width,
+            height: photo.height,
+            info: photo.info,
+        }
+    })
 }
 
 /// Read and decode on a background thread.
@@ -505,24 +531,28 @@ pub(super) fn load(
         return fylix_core::thumbs::design_thumbnail(fs, path, design, IMAGE_SIDE)
             .map_or(PreviewData::Nothing, picture_data);
     }
+    // A camera raw file: the preview it carries (#333), as in the icons view, with the raw
+    // file's size and capture info. Not on a server, where opening it could fetch all of it.
+    if fylix_core::filetype::can_raw_thumbnail(entry) && !fylix_core::remote::is_remote(path) {
+        return fylix_core::thumbs::raw_photo(fs, path, IMAGE_SIDE)
+            .map_or(PreviewData::Nothing, photo_data);
+    }
     match kind {
         FileKind::Image if entry.extension() == "svg" => load_svg(fs, svg, path, size),
+        // A picture Fylix has no decoder for (HEIC): the picture Windows' provider for it makes
+        // (#1392), at the preview's size, in the thumbnail host. It has no pixel size of its own to
+        // show ([`shows_pixel_size`]); with no provider there is none and the preview is empty.
+        FileKind::Image if fylix_core::filetype::can_shell_image_thumbnail(entry) => shell
+            .video_thumbnail(path, IMAGE_SIDE)
+            .ok()
+            .flatten()
+            .map_or(PreviewData::Nothing, picture_data),
         FileKind::Image if size <= fylix_core::filetype::MAX_THUMBNAIL_SOURCE => {
             let Ok(bytes) = fs.read(path, fylix_core::filetype::MAX_THUMBNAIL_SOURCE) else {
                 return PreviewData::Nothing;
             };
-            match fylix_core::thumbs::decode_photo(&bytes, IMAGE_SIDE) {
-                Ok(photo) => crate::media::to_render_image(photo.image).map_or(
-                    PreviewData::Nothing,
-                    |image| PreviewData::Image {
-                        image,
-                        width: photo.width,
-                        height: photo.height,
-                        info: photo.info,
-                    },
-                ),
-                Err(_) => PreviewData::Nothing,
-            }
+            fylix_core::thumbs::decode_photo(&bytes, IMAGE_SIDE)
+                .map_or(PreviewData::Nothing, photo_data)
         }
         FileKind::Pdf => load_pdf(shell, path, 0, pdf_target),
         // A frame, or an audio file's cover art, as in the icons view (made by Windows in the
@@ -623,7 +653,11 @@ impl PreviewPane {
         // again for the new space (the current one stays up meanwhile).
         if let Some(PreviewBody::Pdf(view)) = self.preview.as_ref().map(|p| &p.body)
             && view.pending.is_none()
-            && !close_enough(view.target, pdf_target)
+            && !page_serves(
+                view.target,
+                (view.render.width, view.render.height),
+                pdf_target,
+            )
         {
             let page = view.page;
             self.request_pdf_page(page, cx);
@@ -750,9 +784,36 @@ impl PreviewPane {
         }));
     }
 
+    /// Lets go of the picture kept while the next item loaded (`Previewer::leaving`), from the
+    /// GPU atlas too.
+    fn release_leaving(&mut self, cx: &mut Context<Self>) {
+        if let Some(Preview {
+            body: PreviewBody::Image { image, .. },
+            ..
+        }) = self.previewer.leaving.take()
+        {
+            crate::media::drop_image_later(image, cx);
+        }
+    }
+
     /// Replace the preview and drop the old image from the GPU atlas so memory doesn't grow while
     /// browsing images.
     pub(super) fn set_preview(&mut self, preview: Option<Preview>, cx: &mut Context<Self>) {
+        // A picture going while the next item loads stays for Quick Look to draw meanwhile
+        // (#1184), also through several items stepped past quickly; anything else shown lets it go.
+        let loading = preview
+            .as_ref()
+            .is_some_and(|p| matches!(p.body, PreviewBody::Loading(_)));
+        let picture_shown = matches!(
+            self.preview.as_ref().map(|p| &p.body),
+            Some(PreviewBody::Image { .. })
+        );
+        if !loading || picture_shown {
+            self.release_leaving(cx);
+        }
+        if loading && picture_shown {
+            self.previewer.leaving = self.preview.take();
+        }
         match self.preview.take() {
             Some(Preview {
                 body: PreviewBody::Image { image, .. },
@@ -802,6 +863,8 @@ impl PreviewPane {
         let Some(data) = self.handle_sheet(data, cx) else {
             return;
         };
+        // What was loading is in: the picture kept on the stage meanwhile goes.
+        self.release_leaving(cx);
         if let Some(preview) = self.preview.as_mut() {
             preview.body = match data {
                 PreviewData::Image {
@@ -961,10 +1024,9 @@ impl PreviewPane {
             self.look_pdf_box(scale)
         } else {
             let w = self.pane_frame_w();
-            gpui::size(w, self.pdf_frame_h(w))
+            gpui::size(w, self.pdf_frame_cap_h(w))
         };
-        let device = |v: Pixels| (f32::from(v) * scale).round().max(1.) as u32;
-        (device(area.width), device(area.height))
+        (device_px(area.width, scale), device_px(area.height, scale))
     }
 
     /// Shows page `page` of the PDF on screen: from the cache, or rendered in the background
@@ -1073,6 +1135,41 @@ mod pdf_tests {
         assert!(close_enough((950, 800), (1000, 820)));
         assert!(!close_enough((500, 400), (1000, 800)));
         assert!(!close_enough((1000, 800), (1000, 1000)));
+    }
+
+    #[test]
+    fn logical_lengths_become_device_pixels() {
+        let px = gpui::px;
+        assert_eq!(device_px(px(392.), 1.), 392);
+        assert_eq!(device_px(px(392.), 1.5), 588);
+        assert_eq!(device_px(px(100.), 1.25), 125);
+        assert_eq!(device_px(Pixels::ZERO, 2.), 1, "never an empty box");
+    }
+
+    /// #1397: with the details folded away the frame is as tall as the window, and the page must
+    /// be rendered for that, not for the automatic height.
+    #[test]
+    fn the_page_box_follows_the_frame_the_layout_gives() {
+        use super::super::pane::frame_cap_h;
+        let px = gpui::px;
+        let (auto, screen) = (px(570.), px(1000.));
+        assert_eq!(frame_cap_h(auto, screen, false, None), auto);
+        assert_eq!(frame_cap_h(auto, screen, false, Some(px(700.))), px(700.));
+        assert_eq!(frame_cap_h(auto, screen, true, None), screen);
+        // The details folded away win over an older dragged height.
+        assert_eq!(frame_cap_h(auto, screen, true, Some(px(700.))), screen);
+    }
+
+    #[test]
+    fn a_stretched_page_is_rendered_again_but_a_taller_frame_alone_is_not() {
+        // A page rendered for a short frame, then the frame grows: it would be stretched.
+        assert!(!page_serves((588, 570), (404, 570), (588, 832)));
+        // As wide as the box already: only the height grew, nothing to gain.
+        assert!(page_serves((588, 570), (588, 832), (588, 1000)));
+        // A new scale factor: the same logical box is 1.5 times the pixels.
+        assert!(!page_serves((392, 555), (392, 555), (588, 832)));
+        // The box the page was rendered for is still the box.
+        assert!(page_serves((588, 832), (588, 832), (590, 830)));
     }
 
     #[test]

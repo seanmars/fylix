@@ -2,6 +2,41 @@
 
 use super::*;
 
+/// A drive letter first seen when it was no local disk (nothing plugged in there, or still
+/// mounting) gets thumbnails once a disk comes there: drives coming or going have each letter
+/// asked again (#1380). Until then it keeps what it was.
+#[gpui::test]
+#[cfg(windows)]
+fn a_disk_plugged_in_later_gets_thumbnails(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\x", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\x");
+    wait_until(cx, &view, "load", loaded(r"C:\x"));
+    let usb = Path::new(r"E:\photos");
+    let ask = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let store = crate::media::MediaStore::existing(cx).expect("the store");
+            store.update(cx, |store, _| {
+                (store.media_allowed(usb), store.known_remote(usb))
+            })
+        })
+    };
+    let wait_for = |cx: &mut VisualTestContext, want: (bool, bool), what: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while ask(cx) != want {
+            assert!(Instant::now() < deadline, "{what}: {:?}", ask(cx));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait_for(cx, (false, true), "asked before anything was plugged in");
+    shell.local_disks.lock().push(PathBuf::from(r"E:\"));
+    cx.update(|_, cx| crate::media::MediaStore::drives_changed(cx));
+    assert_eq!(ask(cx), (false, true), "as it was until the answer comes");
+    wait_for(cx, (true, false), "asked again once a disk came");
+}
+
 /// Types the theme has no icon for (a CAD drawing) get Windows' icon for the type, asked once
 /// per extension and also on a network share, where file icons and thumbnails aren't loaded.
 /// Types no program registered keep the theme icon; known ones never ask.
@@ -119,6 +154,125 @@ fn per_file_icon_types_are_asked_per_file() {
     // No type icon to show where file icons aren't loaded (network shares): the theme icon stays.
     assert!(MediaKey::type_icon(&file("plan.dwf", 10)).is_none());
     assert!(MediaKey::type_icon(&file("plan.dwg", 10)).is_some());
+}
+
+/// A PNG that is only a header claiming `w`×`h` RGBA pixels: valid, but far too big to decode.
+fn png_claiming(w: u32, h: u32) -> Vec<u8> {
+    fn crc(data: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    let mut ihdr = b"IHDR".to_vec();
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&h.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    out.extend_from_slice(&13u32.to_be_bytes());
+    out.extend_from_slice(&ihdr);
+    out.extend_from_slice(&crc(&ihdr).to_be_bytes());
+    // The decoder reads the header up to the first image data, so there must be some.
+    for chunk in [&b"IDAT"[..], &b"IEND"[..]] {
+        out.extend_from_slice(&0u32.to_be_bytes());
+        out.extend_from_slice(chunk);
+        out.extend_from_slice(&crc(chunk).to_be_bytes());
+    }
+    out
+}
+
+/// An image whose header claims more pixels than Fylix decodes (#824), whose file is over its size
+/// limit, or that its decoder doesn't know (#751) gets Windows' thumbnail; one Windows has none
+/// for either is asked about once.
+#[gpui::test]
+fn images_fylix_cant_decode_ask_windows(cx: &mut TestAppContext) {
+    let big = fylix_core::filetype::MAX_THUMBNAIL_SOURCE + 1;
+    let key = MediaKey::sized(Path::new(r"C:\pics824"), &file("scan.png", big), Some(192))
+        .expect("a key for an oversized image");
+    assert_eq!(key.kind, MediaKind::Video);
+
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\pics824",
+        vec![
+            file("broken.png", 100),
+            file("huge.png", 100),
+            file("print.tif", 100),
+        ],
+    );
+    fs.set_content(r"C:\pics824\huge.png", png_claiming(40_000, 40_000));
+    for name in ["broken.png", "print.tif"] {
+        fs.set_content(
+            format!(r"C:\pics824\{name}"),
+            b"nothing Fylix knows".to_vec(),
+        );
+    }
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\pics824");
+    wait_until(cx, &view, "load", loaded(r"C:\pics824"));
+
+    cx.simulate_keystrokes("ctrl-shift-2");
+    let expected = vec![
+        (PathBuf::from(r"C:\pics824\huge.png"), MediaKind::Video),
+        (PathBuf::from(r"C:\pics824\print.tif"), MediaKind::Video),
+    ];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while loaded_media(&view, cx) != expected || shell.video_thumbs.lock().len() < 3 {
+        assert!(
+            Instant::now() < deadline,
+            "fallback not loaded: {:?}",
+            loaded_media(&view, cx)
+        );
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    draw_frames(cx, 20);
+    assert_eq!(shell.video_thumbs.lock().len(), 3, "each is asked for once");
+}
+
+/// A phone's photos and videos show the small pictures the phone has of them (#1009): no file is
+/// read, other files aren't asked about, and one without a picture is asked about once.
+#[gpui::test]
+fn a_phones_photos_show_its_own_pictures(cx: &mut TestAppContext) {
+    const CAMERA: &str = "mtp://phone/Internal/DCIM";
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        CAMERA,
+        vec![
+            file("a.jpg", 100),
+            file("b.mp4", 100),
+            file("none.heic", 100),
+            file("notes.txt", 100),
+        ],
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), CAMERA);
+    wait_until(cx, &view, "load", loaded(CAMERA));
+    draw_frames(cx, 5);
+    assert!(shell.device_thumbs.lock().is_empty(), "not in Details");
+    cx.simulate_keystrokes("ctrl-shift-2");
+    let camera = Path::new(CAMERA);
+    let expected = vec![
+        (camera.join("a.jpg"), MediaKind::Device),
+        (camera.join("b.mp4"), MediaKind::Device),
+    ];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while loaded_media(&view, cx) != expected || shell.device_thumbs.lock().len() < 3 {
+        assert!(Instant::now() < deadline, "{:?}", loaded_media(&view, cx));
+        draw_frames(cx, 1);
+    }
+    draw_frames(cx, 20);
+    assert_eq!(shell.device_thumbs.lock().len(), 3);
+    assert!(shell.video_thumbs.lock().is_empty());
 }
 
 /// Grid view: thumbnails for local images, system icons only for .exe. One hung image doesn't
@@ -282,6 +436,70 @@ fn grid_view_shows_office_thumbnails(cx: &mut TestAppContext) {
         ],
         "documents only"
     );
+}
+
+/// A type the theme has no icon for but Windows has a thumbnail provider for (found out in the
+/// background, once per extension) gets Windows' thumbnail in the grid; one the provider made none
+/// for goes back to the type's icon. Types without a provider are never sent to Windows.
+#[gpui::test]
+fn types_with_a_thumbnail_handler_ask_windows(cx: &mut TestAppContext) {
+    let caller = std::thread::current().id();
+    crate::media::start_handler_probe(
+        move |ext| {
+            assert_ne!(
+                std::thread::current().id(),
+                caller,
+                "registry read on the asking thread"
+            );
+            ext == "tmbx"
+        },
+        || {},
+    );
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\handlers",
+        vec![
+            file("broken.tmbx", 100),
+            file("drawing.tmbx", 100),
+            file("notes.qqq", 100),
+        ],
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\handlers");
+    wait_until(cx, &view, "load", loaded(r"C:\handlers"));
+
+    cx.simulate_keystrokes("ctrl-shift-2");
+    let expected = vec![(PathBuf::from(r"C:\handlers\drawing.tmbx"), MediaKind::Video)];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while loaded_media(&view, cx) != expected || shell.video_thumbs.lock().len() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "handler thumbnails not loaded: {:?}",
+            loaded_media(&view, cx)
+        );
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut asked = shell.video_thumbs.lock().clone();
+    asked.sort();
+    asked.dedup();
+    assert_eq!(
+        asked,
+        [
+            PathBuf::from(r"C:\handlers\broken.tmbx"),
+            PathBuf::from(r"C:\handlers\drawing.tmbx"),
+        ],
+        "only the type with a handler"
+    );
+    // The file Windows made nothing for shows the type's icon from now on.
+    let broken = MediaKey::sized(
+        Path::new(r"C:\handlers"),
+        &file("broken.tmbx", 100),
+        Some(192),
+    )
+    .expect("a key");
+    assert_eq!(broken.kind, MediaKind::SystemIcon);
 }
 
 /// Grid view: videos get a frame from the shell (asked off the UI thread), shown like a photo. A
@@ -660,14 +878,15 @@ fn customized_folders_show_their_own_icon(cx: &mut TestAppContext) {
         "neither a plain folder's desktop.ini nor Windows' own folder icon: {asked:?}"
     );
 
-    // Extra large icons: the icon at the tile's size, which fills it like a thumbnail.
+    // Extra large icons: the icon at the size a plain folder's icon is drawn at (128), not at the
+    // thumbnail's (192), so it takes the same box as the folders beside it.
     cx.simulate_keystrokes("ctrl-shift-1");
     let deadline = Instant::now() + Duration::from_secs(20);
     while !shell
         .resource_icons
         .lock()
         .iter()
-        .any(|(file, _, px)| *file == cover_ico && *px >= 192)
+        .any(|(file, _, px)| *file == cover_ico && *px >= 128)
     {
         assert!(
             Instant::now() < deadline,
@@ -678,6 +897,17 @@ fn customized_folders_show_their_own_icon(cx: &mut TestAppContext) {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
+    // At the window's scale: what a 128 px plain folder icon is extracted at.
+    let icon_px = cx.update(|window, _| crate::media::icon_source_px(128., window.scale_factor()));
+    assert!(
+        shell
+            .resource_icons
+            .lock()
+            .iter()
+            .all(|(_, _, px)| *px <= icon_px),
+        "never asked at the thumbnail size: {:?}",
+        shell.resource_icons.lock()
+    );
     // Read off the UI thread, as everything that reads the disk.
     let ini = std::thread::spawn(move || {
         fylix_core::Fs::read(&*fs, Path::new(r"C:\art274\Covers\desktop.ini"), 1024).unwrap()
@@ -685,6 +915,71 @@ fn customized_folders_show_their_own_icon(cx: &mut TestAppContext) {
     .join()
     .unwrap();
     assert_eq!(ini, utf16(cover), "desktop.ini is left as it was");
+}
+
+/// An Internet shortcut shows the icon its `[InternetShortcut]` section names (#1286): `IconFile`
+/// and `IconIndex`, a relative file taken from the shortcut's folder, in UTF-8 or UTF-16 files.
+/// One that names none, or none that can be read, is not asked about anything it doesn't name.
+#[gpui::test]
+fn internet_shortcuts_show_the_icon_they_name(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\url1286",
+        vec![
+            file("Steam.url", 100),
+            file("Relative.url", 100),
+            file("Plain.url", 100),
+        ],
+    );
+    let mut utf16 = vec![0xFF, 0xFE];
+    utf16.extend(
+        "[InternetShortcut]\r\nURL=steam://rungameid/730\r\nIconFile=D:\\steam\\games\\abc.ico\r\nIconIndex=1\r\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes),
+    );
+    fs.set_content(r"C:\url1286\Steam.url", utf16);
+    fs.set_content(
+        r"C:\url1286\Relative.url",
+        b"[InternetShortcut]\r\nURL=https://a.example/\r\nICONFILE=icons\\rel.ico\r\n".to_vec(),
+    );
+    fs.set_content(
+        r"C:\url1286\Plain.url",
+        b"[InternetShortcut]\r\nURL=https://a.example/\r\n".to_vec(),
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\url1286");
+    wait_until(cx, &view, "load", loaded(r"C:\url1286"));
+
+    let wanted = [
+        (PathBuf::from(r"D:\steam\games\abc.ico"), 1),
+        (PathBuf::from(r"C:\url1286\icons\rel.ico"), 0),
+    ];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !wanted.iter().all(|(file, index)| {
+        shell
+            .resource_icons
+            .lock()
+            .iter()
+            .any(|(f, i, _)| f == file && i == index)
+    }) {
+        assert!(
+            Instant::now() < deadline,
+            "{:?}",
+            shell.resource_icons.lock()
+        );
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        shell
+            .resource_icons
+            .lock()
+            .iter()
+            .all(|(f, ..)| wanted.iter().any(|(file, _)| f == file)),
+        "a shortcut without an icon asks for none: {:?}",
+        shell.resource_icons.lock()
+    );
 }
 
 /// Network locations get no thumbnails and no system icons (local disks only).
@@ -719,6 +1014,50 @@ fn network_folders_get_no_thumbnails_or_system_icons(cx: &mut TestAppContext) {
             Instant::now() < deadline,
             "no thumbnails or icons after enabling the setting"
         );
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The icon views show an item's cloud state in its tile's corner, as Details does after the
+/// name: an online-only file has the mark, a plain one none.
+#[gpui::test]
+fn a_tile_shows_the_cloud_state_in_its_corner(cx: &mut TestAppContext) {
+    const REPARSE: u32 = 0x400;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\cloud",
+        vec![
+            Entry::new(
+                "a.txt",
+                EntryKind::File,
+                1,
+                None,
+                REPARSE | RECALL_ON_DATA_ACCESS,
+            ),
+            file("b.txt", 1),
+        ],
+    );
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\cloud");
+    wait_until(cx, &view, "load", loaded(r"C:\cloud"));
+    cx.simulate_keystrokes("ctrl-shift-3");
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("corner-marks-0").is_some(),
+        "the online-only file's tile says so"
+    );
+    assert!(
+        cx.debug_bounds("corner-marks-1").is_none(),
+        "a plain file's has nothing"
+    );
+}
+
+/// Draws `count` frames, giving background work time to deliver.
+fn draw_frames(cx: &mut VisualTestContext, count: usize) {
+    for _ in 0..count {
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));

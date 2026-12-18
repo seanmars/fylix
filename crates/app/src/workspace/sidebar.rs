@@ -65,6 +65,9 @@ pub(super) use tree::place_default_name;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SidebarAction {
     OpenInNewTab(PathBuf),
+    /// The file list's menu for a place (a folder when `true`), with Windows' items under its
+    /// "More options", where this menu was.
+    MoreOptions(PathBuf, bool),
     TogglePin(PathBuf),
     /// Move a tile down to the pinned list.
     MoveToList(PathBuf),
@@ -233,6 +236,43 @@ impl TabRow {
     /// Two panes side by side.
     pub(super) const fn is_split(&self) -> bool {
         self.titles.len() > 1
+    }
+
+    /// The tab's whole name, as the drag card and the "All tabs" list give it: each side of a
+    /// split tab, joined as `a | b`.
+    pub(super) fn full_title(&self) -> SharedString {
+        self.titles
+            .iter()
+            .map(SharedString::as_ref)
+            .collect::<Vec<_>>()
+            .join(" | ")
+            .into()
+    }
+
+    /// What hovering the tab shows. A pinned tab is drawn narrow and may carry a name of its
+    /// own, so it starts with its full title, then the full paths where they say more; the
+    /// others show the paths alone.
+    pub(super) fn hover_text(&self) -> Option<String> {
+        if !self.pinned {
+            return self.tip.clone();
+        }
+        let title = self.full_title();
+        Some(match &self.tip {
+            Some(tip) if tip.as_str() != title.as_ref() => format!("{title}\n{tip}"),
+            _ => title.to_string(),
+        })
+    }
+
+    /// What a screen reader adds to the tab's name: that it is pinned, then the paths.
+    pub(super) fn description(&self) -> Option<String> {
+        if !self.pinned {
+            return self.tip.clone();
+        }
+        let pinned = rust_i18n::t!("sidebar.tab_pinned");
+        Some(match &self.tip {
+            Some(tip) => format!("{pinned}\n{tip}"),
+            None => pinned.into_owned(),
+        })
     }
 }
 
@@ -886,8 +926,9 @@ impl Workspace {
     }
 }
 
-/// Highlight for the current location (favorite tile, tab): a paper surface (the selection's
-/// wash when the frame is the paper already, #576). Background and border are drawn on this
+/// Highlight for the current location (favorite tile, tab): a paper surface, lifted a little in
+/// the dark theme so it stands out from the frame (#1150); the selection's wash when the frame
+/// is the paper already (#576). Background and border are drawn on this
 /// layer, text above it. The tab or folder changes at once; the highlight travels to it
 /// (`motion::Glide`, see [`here_look`]) and this layer is drawn once it is there.
 fn here_layer() -> AnyElement {
@@ -901,7 +942,7 @@ fn here_layer() -> AnyElement {
         // The outline goes inside: a shadow outside is cut off where a tile or a row touches the
         // edge of the scrolling sidebar (#220).
         .border_1()
-        .border_color(theme::line())
+        .border_color(theme::here_line())
         .into_any_element()
 }
 
@@ -909,7 +950,7 @@ fn here_layer() -> AnyElement {
 fn here_look() -> crate::motion::Look {
     crate::motion::Look {
         fill: theme::here_fill(),
-        line: Some(theme::line()),
+        line: Some(theme::here_line()),
         radius: theme::r_8(),
     }
 }
@@ -930,7 +971,7 @@ pub(crate) fn reload_places_everywhere(cx: &mut App) {
 pub(crate) fn reload_remote_everywhere(folder: &Path, cx: &mut App) {
     for window in cx.windows() {
         if let Some(workspace) = window.downcast::<Workspace>() {
-            let _ = workspace.update(cx, |ws, _, cx| ws.reload_remote(folder, cx));
+            let _ = workspace.update(cx, |ws, _, cx| ws.reload_remote(folder, None, cx));
         }
     }
 }
@@ -940,5 +981,44 @@ pub(crate) fn leave_drive_everywhere(drive: &Path, cx: &mut App) {
         if let Some(workspace) = window.downcast::<Workspace>() {
             let _ = workspace.update(cx, |ws, _, cx| ws.leave_drive(drive, cx));
         }
+    }
+}
+
+#[cfg(test)]
+mod tab_row_tests {
+    use super::*;
+
+    fn row(titles: &[&str], pinned: bool, tip: Option<&str>) -> TabRow {
+        TabRow {
+            id: 1,
+            titles: titles
+                .iter()
+                .map(|t| SharedString::from((*t).to_owned()))
+                .collect(),
+            page: None,
+            pinned,
+            active_pane: 0,
+            tip: tip.map(str::to_owned),
+            flash: None,
+            drop_folder: None,
+            view: gpui::WeakEntity::new_invalid(),
+        }
+    }
+
+    /// #873: a pinned tab's hover starts with its full title (both sides of a split tab); the
+    /// other tabs keep showing the paths alone.
+    #[test]
+    fn a_pinned_tab_hover_starts_with_its_full_title() {
+        let pinned = row(&["Work", "Docs"], true, Some("C:\\a\nC:\\b"));
+        assert_eq!(
+            pinned.hover_text().as_deref(),
+            Some("Work | Docs\nC:\\a\nC:\\b")
+        );
+        let plain = row(&["Work"], false, Some("C:\\a"));
+        assert_eq!(plain.hover_text().as_deref(), Some("C:\\a"));
+        let page = row(&["Home"], true, Some("Home"));
+        assert_eq!(page.hover_text().as_deref(), Some("Home"));
+        let no_tip = row(&["Work"], true, None);
+        assert_eq!(no_tip.hover_text().as_deref(), Some("Work"));
     }
 }

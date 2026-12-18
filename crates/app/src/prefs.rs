@@ -203,7 +203,8 @@ impl Col {
         theme::list_scaled(match self {
             Self::Name => theme::col_name_max(),
             // Full date-times are longer.
-            Self::Modified | Self::Created if full_dates() => px(180.),
+            // Scaled like every other column: at 150 % a fixed width was too narrow (#1304).
+            Self::Modified | Self::Created if full_dates() => theme::scaled_px(180.),
             Self::Modified | Self::Created => theme::col_modified(),
             Self::Type => theme::col_type(),
             Self::Size => theme::col_size(),
@@ -464,6 +465,22 @@ pub(crate) fn apply(settings: &Settings, cx: &mut App) {
 }
 
 /// Show full date-times for Modified (instead of short forms like "Today 07:49").
+/// The name of the short (`full` false) or full date format, with the time now written that way
+/// as the file list writes it on this PC (D#620: a fixed example didn't match the regional
+/// format).
+pub(crate) fn dates_label(full: bool) -> std::borrow::Cow<'static, str> {
+    use crate::shell::Shell as _;
+    let (shell, now) = (crate::platform::SystemShell, std::time::SystemTime::now());
+    if full {
+        rust_i18n::t!("settings.dates_full", example = shell.format_time(now))
+    } else {
+        rust_i18n::t!(
+            "settings.dates_short",
+            example = shell.format_time_short(now)
+        )
+    }
+}
+
 pub(crate) fn full_dates() -> bool {
     FULL_DATES.load(Ordering::Relaxed)
 }

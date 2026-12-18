@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use fylix_core::wide;
 use windows::Win32::Foundation::{FILETIME, HINSTANCE, SYSTEMTIME};
 use windows::Win32::Storage::FileSystem::{
-    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW,
 };
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree, CoUninitialize,
@@ -39,25 +39,26 @@ use windows::core::{GUID, Interface, PCWSTR};
 // the app reaches it through here.
 pub(crate) use fylix_platform::windows::{
     animations_enabled, background_work_ok, connection_metered, dos_device, double_click_time,
-    file_in_use, fixed_drive_roots, is_network_path, lower_io_priority, mouse_hover_time,
-    network_drive_roots, os_str_to_wide, os_string_from_wide, raw_command_line, read_reg_dword,
-    read_reg_string, reg_subkeys, run_elevated, set_dark_frame, shutting_down, supports_mica,
-    system_accent, system_display_locale, text_locale, ui_locale, user_locale_name,
+    file_in_use, fixed_drive_roots, is_network_path, listed_drives, lower_io_priority,
+    mouse_hover_time, network_drive_roots, os_str_to_wide, os_string_from_wide, raw_command_line,
+    read_reg_dword, read_reg_string, reg_subkeys, run_elevated, set_dark_frame, shutting_down,
+    supports_mica, system_accent, system_display_locale, text_locale, ui_locale, user_locale_name,
     webdav_transport, windows_front_to_back, windows_version,
 };
 pub(crate) use fylix_platform::windows::{
     app_id, cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe, fast_copy,
     fast_recycle, fileops, folder_visit, hotkey, http, icons, jumplist, long_path, menu,
     menu_parts, net, open_together, openinfolder, optical, packaged, pdf, picker, process,
-    program_drop, quick_access, recycle, redirection_guard, registry, shell_drop, takeover, text,
-    tray, viewsite, virtual_drop,
+    program_drop, quick_access, recycle, redirection_guard, registry, shell_drop, shell_notify,
+    takeover, text, to_explorer, tray, viewsite, virtual_drop,
 };
 #[cfg(test)]
 pub(crate) use fylix_platform::windows::{long_tempdir, set_file_times};
 
 use crate::shell::WindowRef;
 use crate::shell::{
-    ClipboardFiles, CloudPin, FileOp, KnownFolder, OpOutcome, Place, PlaceKind, Shell, ShellError,
+    ClipboardFiles, CloudPin, FileOp, KnownFolder, OpOutcome, Place, PlaceKind, RegionalPart,
+    Shell, ShellError,
 };
 
 const DRIVE_REMOVABLE: u32 = 2;
@@ -269,6 +270,7 @@ fn only_process_flags(args: &str) -> bool {
             words.next_if(|pid| pid.parse::<u32>().is_ok());
         } else if word != "--background"
             && word != crate::platform::sys::RELAUNCHED_ARG
+            && word != crate::platform::sys::FROM_SETUP_ARG
             && !crate::platform::takeover::is_server_start_arg(word)
         {
             return false;
@@ -455,6 +457,97 @@ pub(crate) fn clipboard_thread() -> virtual_drop::ComThread {
     virtual_drop::ComThread::ole()
 }
 
+/// Asks the program that put files on the clipboard for them, until the result drops
+/// ([`virtual_drop::ask_for_files`]). On a [`clipboard_thread`].
+pub(crate) fn ask_for_clipboard_files() -> Option<virtual_drop::AskedFiles> {
+    virtual_drop::ask_for_files()
+}
+
+/// Pastes the clipboard's data object itself into `dest` through the copy engine (#678, see
+/// [`fileops::perform_clipboard_paste`]). On a [`clipboard_thread`].
+pub(crate) fn paste_clipboard_object(
+    dest: &std::path::Path,
+    owner: Option<WindowRef>,
+    progress: &std::sync::Arc<crate::shell::OpProgress>,
+) -> (Result<OpOutcome, ShellError>, Option<crate::shell::Undo>) {
+    let (result, undo) = fileops::perform_clipboard_paste(dest, owner, progress);
+    (result.map_err(ShellError::from), undo)
+}
+
+/// Has a virtual machine's tools bring over the files the clipboard lists (`listed`, not there
+/// yet) for a paste into `dest` (#678): only the shell's own copy makes VMware's do it, so the
+/// clipboard goes to `dest`'s drop target in the menu host
+/// ([`crate::shell_host::bring_over_clipboard`]), which gives that copy up once they are there.
+/// Meanwhile what has come so far is shown as bytes (no total is known before), and a cancel
+/// stops waiting at once: the tools finish in their own folder, and nothing reaches `dest`.
+/// Background thread.
+pub(crate) fn bring_over_files(
+    listed: &[PathBuf],
+    dest: &Path,
+    progress: &Arc<crate::shell::OpProgress>,
+) -> Result<crate::shell::BroughtOver, ShellError> {
+    use crate::shell::BroughtOver;
+    use std::sync::atomic::Ordering;
+    let staging = vmware_staging(
+        listed,
+        &std::env::temp_dir(),
+        &std::env::var("USERNAME").unwrap_or_default(),
+    );
+    let before = staging.as_deref().map_or(0, bytes_under);
+    let (tx, rx) = flume::bounded(1);
+    let folder = dest.to_path_buf();
+    std::thread::Builder::new()
+        .name("bring-over".into())
+        .spawn(move || {
+            let _ = tx.send(crate::shell_host::bring_over_clipboard(&folder));
+        })?;
+    loop {
+        match rx.recv_timeout(std::time::Duration::from_millis(250)) {
+            Ok(brought) => {
+                return brought.map(|paths| paths.map_or(BroughtOver::Copied, BroughtOver::Here));
+            }
+            Err(flume::RecvTimeoutError::Disconnected) => return Err(ShellError::HostGone),
+            Err(flume::RecvTimeoutError::Timeout) => {}
+        }
+        if progress.cancel.load(Ordering::Relaxed) {
+            log::info!("paste: cancelled while a virtual machine's tools bring the files over");
+            return Ok(BroughtOver::Cancelled);
+        }
+        if let Some(dir) = &staging {
+            let so_far = bytes_under(dir).saturating_sub(before);
+            progress.bytes.store(so_far, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The folder VMware's tools bring files over into, to count what has come (#678). They list
+/// `<that folder>\<a batch of their own>\<name>` inside a virtual machine; on the host they list
+/// only the names, and the folder is `%TEMP%\vmware-<user>\VMwareDnD` (`temp`, `user`), as inside.
+/// What comes goes into a new batch either way. `None` when there is nothing to go by.
+fn vmware_staging(listed: &[PathBuf], temp: &Path, user: &str) -> Option<PathBuf> {
+    let first = listed.first()?;
+    if first.is_absolute() {
+        return first.parent()?.parent().map(Path::to_path_buf);
+    }
+    (!user.is_empty()).then(|| temp.join(format!("vmware-{user}")).join("VMwareDnD"))
+}
+
+/// The size of all files in `dir` and its subfolders; what can't be read counts as nothing. Asked
+/// of each file itself: the size its folder lists for it stays put while it is being written
+/// (until it is closed), which is all the while a virtual machine's tools bring it over.
+fn bytes_under(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).map_or(0, |entries| {
+        entries
+            .flatten()
+            .map(|entry| match entry.file_type() {
+                Ok(kind) if kind.is_dir() => bytes_under(&entry.path()),
+                Ok(_) => std::fs::metadata(entry.path()).map_or(0, |m| m.len()),
+                Err(_) => 0,
+            })
+            .sum()
+    })
+}
+
 /// The one-shot helper commands of fylix.exe that only Windows has, run before anything else:
 /// `--pick-file`, a Browse button's file dialog in its own process (`picker.rs`), and
 /// `--com-check`, whether the shell reaches Fylix's folder-open COM class (`folder_com.rs`), and
@@ -542,8 +635,36 @@ fn log_hidden_drives(mask: u32) {
     );
 }
 
+/// What a removable drive says when asked for its free space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Media {
+    /// Free and total bytes.
+    Space(u64, u64),
+    /// A BitLocker drive that is locked: there is a disk, which gives nothing until unlocked.
+    Locked,
+    /// An empty slot, or a disk with nothing to read.
+    None,
+}
+
+/// What a failed space query says about the drive.
+fn media_of(space: windows::core::Result<Option<(u64, u64)>>) -> Media {
+    match space {
+        Ok(Some((free, total))) => Media::Space(free, total),
+        Err(e) if e.code() == windows::Win32::Foundation::FVE_E_LOCKED_VOLUME => Media::Locked,
+        Ok(None) | Err(_) => Media::None,
+    }
+}
+
 /// Free and total bytes on removable media, if any is inserted, without the "insert a disk" prompt.
 fn media_space(root: &[u16]) -> Option<(u64, u64)> {
+    match media(root) {
+        Media::Space(free, total) => Some((free, total)),
+        Media::Locked | Media::None => None,
+    }
+}
+
+/// What the drive at `root` holds, without the "insert a disk" prompt.
+fn media(root: &[u16]) -> Media {
     use windows::Win32::System::Diagnostics::Debug::{
         SEM_FAILCRITICALERRORS, SetThreadErrorMode, THREAD_ERROR_MODE,
     };
@@ -551,14 +672,14 @@ fn media_space(root: &[u16]) -> Option<(u64, u64)> {
     // SAFETY: changes only this thread's error mode and restores it; previous is an out param.
     let changed =
         unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, Some(&raw mut previous)) }.is_ok();
-    let space = disk_space(root);
+    let media = media_of(query_space(root));
     if changed {
         // Ignored: putting back the mode just read can't reasonably fail, and there is nothing
         // else to restore if it did.
         // SAFETY: restores the previous mode.
         let _ = unsafe { SetThreadErrorMode(previous, None) };
     }
-    space
+    media
 }
 
 /// How long the drive list waits for an optical drive to say whether it holds a disc. A drive
@@ -609,6 +730,11 @@ pub(crate) fn profile_label(path: &Path) -> String {
 /// (free, total) bytes for a drive root. Meant for fixed drives; network and removable drives
 /// can block.
 fn disk_space(root: &[u16]) -> Option<(u64, u64)> {
+    query_space(root).ok().flatten()
+}
+
+/// As [`disk_space`], with the reason a drive gave nothing.
+fn query_space(root: &[u16]) -> windows::core::Result<Option<(u64, u64)>> {
     let (mut free, mut total) = (0u64, 0u64);
     // SAFETY: root is a NUL-terminated "X:\" wide string; both out pointers are valid.
     unsafe {
@@ -618,16 +744,39 @@ fn disk_space(root: &[u16]) -> Option<(u64, u64)> {
             Some(&raw mut total),
             None,
         )
-        .ok()?;
-    }
-    (total > 0).then_some((free, total))
+    }?;
+    Ok((total > 0).then_some((free, total)))
+}
+
+/// Bytes this user may still write on the drive holding the existing folder `dir` (quotas
+/// included). Can block on a network drive: not for the UI thread.
+pub(crate) fn free_space(dir: &Path) -> Option<u64> {
+    let dir = fylix_core::wide(dir.as_os_str());
+    let mut free = 0u64;
+    // SAFETY: dir is NUL-terminated; the out pointer is valid.
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(dir.as_ptr()), Some(&raw mut free), None, None) }.ok()?;
+    Some(free)
 }
 
 /// The ProgID of the program `path` opens with by default, for its extension and the user's
 /// choice. `None` without an extension or an association. Reads the registry; not for the UI
 /// thread.
 fn handler_progid(path: &Path) -> Option<String> {
-    use windows::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR_PROGID, AssocQueryStringW};
+    use windows::Win32::UI::Shell::ASSOCSTR_PROGID;
+    handler_string(path, ASSOCSTR_PROGID)
+}
+
+/// The program file `path` opens with by default, for its extension and the user's choice.
+/// `None` as for [`handler_progid`], and for a handler that is no program file (a packaged app, a
+/// COM handler). Reads the registry; not for the UI thread.
+fn handler_exe(path: &Path) -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::ASSOCSTR_EXECUTABLE;
+    handler_string(path, ASSOCSTR_EXECUTABLE).map(PathBuf::from)
+}
+
+/// What Windows' association for `path`'s extension says about its default program (`what`).
+fn handler_string(path: &Path, what: windows::Win32::UI::Shell::ASSOCSTR) -> Option<String> {
+    use windows::Win32::UI::Shell::{ASSOCF_NONE, AssocQueryStringW};
     use windows::core::PWSTR;
     debug_assert!(!fylix_core::fs::is_ui_thread());
     let ext = path.extension()?;
@@ -635,13 +784,14 @@ fn handler_progid(path: &Path) -> Option<String> {
         ".{}",
         ext.to_string_lossy()
     )));
-    let mut buffer = [0u16; 260];
-    let mut len = 260u32;
+    // A program's full path may be long.
+    let mut buffer = [0u16; 1024];
+    let mut len = 1024u32;
     // SAFETY: `assoc` is NUL-terminated; the buffer holds `len` characters.
     let asked = unsafe {
         AssocQueryStringW(
             ASSOCF_NONE,
-            ASSOCSTR_PROGID,
+            what,
             PCWSTR(assoc.as_ptr()),
             PCWSTR::null(),
             Some(PWSTR(buffer.as_mut_ptr())),
@@ -652,8 +802,8 @@ fn handler_progid(path: &Path) -> Option<String> {
         return None;
     }
     let end = (len as usize).saturating_sub(1).min(buffer.len());
-    let progid = String::from_utf16_lossy(&buffer[..end]);
-    (!progid.is_empty()).then_some(progid)
+    let text = String::from_utf16_lossy(&buffer[..end]);
+    (!text.is_empty()).then_some(text)
 }
 
 impl Shell for WinShell {
@@ -661,6 +811,10 @@ impl Shell for WinShell {
         quick_access::read_pins()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the sidebar's places listed top to bottom"
+    )]
     fn load_places(&self) -> Vec<Place> {
         debug_assert!(
             !fylix_core::fs::is_ui_thread(),
@@ -708,8 +862,7 @@ impl Shell for WinShell {
             kind: PlaceKind::Cloud,
         }));
 
-        // SAFETY: no arguments; reads the current drive letter bitmask.
-        let mask = unsafe { GetLogicalDrives() };
+        let mask = listed_drives();
         // Removable drives left out for having no disk, logged when that set changes.
         let mut hidden = 0u32;
         for i in 0..26u8 {
@@ -727,13 +880,19 @@ impl Shell for WinShell {
                 && looks_like_floppy(letter, dos_device(letter).as_deref());
             // Skip empty removable slots (card readers, USB): opening them only gives "device not
             // ready", and Explorer hides them too. Empty slots answer without a disk prompt.
-            let removable_space = (drive_type == DRIVE_REMOVABLE && !floppy)
-                .then(|| media_space(&root_w))
-                .flatten();
-            if drive_type == DRIVE_REMOVABLE && !floppy && removable_space.is_none() {
-                hidden |= 1 << i;
-                continue;
-            }
+            // A locked BitLocker stick is no empty slot: Explorer lists it, to unlock it (#1450).
+            let removable_space = if drive_type == DRIVE_REMOVABLE && !floppy {
+                match media(&root_w) {
+                    Media::Space(free, total) => Some((free, total)),
+                    Media::Locked => None,
+                    Media::None => {
+                        hidden |= 1 << i;
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
             // Labels for fixed drives, and for removable ones that just answered with their media
             // (an empty slot was left out above, so reading it asks for nothing, #315); network
             // or optical drives can block or ask for media.
@@ -809,6 +968,10 @@ impl Shell for WinShell {
                 wanted
             })
             .and_then(|sort| crate::platform::windows::viewsite::site(path, &sort));
+        let class = item
+            .is_none()
+            .then(|| previous_version_class(path))
+            .flatten();
         let mut info = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             // NOASYNC: return only when done, since this thread exits right after.
@@ -824,7 +987,15 @@ impl Shell for WinShell {
                     SEE_MASK_INVOKEIDLIST
                 } else {
                     0
+                }
+                | if class.is_some() {
+                    windows::Win32::UI::Shell::SEE_MASK_CLASSNAME
+                } else {
+                    0
                 },
+            lpClass: class
+                .as_ref()
+                .map_or(PCWSTR::null(), |c| PCWSTR(c.as_ptr())),
             lpFile: if item.is_some() {
                 PCWSTR::null()
             } else {
@@ -856,6 +1027,9 @@ impl Shell for WinShell {
             // the call.
             unsafe { SHAddToRecentDocs(kind as u32, Some(what)) };
         }
+        if class.is_some() {
+            log::info!("opened {} by its type", path.display());
+        }
         // Freed before COM goes.
         drop(item);
         if com.is_ok() {
@@ -871,6 +1045,19 @@ impl Shell for WinShell {
                 ShellError::Os(e.into())
             }
         })
+    }
+
+    fn opens_with_fylix(&self, path: &Path) -> bool {
+        // "Open with › Fylix" (or "Always") makes the type's program `Applications\fylix.exe`'s
+        // command; a type Windows opens with anything else names another program, or none. By
+        // name: another copy of Fylix (an older install, a portable one) hands the file to this
+        // one all the same.
+        let Some(program) = handler_exe(path) else {
+            return false;
+        };
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+        let ours = std::env::current_exe().ok();
+        name(&program).is_some_and(|program| ours.as_deref().and_then(name) == Some(program))
     }
 
     fn open_many(
@@ -946,21 +1133,30 @@ impl Shell for WinShell {
     }
 
     fn format_time(&self, time: SystemTime) -> String {
-        format_local_time(time).unwrap_or_default()
+        format_local_time(time, false).unwrap_or_default()
+    }
+
+    fn format_time_long(&self, time: SystemTime) -> String {
+        format_local_time(time, true).unwrap_or_default()
     }
 
     fn format_time_short(&self, time: SystemTime) -> String {
         let (Some(then), Some(now)) = (local_time(time), local_time(SystemTime::now())) else {
             return String::new();
         };
-        let clock = format!("{:02}:{:02}", then.wHour, then.wMinute);
-        let (m, d) = (then.wMonth.to_string(), then.wDay.to_string());
-        match day_number(&now) - day_number(&then) {
-            0 => t!("time.today", time = clock).into_owned(),
-            1 => t!("time.yesterday", time = clock).into_owned(),
-            _ if then.wYear == now.wYear => t!("time.this_year", month = m, day = d).into_owned(),
-            _ => t!("time.date", year = then.wYear, month = m, day = d).into_owned(),
-        }
+        let wall = |t: &SYSTEMTIME| crate::shell::WallClock {
+            year: i64::from(t.wYear),
+            month: u32::from(t.wMonth),
+            day: u32::from(t.wDay),
+            hour: u32::from(t.wHour),
+            minute: u32::from(t.wMinute),
+        };
+        // In the user's regional format (#467).
+        crate::shell::short_time_text(wall(&then), wall(&now), |part| match part {
+            RegionalPart::Time => regional_time(&then),
+            RegionalPart::Date => regional_date(&then, false),
+            RegionalPart::MonthDay => regional_month_day(&then),
+        })
     }
 
     fn file_op(&self, op: &FileOp, owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
@@ -1072,6 +1268,10 @@ impl Shell for WinShell {
             .map_err(ShellError::from)
     }
 
+    fn escape_pressed(&self) -> bool {
+        fileops::escape_pressed()
+    }
+
     fn covered_at_cursor(&self, owner: Option<WindowRef>) -> bool {
         owner.is_some_and(|h| {
             fileops::other_window_at_cursor(windows::Win32::Foundation::HWND(h.raw() as *mut _))
@@ -1139,8 +1339,11 @@ impl Shell for WinShell {
         let back = items
             .iter()
             .map(|item| {
-                // The original folder may be gone; recreate it, as Explorer's restore does.
-                let _ = std::fs::create_dir_all(&item.from);
+                // The original folder may be gone; recreate it, as Explorer's restore does, and
+                // tell Explorer windows about it.
+                if let Err(error) = shell_notify::make_folders(&item.from) {
+                    log::debug!("restore: {} can't be made: {error}", item.from.display());
+                }
                 crate::shell::PutBack {
                     now: item.now.clone(),
                     parent: item.from.clone(),
@@ -1296,6 +1499,16 @@ impl Shell for WinShell {
     ) -> Result<(), ShellError> {
         debug_assert!(!fylix_core::fs::is_ui_thread());
         crate::shell_host::invoke(session, id, client_point, owner)
+    }
+
+    fn share(
+        &self,
+        files: Vec<PathBuf>,
+        title: &str,
+        owner: Option<WindowRef>,
+    ) -> Result<(), ShellError> {
+        let owner = owner.ok_or(ShellError::Unsupported)?;
+        fylix_platform::windows::share::share(files, title, owner).map_err(ShellError::from)
     }
 
     fn release_shell_menu(&self, session: u64) {
@@ -1539,6 +1752,23 @@ impl Shell for WinShell {
         Ok(result?)
     }
 
+    fn set_default_app(&self, path: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
+        debug_assert!(
+            !fylix_core::fs::is_ui_thread(),
+            "set_default_app must not run on the UI thread"
+        );
+        let owner = owner.map(|h| windows::Win32::Foundation::HWND(h.raw() as *mut _));
+        // SAFETY: initializes STA on this dedicated background thread, as `choose_app` does.
+        let com =
+            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+        let result = set_default_app_dialog(path, owner);
+        if com.is_ok() {
+            // SAFETY: pairs with the successful CoInitializeEx above.
+            unsafe { CoUninitialize() };
+        }
+        Ok(result?)
+    }
+
     fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
         use std::os::windows::process::CommandExt;
         // Console programs get their own window (debug builds of Fylix have a console).
@@ -1553,16 +1783,28 @@ impl Shell for WinShell {
             .arg("-d")
             .arg(&escaped)
             .spawn();
-        if wt.is_ok() {
+        let Err(err) = wt else {
+            return Ok(());
+        };
+        // The alias can be off in Settings with the app still there (#1094).
+        let args = terminal_folder(dir);
+        if TERMINAL_APPS
+            .iter()
+            .any(|app| packaged::activate(app, &args).is_ok())
+        {
+            log::info!("wt.exe didn't start ({err}); opened Windows Terminal by its app ID");
             return Ok(());
         }
-        std::process::Command::new("powershell.exe")
-            .arg("-NoExit")
-            .current_dir(dir)
-            .creation_flags(CREATE_NEW_CONSOLE)
-            .spawn()
-            .map(|_| ())
-            .map_err(ShellError::from)
+        let console = |program: &str| {
+            std::process::Command::new(program)
+                .arg("-NoExit")
+                .current_dir(dir)
+                .creation_flags(CREATE_NEW_CONSOLE)
+                .spawn()
+        };
+        log::info!("no Windows Terminal ({err}): opening PowerShell");
+        console("pwsh.exe").or_else(|_| console("powershell.exe"))?;
+        Ok(())
     }
 
     fn run_in(&self, command_line: &str, dir: &Path) -> Result<(), ShellError> {
@@ -1684,6 +1926,19 @@ impl Shell for WinShell {
         std::fs::metadata(zone_stream(path)).is_ok()
     }
 
+    fn run_path_verb(&self, path: &Path, verb: &str) -> Result<(), ShellError> {
+        debug_assert!(
+            !fylix_core::fs::is_ui_thread(),
+            "run_path_verb must not run on the UI thread"
+        );
+        // Run in the menu host, which the item's own shell code is kept in.
+        match crate::shell_host::run_drive_verb(path, verb) {
+            None => Err(ShellError::HostGone),
+            Some(Err(reason)) => Err(ShellError::Host(reason)),
+            Some(Ok(())) => Ok(()),
+        }
+    }
+
     fn unblock(&self, path: &Path) -> Result<(), ShellError> {
         debug_assert!(!fylix_core::fs::is_ui_thread());
         Ok(std::fs::remove_file(zone_stream(path))?)
@@ -1774,6 +2029,9 @@ impl Shell for WinShell {
         );
         let _com = crate::platform::windows::fileops::Com::init()?;
         let mut made = Vec::new();
+        // The shortcuts made, told to Explorer windows and the desktop when this returns, also
+        // after a failure part way.
+        let mut told = shell_notify::Pending::default();
         for source in sources {
             let path = crate::shell::shortcut_path(source, dest, Path::exists);
             let target = wide(source.as_os_str());
@@ -1793,6 +2051,10 @@ impl Shell for WinShell {
             let file: IPersistFile = link.cast()?;
             // SAFETY: a plain call on a valid object; link_path is NUL-terminated and outlives it.
             unsafe { file.Save(PCWSTR(link_path.as_ptr()), true) }?;
+            told.push(shell_notify::Change::Created {
+                path: path.clone(),
+                is_dir: false,
+            });
             made.push(path);
         }
         Ok(made)
@@ -1837,8 +2099,9 @@ impl Shell for WinShell {
             CloudPin::Free => CF_PIN_STATE_UNPINNED,
             CloudPin::Default => CF_PIN_STATE_UNSPECIFIED,
         };
-        let mut failed = Vec::new();
-        for path in paths {
+        let set = |path: &Path| {
+            // Verbatim: paths of 260 characters and more aren't found otherwise (#1010).
+            let path = fylix_core::path::verbatim(path);
             let name = wide(path.as_os_str());
             // Attribute rights only, so opening doesn't read content and won't trigger a download.
             // Directories need BACKUP_SEMANTICS.
@@ -1854,7 +2117,7 @@ impl Shell for WinShell {
                     None,
                 )
             };
-            let result = handle.and_then(|handle| {
+            handle.and_then(|handle| {
                 // SAFETY: CreateFileW just opened this handle for us; Owned closes it once, when
                 // this closure returns.
                 let handle = unsafe { Owned::new(handle) };
@@ -1865,7 +2128,20 @@ impl Shell for WinShell {
                 };
                 // SAFETY: handle was just opened and is valid; synchronous call (no OVERLAPPED).
                 unsafe { CfSetPinState(*handle, state, flags, None) }
-            });
+            })
+        };
+        let denied = windows::Win32::Foundation::ERROR_ACCESS_DENIED.to_hresult();
+        // A sync program busy with the folder may refuse for a moment (#1035): the files it
+        // refuses are tried again, with at most this many waits for all of them.
+        let mut waits = 4;
+        let mut failed = Vec::new();
+        for path in paths {
+            let mut result = set(path);
+            while waits > 0 && result.as_ref().is_err_and(|e| e.code() == denied) {
+                waits -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                result = set(path);
+            }
             if let Err(e) = result {
                 let name = path.file_name().map_or_else(
                     || path.display().to_string(),
@@ -1916,7 +2192,7 @@ impl Shell for WinShell {
         update_pinned_shortcuts()
     }
 
-    fn net_connect(&self, request: &crate::shell::NetConnect) -> Result<(), ShellError> {
+    fn net_connect(&self, request: &crate::shell::NetConnect) -> Result<Option<u32>, ShellError> {
         debug_assert!(!fylix_core::fs::is_ui_thread());
         Ok(crate::platform::windows::net::connect(request)?)
     }
@@ -1973,12 +2249,12 @@ impl Shell for WinShell {
         crate::platform::windows::cloud::verify(dir, plain)
     }
 
-    fn cloud_pending_items(
+    fn cloud_item_states(
         &self,
         dir: &Path,
         items: &[(std::sync::Arc<str>, bool)],
-    ) -> Vec<std::sync::Arc<str>> {
-        crate::platform::windows::cloud::pending_items(dir, items)
+    ) -> Vec<(std::sync::Arc<str>, fylix_core::entry::CloudSync)> {
+        crate::platform::windows::cloud::item_states(dir, items)
     }
 
     fn folder_visit(&self, slot: u64, visit: Option<crate::shell::FolderVisit>) {
@@ -2053,17 +2329,101 @@ fn utc_offset(now: SystemTime) -> Option<i64> {
     Some(minutes * 60)
 }
 
-fn format_local_time(time: SystemTime) -> Option<String> {
+/// Date and time in the user's regional format (#467, #897, #1073): Windows' short date (the long
+/// one when `long`) and its short time pattern, which carries the seconds if the user added them
+/// to it. Falls back to `2023-11-14 22:13` if the system can't format it.
+fn format_local_time(time: SystemTime, long: bool) -> Option<String> {
     let local = local_time(time)?;
-    Some(format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}",
-        local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute
-    ))
+    let date = regional_date(&local, long);
+    let clock = regional_time(&local);
+    Some(match (date, clock) {
+        (Some(date), Some(clock)) => format!("{date} {clock}"),
+        _ => iso_time(&local),
+    })
 }
 
-/// Day number of a local date (proleptic Gregorian, since 1970-01-01; only used for differences).
-fn day_number(t: &SYSTEMTIME) -> i64 {
-    fylix_core::time::days_from_civil(i64::from(t.wYear), i64::from(t.wMonth), i64::from(t.wDay))
+/// The fixed form used when the regional format can't be read.
+fn iso_time(local: &SYSTEMTIME) -> String {
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute
+    )
+}
+
+/// `local`'s date as Windows writes it for the user's region: the short date, or the long one.
+fn regional_date(local: &SYSTEMTIME, long: bool) -> Option<String> {
+    use windows::Win32::Globalization::{DATE_LONGDATE, DATE_SHORTDATE, GetDateFormatEx};
+    let mut buf = [0u16; 128];
+    let flags = if long { DATE_LONGDATE } else { DATE_SHORTDATE };
+    // SAFETY: a null locale name is the user's locale; `local` and `buf` outlive the call, and no
+    // format or calendar string is given. Pure formatting from cached locale data.
+    let n = unsafe {
+        GetDateFormatEx(
+            PCWSTR::null(),
+            flags,
+            Some(std::ptr::from_ref(local)),
+            PCWSTR::null(),
+            Some(&mut buf),
+            PCWSTR::null(),
+        )
+    };
+    let n = usize::try_from(n).ok().filter(|&n| n > 1)?;
+    Some(String::from_utf16_lossy(&buf[..n - 1]))
+}
+
+/// `local`'s month and day as the user's short date has them, without its year (#1494).
+fn regional_month_day(local: &SYSTEMTIME) -> Option<String> {
+    use windows::Win32::Globalization::{
+        ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetLocaleInfoEx, LOCALE_SSHORTDATE,
+    };
+    let mut short = [0u16; 80];
+    // SAFETY: a null locale name is the user's locale; `short` is a valid out buffer.
+    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SSHORTDATE, Some(&mut short)) };
+    let n = usize::try_from(n).ok().filter(|&n| n > 1)?;
+    let short = String::from_utf16_lossy(&short[..n - 1]);
+    let pattern = wide(crate::shell::month_day_pattern(&short)?);
+    let mut buf = [0u16; 128];
+    // SAFETY: as above; `pattern` is NUL-terminated, and it, `local` and `buf` outlive the call.
+    let n = unsafe {
+        GetDateFormatEx(
+            PCWSTR::null(),
+            ENUM_DATE_FORMATS_FLAGS(0),
+            Some(std::ptr::from_ref(local)),
+            PCWSTR(pattern.as_ptr()),
+            Some(&mut buf),
+            PCWSTR::null(),
+        )
+    };
+    let n = usize::try_from(n).ok().filter(|&n| n > 1)?;
+    Some(String::from_utf16_lossy(&buf[..n - 1]))
+}
+
+/// `local`'s time of day in the user's short time pattern (with seconds when that pattern has
+/// them, as set in Windows' regional settings).
+fn regional_time(local: &SYSTEMTIME) -> Option<String> {
+    use windows::Win32::Globalization::{
+        GetLocaleInfoEx, GetTimeFormatEx, LOCALE_SSHORTTIME, TIME_FORMAT_FLAGS,
+    };
+    let mut pattern = [0u16; 80];
+    // SAFETY: a null locale name is the user's locale; `pattern` is a valid out buffer.
+    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SSHORTTIME, Some(&mut pattern)) };
+    // The pattern comes back NUL-terminated, as GetTimeFormatEx wants it.
+    if n <= 1 {
+        return None;
+    }
+    let mut buf = [0u16; 64];
+    // SAFETY: as above; `pattern` is NUL-terminated and `local` and `buf` outlive the call.
+    let n = unsafe {
+        GetTimeFormatEx(
+            PCWSTR::null(),
+            TIME_FORMAT_FLAGS(0),
+            Some(std::ptr::from_ref(local)),
+            PCWSTR(pattern.as_ptr()),
+            Some(&mut buf),
+        )
+    };
+    let n = usize::try_from(n).ok().filter(|&n| n > 1)?;
+    Some(String::from_utf16_lossy(&buf[..n - 1]))
 }
 
 fn local_time(time: SystemTime) -> Option<SYSTEMTIME> {
@@ -2093,12 +2453,18 @@ pub(crate) fn restore_window(window: WindowRef) {
     let _ = unsafe { ShowWindowAsync(HWND(hwnd as *mut _), SW_RESTORE) };
 }
 
-/// Starts `explorer.exe` with `target` (a path or `shell:::{CLSID}`) for something Fylix can't show.
-/// Launching explorer.exe directly never goes through the folder verb, so nothing loops. Runs
-/// before any other initialization (the folder handler path of `fylix.exe`).
+/// Opens `target` (a path or `shell:::{CLSID}`), something Fylix can't show, in File Explorer. A
+/// place of the shell's is opened past Fylix's folder verb ([`to_explorer`]); a path, or a place
+/// the shell can't read by its name, is given to `explorer.exe`. Should a target still come
+/// straight back to Fylix (#913), the callers stop handing it over after a few rounds
+/// (`open_request::hand_back`). Runs before any other initialization (the folder handler path of
+/// `fylix.exe`).
 pub(crate) fn open_in_explorer(target: &str) -> bool {
     use windows::Win32::UI::Shell::SEE_MASK_FLAG_NO_UI;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    if target.starts_with("shell:::") && to_explorer::open_named(target) {
+        return true;
+    }
     let file = wide("explorer.exe");
     let params = wide(format!("\"{target}\""));
     // Ignored: ShellExecuteEx is tried either way, and its result is what is returned.
@@ -2366,6 +2732,18 @@ mod tests {
         assert_eq!(space_read(0), SpaceRead::Skip);
     }
 
+    /// A locked BitLocker stick is told from an empty card reader slot, which isn't listed (#1450).
+    #[test]
+    fn a_locked_stick_is_no_empty_slot() {
+        use windows::Win32::Foundation::{ERROR_NOT_READY, WIN32_ERROR};
+        let failed = |code: u32| media_of(Err(WIN32_ERROR(code).to_hresult().into()));
+        // What GetDiskFreeSpaceExW leaves as the last error for a locked drive.
+        assert_eq!(failed(0x8031_0000), Media::Locked);
+        assert_eq!(failed(ERROR_NOT_READY.0), Media::None);
+        assert_eq!(media_of(Ok(None)), Media::None);
+        assert_eq!(media_of(Ok(Some((1, 2)))), Media::Space(1, 2));
+    }
+
     #[test]
     fn a_missing_optical_drive_does_not_hold_the_list_up() {
         // A drive that doesn't exist answers "not ready" or "not found" at once.
@@ -2440,7 +2818,24 @@ mod tests {
     fn formats_time() {
         let t = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         let s = WinShell.format_time(t);
-        assert!(s.starts_with("2023-11-1"), "{s}");
+        // The regional format varies (order, separators, 12 or 24 hours), but it always has the
+        // year and a time of day.
+        assert!(s.contains("2023") || s.contains("23"), "{s}");
+        assert!(s.contains(' '), "{s}");
+        assert!(!WinShell.format_time_long(t).is_empty());
+    }
+
+    #[test]
+    fn iso_time_is_the_fixed_fallback() {
+        let local = SYSTEMTIME {
+            wYear: 2023,
+            wMonth: 11,
+            wDay: 4,
+            wHour: 9,
+            wMinute: 5,
+            ..Default::default()
+        };
+        assert_eq!(iso_time(&local), "2023-11-04 09:05");
     }
 
     #[test]
@@ -2449,6 +2844,19 @@ mod tests {
         assert!(!s.contains('%'), "{s}");
         assert!(WinShell.expand_env("~").len() > 3);
     }
+}
+
+/// The file type (`.pdf`) to open a file of a share's previous version as
+/// (`\\nas\share\@GMT-...\plan.pdf`, #1125): Windows takes such a path for a folder and hands it
+/// to the folders' program (Fylix, when it opens folders), which can't list it, so its type's
+/// program is named instead. `None` for any other file.
+fn previous_version_class(path: &Path) -> Option<Vec<u16>> {
+    if !fylix_core::index::in_previous_version(path) {
+        return None;
+    }
+    let mut dotted = std::ffi::OsString::from(".");
+    dotted.push(path.extension()?);
+    Some(wide(&dotted))
 }
 
 /// Whether a file Fylix just opened goes into the Shell's recent documents: not folders and not
@@ -2545,6 +2953,32 @@ fn open_with_dialog(
     }
 }
 
+/// `SHOpenWithDialog` as File Explorer's Properties "Change..." calls it (#830): the "from now
+/// on" chooser, registering the pick as the default app of the file's extension. No `OAIF_EXEC`,
+/// so nothing is opened. Blocks until the dialog closes; Cancel is not an error.
+fn set_default_app_dialog(
+    path: &Path,
+    owner: Option<windows::Win32::Foundation::HWND>,
+) -> windows::core::Result<()> {
+    use windows::Win32::UI::Shell::{
+        OAIF_ALLOW_REGISTRATION, OAIF_FORCE_REGISTRATION, OAIF_REGISTER_EXT, OPENASINFO,
+        SHOpenWithDialog,
+    };
+    // Past `MAX_PATH`, by a form short enough (#645).
+    let file = wide(long_path::shell_form(path).as_os_str());
+    let info = OPENASINFO {
+        pcszFile: PCWSTR(file.as_ptr()),
+        pcszClass: PCWSTR::null(),
+        oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_FORCE_REGISTRATION,
+    };
+    // SAFETY: info and file are valid for the call; owner is Fylix's own window or none.
+    // The dialog is shown by OpenWith.exe, so no third-party extensions load into Fylix.
+    match unsafe { SHOpenWithDialog(owner, &raw const info) } {
+        Err(e) if e.code() == windows::Win32::Foundation::ERROR_CANCELLED.to_hresult() => Ok(()),
+        other => other,
+    }
+}
+
 /// Starts `program` in `dir` via ShellExecuteEx, which resolves PATH and app execution aliases.
 fn shell_execute(program: &str, args: &str, dir: &Path) -> Result<(), ShellError> {
     let file = wide(program);
@@ -2572,14 +3006,26 @@ fn through_terminal(program: &str, args: &str, dir: &Path) -> Option<String> {
     if !matches!(name, "powershell" | "pwsh" | "cmd") {
         return None;
     }
-    let escape = |s: &str| s.replace(';', "\\;");
-    let dir = escape(&dir.to_string_lossy());
-    let mut out = format!("-d \"{dir}\" {name}");
+    let mut out = format!("{} {name}", terminal_folder(dir));
     if !args.is_empty() {
         out.push(' ');
-        out.push_str(&escape(args));
+        out.push_str(&args.replace(';', "\\;"));
     }
     Some(out)
+}
+
+/// Windows Terminal and its Preview, by app ID.
+const TERMINAL_APPS: [&str; 2] = [
+    "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+    "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe!App",
+];
+
+/// Windows Terminal's argument to start in `dir` (`-d "dir"`). A trailing backslash (`C:\`) is
+/// doubled: alone it would escape the closing quote.
+fn terminal_folder(dir: &Path) -> String {
+    let dir = dir.to_string_lossy().replace(';', "\\;");
+    let end = if dir.ends_with('\\') { "\\" } else { "" };
+    format!("-d \"{dir}{end}\"")
 }
 
 /// Splits a command line into program and arguments. The program may be quoted to contain
@@ -2616,6 +3062,11 @@ mod command_tests {
         assert_eq!(
             through_terminal("pwsh", "-NoExit", dir).as_deref(),
             Some(r#"-d "C:\work\;dir" pwsh -NoExit"#)
+        );
+        assert_eq!(
+            through_terminal("cmd", "", std::path::Path::new(r"C:\")).as_deref(),
+            Some(r#"-d "C:\\" cmd"#),
+            "a drive's root keeps its closing quote"
         );
         assert_eq!(through_terminal("code", ".", dir), None);
         assert_eq!(through_terminal("bash", "", dir), None);
@@ -2718,8 +3169,7 @@ fn cloud_roots() -> Vec<crate::cloud_places::SyncRoot> {
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let read = || -> windows::core::Result<Vec<crate::cloud_places::SyncRoot>> {
         let roots = StorageProviderSyncRootManager::GetCurrentSyncRoots()?;
-        let mut out = Vec::new();
-        for ix in 0..roots.Size()? {
+        let one = |ix: u32| -> windows::core::Result<crate::cloud_places::SyncRoot> {
             let root = roots.GetAt(ix)?;
             let path = PathBuf::from(root.Path()?.cast::<IStorageItem>()?.Path()?.to_string());
             let name = root.DisplayNameResource()?.to_string();
@@ -2729,18 +3179,13 @@ fn cloud_roots() -> Vec<crate::cloud_places::SyncRoot> {
             let label = crate::cloud_places::root_label(&name, folder);
             let id = root.Id()?.to_string();
             let provider = id.split('!').next().unwrap_or_default().to_owned();
-            if !out
-                .iter()
-                .any(|r: &crate::cloud_places::SyncRoot| r.path == path)
-            {
-                out.push(crate::cloud_places::SyncRoot {
-                    provider,
-                    label,
-                    path,
-                });
-            }
-        }
-        Ok(out)
+            Ok(crate::cloud_places::SyncRoot {
+                provider,
+                label,
+                path,
+            })
+        };
+        Ok(crate::cloud_places::gather((0..roots.Size()?).map(one)))
     };
     let roots = read().unwrap_or_default();
     if com.is_ok() {
@@ -2889,6 +3334,8 @@ mod pin_flag_tests {
             "--relaunched --background",
             "--after-update 1234",
             "--after-update 0 --background",
+            "--from-setup",
+            "--relaunched --from-setup --background",
             "-Embedding",
         ] {
             assert!(only_process_flags(flags), "{flags}");
@@ -2927,6 +3374,28 @@ mod wsl_tests {
     }
 }
 
+/// The server (`\\nas`) a shortcut points to. It is no file system path, so the link only holds
+/// it as a shell item; anything else that is one (a printer, a web address) is `None` (#938).
+fn shortcut_server(link: &windows::Win32::UI::Shell::IShellLinkW) -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{SHGetNameFromIDList, SIGDN_DESKTOPABSOLUTEPARSING};
+    // SAFETY: a plain call on a valid link; the list it returns is freed below.
+    let item = unsafe { link.GetIDList() }.ok()?;
+    // SAFETY: item is the list above, or null, which is an error.
+    let name = unsafe { SHGetNameFromIDList(item, SIGDN_DESKTOPABSOLUTEPARSING) };
+    // SAFETY: GetIDList allocated the list for this caller; not used after this.
+    unsafe { CoTaskMemFree(Some(item.cast_const().cast())) };
+    let name = name.ok()?;
+    // SAFETY: a NUL-terminated string the call allocated.
+    let text = unsafe { name.to_string() }.ok();
+    // SAFETY: allocated for this caller; not used after this.
+    unsafe { CoTaskMemFree(Some(name.0.cast_const().cast())) };
+    let path = PathBuf::from(text?);
+    fylix_core::net::share_server(&path)
+        .is_some()
+        .then_some(path)
+}
+
 /// What the shortcut at `path` points to, and whether that is a folder. Reads the `.lnk` only.
 pub(crate) fn read_shortcut(path: &Path) -> Option<(PathBuf, bool)> {
     use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, WIN32_FIND_DATAW};
@@ -2950,13 +3419,59 @@ pub(crate) fn read_shortcut(path: &Path) -> Option<(PathBuf, bool)> {
     unsafe { link.GetPath(&mut buf, &raw mut data, 0) }.ok()?;
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     if len == 0 {
-        return None;
+        return shortcut_server(&link).map(|server| (server, true));
     }
     let target = PathBuf::from(String::from_utf16_lossy(&buf[..len]));
     Some((
         target,
         data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0,
     ))
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    /// A shortcut to a server holds no path, only a shell item (#938); one to This PC is no
+    /// server and stays unread.
+    #[test]
+    fn a_shortcut_to_a_server_is_read() {
+        use windows::Win32::System::Com::{
+            CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile,
+        };
+        use windows::Win32::UI::Shell::{IShellLinkW, SHParseDisplayName, ShellLink};
+        use windows::core::Interface as _;
+        let dir = tempfile::tempdir().unwrap();
+        let make = |name: &str, target: &str| {
+            let _com = crate::platform::windows::fileops::Com::init().unwrap();
+            let target = wide(target);
+            let mut item = std::ptr::null_mut();
+            // SAFETY: target is NUL-terminated; the list is freed below.
+            unsafe {
+                SHParseDisplayName(PCWSTR(target.as_ptr()), None, &raw mut item, 0, None).unwrap();
+            }
+            // SAFETY: COM is initialized on this thread; ShellLink is built in.
+            let link: IShellLinkW =
+                unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.unwrap();
+            // SAFETY: item is the list made above.
+            unsafe { link.SetIDList(item) }.unwrap();
+            // SAFETY: made for this caller; not used after this.
+            unsafe { CoTaskMemFree(Some(item.cast_const().cast())) };
+            let path = dir.path().join(name);
+            let file = wide(path.as_os_str());
+            let saved: IPersistFile = link.cast().unwrap();
+            // SAFETY: file is NUL-terminated and outlives the call.
+            unsafe { saved.Save(PCWSTR(file.as_ptr()), true) }.unwrap();
+            path
+        };
+        let server = read_shortcut(&make("server.lnk", r"\\localhost"));
+        assert_eq!(
+            server.map(|(path, dir)| (path.to_string_lossy().to_lowercase(), dir)),
+            Some((r"\\localhost".to_owned(), true))
+        );
+        let this_pc = make("pc.lnk", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
+        assert_eq!(read_shortcut(&this_pc), None);
+    }
 }
 
 /// Reads Windows Explorer's "Network locations" (`FOLDERID_NetHood`).
@@ -3127,5 +3642,46 @@ mod network_shortcut_tests {
                 space: None,
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod vmware_staging_tests {
+    use super::{bytes_under, vmware_staging};
+    use std::path::{Path, PathBuf};
+
+    /// #678: inside a virtual machine the listed path names VMware's folder (above the batch);
+    /// on the host only names are listed, and the folder is the one in the user's temp folder.
+    #[test]
+    fn vmwares_folder_is_found_from_the_listed_paths_or_the_temp_folder() {
+        let temp = Path::new(r"C:\Users\x\AppData\Local\Temp");
+        let inside = [PathBuf::from(
+            r"C:\Users\tester\AppData\Local\Temp\vmware-tester\VMwareDnD\2bb06846\big.bin",
+        )];
+        assert_eq!(
+            vmware_staging(&inside, temp, "x"),
+            Some(PathBuf::from(
+                r"C:\Users\tester\AppData\Local\Temp\vmware-tester\VMwareDnD"
+            ))
+        );
+        let host = [PathBuf::from("vm-folder"), PathBuf::from("vm-big.bin")];
+        assert_eq!(
+            vmware_staging(&host, temp, "felix"),
+            Some(temp.join("vmware-felix").join("VMwareDnD"))
+        );
+        assert_eq!(vmware_staging(&host, temp, ""), None, "no user to go by");
+        assert_eq!(vmware_staging(&[], temp, "felix"), None);
+    }
+
+    /// What has come is counted in every batch folder below, and a folder not there yet counts
+    /// as nothing.
+    #[test]
+    fn bytes_under_counts_files_in_subfolders() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("a").join("b")).unwrap();
+        std::fs::write(dir.path().join("a").join("one.bin"), [0u8; 300]).unwrap();
+        std::fs::write(dir.path().join("a").join("b").join("two.bin"), [0u8; 45]).unwrap();
+        assert_eq!(bytes_under(dir.path()), 345);
+        assert_eq!(bytes_under(&dir.path().join("not-yet")), 0);
     }
 }

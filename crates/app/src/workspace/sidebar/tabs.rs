@@ -130,7 +130,10 @@ impl Sidebar {
                     .flex_1()
                     .min_w_0()
                     .h(theme::h_ctl_sm())
-                    .px(theme::s_6())
+                    // The tab's own 4 px and this 4 make the 8 a single tab's icon starts at, so the
+                    // folder icons of the two line up (#1504).
+                    .pl(theme::s_4())
+                    .pr(theme::s_6())
                     .flex()
                     .items_center()
                     .gap(theme::s_6())
@@ -298,20 +301,17 @@ impl Sidebar {
                 }),
             );
         // Title on the drag preview; both sides for dual pane.
-        let drag_title: SharedString = titles
-            .iter()
-            .map(SharedString::as_ref)
-            .collect::<Vec<_>>()
-            .join(" | ")
-            .into();
+        let drag_title = tab.full_title();
         let workspace = self.workspace.clone();
         let row = row
             .a11y(gpui::Role::Tab, drag_title.clone())
             .aria_selected(active)
             // A tab's title is only the folder's name (cut off in a narrow tab): the full path is
-            // on hover, in the sidebar and on the strip alike.
-            .when_some(tab.tip.clone(), |d, tip| {
-                d.aria_description(tip.clone()).tooltip(crate::workspace::tooltip(tip))
+            // on hover, in the sidebar and on the strip alike. A pinned tab, drawn narrow, shows
+            // its full title there too (#873) and tells a screen reader that it is pinned.
+            .when_some(tab.description(), gpui::StatefulInteractiveElement::aria_description)
+            .when_some(tab.hover_text(), |d, tip| {
+                d.tooltip(crate::workspace::tooltip(tip))
             });
         let row = row.on_drag(
             DraggedTab {

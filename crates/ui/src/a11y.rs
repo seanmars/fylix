@@ -47,8 +47,8 @@ pub fn active() -> bool {
     ACTIVE.get()
 }
 
-/// Accessible name of a file list row: the name, then type, size and date when known, the way
-/// Explorer reads its Details view.
+/// Accessible name of a list row: the name, then each detail that isn't empty, the way Explorer
+/// reads its Details view.
 pub fn item_label<S: AsRef<str>>(name: &str, details: &[S]) -> String {
     let mut label = name.to_owned();
     for part in details
@@ -286,6 +286,13 @@ pub trait A11yExt: StatefulInteractiveElement + Sized {
     /// highlight wouldn't be heard otherwise.
     #[must_use]
     fn a11y_announce(self, text: impl FnOnce() -> Option<String>) -> Self {
+        self.a11y_announce_each(0, text)
+    }
+
+    /// [`Self::a11y_announce`], read out again for every new `turn` even when the text is the same
+    /// (a button pressed twice): each turn is a line of its own, and a new line is always read.
+    #[must_use]
+    fn a11y_announce_each(self, turn: usize, text: impl FnOnce() -> Option<String>) -> Self {
         if !active() {
             return self;
         }
@@ -296,7 +303,7 @@ pub trait A11yExt: StatefulInteractiveElement + Sized {
             let mut node = Node::new(Role::Status);
             node.set_label(text);
             node.set_live(Live::Polite);
-            let id = builder.synthetic_node_id("announce");
+            let id = builder.synthetic_node_id(("announce", turn));
             builder.push_child(id, node);
         })
     }

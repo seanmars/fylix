@@ -483,7 +483,7 @@ pub(crate) fn download_to(
     // Through the route first; a route that hands out something else (a mirror's error page
     // with status 200) gets one more try straight from GitHub.
     let mut direct = false;
-    let bytes = loop {
+    let (bytes, signature) = loop {
         {
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
@@ -512,7 +512,7 @@ pub(crate) fn download_to(
         };
         let bytes = std::fs::read(&part)?;
         match crate::update_sig::verify(&bytes, &signature, &release.exe_name, &release.version) {
-            Ok(()) => break bytes,
+            Ok(()) => break (bytes, signature),
             Err(err) => {
                 log::warn!("{}: {err}", release.exe_name);
                 let _ = std::fs::remove_file(&part);
@@ -539,18 +539,103 @@ pub(crate) fn download_to(
             return Err(UpdateError::BadHash);
         }
     }
+    // The signature stays with the file: it is checked again before the file goes in or runs
+    // ([`check_download`]), however long it waits here.
     let _ = std::fs::remove_file(&target);
+    std::fs::write(signature_path(&target), signature)?;
     std::fs::rename(&part, &target)?;
     Ok(target)
+}
+
+/// Where a download's signature is kept with it: `<file>.minisig`.
+pub(crate) fn signature_path(file: &Path) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".minisig");
+    PathBuf::from(name)
+}
+
+/// Deletes a download and the signature kept with it.
+pub(crate) fn remove_download(file: &Path) {
+    let _ = std::fs::remove_file(file);
+    let _ = std::fs::remove_file(signature_path(file));
+}
+
+/// A download that passed [`check_download`], held open until this is dropped: while it is,
+/// nothing can write, rename or delete the file, so what goes in or runs is what was checked.
+pub(crate) struct Checked {
+    _file: std::fs::File,
+}
+
+/// Checks the download `file` against the signature kept with it, right before it goes in or runs
+/// (and at startup, for one kept from before), as when it was downloaded: Fylix's own, for the
+/// version its name says. A file that doesn't pass is deleted. Reads the whole file: background
+/// thread.
+pub(crate) fn check_download(file: &Path) -> Result<Checked, UpdateError> {
+    check_download_with(file, &asset_suffix(), &crate::update_sig::verify)
+}
+
+/// What [`crate::update_sig::verify`] does: whether a signature is for these bytes, asset and
+/// version.
+type Verify<'a> = &'a dyn Fn(&[u8], &str, &str, &str) -> Result<(), crate::update_sig::SigError>;
+
+/// [`check_download`] for downloads named with `suffix`, signatures checked by `verify`.
+fn check_download_with(file: &Path, suffix: &str, verify: Verify) -> Result<Checked, UpdateError> {
+    use std::io::Read as _;
+    let checked = (|| {
+        let name = file.file_name().and_then(|n| n.to_str())?;
+        let version = downloaded_number(name, suffix)?;
+        let signature = std::fs::read_to_string(signature_path(file)).ok()?;
+        let mut held = open_held(file).ok()?;
+        let mut bytes = Vec::new();
+        held.read_to_end(&mut bytes).ok()?;
+        match verify(&bytes, &signature, name, version) {
+            Ok(()) => Some(held),
+            Err(err) => {
+                log::warn!("update: {name} kept for later isn't signed for it: {err}");
+                None
+            }
+        }
+    })();
+    if let Some(held) = checked {
+        Ok(Checked { _file: held })
+    } else {
+        remove_download(file);
+        Err(UpdateError::BadSignature)
+    }
+}
+
+/// `file` open for reading, which others may do too (Windows does to run it), but not write,
+/// rename or delete it while it is open.
+fn open_held(file: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        /// `FILE_SHARE_READ`, and no other sharing.
+        const SHARE_READ: u32 = 1;
+        options.share_mode(SHARE_READ);
+    }
+    options.open(file)
 }
 
 /// Replace the running exe (background thread): `fylix.exe` -> `fylix.exe.old`, the new one becomes
 /// `fylix.exe`. Returns the new exe's path.
 pub(crate) fn install(new_exe: &Path) -> Result<PathBuf, UpdateError> {
-    // The installer replaces the exe itself when it runs (`restart`).
+    // The installer replaces the exe itself when it runs (`restart`), checked then.
     if is_setup(new_exe) {
         return Ok(new_exe.to_path_buf());
     }
+    let checked = check_download(new_exe)?;
+    let me = put_in(new_exe)?;
+    drop(checked);
+    remove_download(new_exe);
+    Ok(me)
+}
+
+/// The swap of [`install`] alone, for a download that just passed [`check_download`] and is still
+/// held by it. The download stays, so [`roll_back`] undoes all of it. Returns the new exe's path.
+pub(crate) fn put_in(new_exe: &Path) -> Result<PathBuf, UpdateError> {
     let me = std::env::current_exe()?;
     swap_in(new_exe, &me)?;
     Ok(me)
@@ -565,7 +650,7 @@ fn swap_in(new_exe: &Path, exe: &Path) -> Result<(), UpdateError> {
     let staged = PathBuf::from(staged);
     std::fs::copy(new_exe, &staged).map_err(UpdateError::Replace)?;
     let old = old_path(exe);
-    let _ = std::fs::remove_file(&old);
+    free_old(&old);
     if let Err(e) = std::fs::rename(exe, &old) {
         let _ = std::fs::remove_file(&staged);
         return Err(UpdateError::Replace(e));
@@ -576,7 +661,6 @@ fn swap_in(new_exe: &Path, exe: &Path) -> Result<(), UpdateError> {
         let _ = std::fs::remove_file(&staged);
         return Err(UpdateError::Replace(e));
     }
-    let _ = std::fs::remove_file(new_exe);
     Ok(())
 }
 
@@ -586,15 +670,89 @@ fn old_path(exe: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// At startup (background thread): delete `fylix.exe.old` and what the updates folder holds for
+/// Frees the name `old` ([`old_path`]). A program still running from it (a menu command's window,
+/// left from before the last update) can't be deleted, but it can be renamed and runs on (#1739).
+fn free_old(old: &Path) {
+    if std::fs::remove_file(old).is_ok() || !old.exists() {
+        return;
+    }
+    let aside = (1..100).map(|n| {
+        let mut name = old.as_os_str().to_owned();
+        name.push(n.to_string());
+        PathBuf::from(name)
+    });
+    for name in aside {
+        if !name.exists() && std::fs::rename(old, &name).is_ok() {
+            return;
+        }
+    }
+}
+
+/// Deletes what earlier updates left of the program `exe`: `.old` and what [`free_old`] moved
+/// aside, and `.kept` by the installer (`installer/fylix.iss`). What still runs stays until the
+/// next start.
+fn delete_old(exe: &Path) {
+    let (Some(dir), Some(name)) = (exe.parent(), exe.file_name().and_then(|n| n.to_str())) else {
+        return;
+    };
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let left = entry.file_name().to_str().is_some_and(|n| {
+            n.strip_prefix(name).is_some_and(|rest| {
+                [".old", ".kept"].iter().any(|kind| {
+                    rest.strip_prefix(kind)
+                        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+                })
+            })
+        });
+        if left {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// At startup (background thread): delete the old programs beside this one ([`delete_old`]) and
+/// what the updates folder holds for
 /// this version or older (the update that ran, or one overtaken). Returns a download for a newer
 /// version, waiting to be installed (downloaded in the background before a restart).
 pub(crate) fn clean_up_old() -> Option<PathBuf> {
     if let Ok(me) = std::env::current_exe() {
-        let _ = std::fs::remove_file(old_path(&me));
+        delete_old(&me);
     }
     let current = Version::parse(build_info::VERSION)?;
-    keep_pending(&updates_dir()?, &current, &asset_suffix())
+    let (dir, suffix) = (updates_dir()?, asset_suffix());
+    *FAILED_SETUPS.lock() = failed_setups(&dir, &current, &suffix);
+    let pending = keep_pending(&dir, &current, &suffix)?;
+    // Waits for a restart only if it is still what was downloaded.
+    check_download(&pending).ok().map(|_| pending)
+}
+
+/// The versions newer than this one whose installer failed here, as found at startup.
+static FAILED_SETUPS: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+
+/// Whether the installer of `version` failed before this Fylix started.
+pub(crate) fn setup_failed_on(version: &str) -> bool {
+    FAILED_SETUPS.lock().iter().any(|v| v == version)
+}
+
+/// The version a mark in the updates folder says the installer failed on: the download's name and
+/// `.failed` (`installer/fylix.iss`, `AfterFailure`).
+fn failed_number<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
+    downloaded_number(name.strip_suffix(".failed")?, suffix)
+}
+
+/// The versions newer than `current` with such a mark in `dir`.
+fn failed_setups(dir: &Path, current: &Version, suffix: &str) -> Vec<String> {
+    let versions: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some(failed_number(e.file_name().to_str()?, suffix)?.to_owned()))
+        .filter(|n| Version::parse(n).is_some_and(|v| v > *current))
+        .collect();
+    for version in &versions {
+        log::warn!("update: the installer of {version} failed, see setup-failed.log");
+    }
+    versions
 }
 
 /// The asset name suffix this copy updates from: the installer's when the installer put it here.
@@ -626,7 +784,7 @@ pub(crate) fn downloaded_number<'a>(name: &'a str, suffix: &str) -> Option<&'a s
 }
 
 /// [`clean_up_old`] in `dir`: keeps the newest finished download newer than `current` and its
-/// partial download, and deletes the rest.
+/// partial download, and the marks of newer versions that failed; deletes the rest.
 fn keep_pending(dir: &Path, current: &Version, suffix: &str) -> Option<PathBuf> {
     let entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
@@ -651,7 +809,14 @@ fn keep_pending(dir: &Path, current: &Version, suffix: &str) -> Option<PathBuf> 
                 .and_then(|s| s.to_str())
                 .and_then(|s| downloaded_version(&format!("{s}.exe"), suffix))
                 .is_some_and(|v| v > *current);
-        if newest.as_ref() != Some(path) && !partial_newer {
+        let kept_signature = newest.as_ref().is_some_and(|n| *path == signature_path(n));
+        let failed_newer = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| failed_number(n, suffix))
+            .and_then(Version::parse)
+            .is_some_and(|v| v > *current);
+        if newest.as_ref() != Some(path) && !partial_newer && !kept_signature && !failed_newer {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -812,17 +977,19 @@ impl UpdateState {
 
 /// Check for updates in the background; results go to [`UpdateState`].
 pub(crate) fn start_check(channel: Channel, cx: &mut App) {
-    if matches!(
-        UpdateState::get(cx),
-        UpdateState::Checking | UpdateState::Downloading(..)
-    ) || crate::update_quiet::downloading(cx)
-    {
+    let busy = match UpdateState::get(cx) {
+        UpdateState::Checking => true,
+        UpdateState::Downloading(..) => !crate::update_quiet::waiting_to_retry(cx),
+        _ => false,
+    };
+    if busy || crate::update_quiet::downloading(cx) {
         return;
     }
     UpdateState::set(cx, UpdateState::Checking);
     let (tx, rx) = flume::bounded(1);
+    let host = crate::update_quiet::host(cx);
     crate::explorer::spawn_thread("update-check", move || {
-        let _ = tx.send(check(channel));
+        let _ = tx.send(host.check(channel));
     });
     cx.spawn(async move |cx| {
         let Ok(result) = rx.recv_async().await else {
@@ -916,12 +1083,18 @@ pub(crate) fn start_download(release: Release, cx: &mut App) {
 }
 
 /// Restart into the new version: launch the new exe (it waits for this process to exit), then quit.
-/// An installer is handled by [`run_setup`], a background download by `update_quiet.rs`.
+/// An installer is handled by [`run_setup`], a background download by `update_quiet.rs`. Waits
+/// for the running file operations.
 pub(crate) fn restart(exe: &Path, cx: &mut App) {
     if crate::update_quiet::owns(exe, cx) {
         crate::update_quiet::restart_now(cx);
         return;
     }
+    let exe = exe.to_path_buf();
+    crate::update_quiet::restart_when_done(move |cx| restart_into(&exe, cx), cx);
+}
+
+fn restart_into(exe: &Path, cx: &mut App) {
     if is_setup(exe) {
         run_setup(exe, cx);
         return;
@@ -971,17 +1144,33 @@ fn run_setup(exe: &Path, cx: &mut App) {
         return;
     }
     let per_user = crate::update_quiet::RealHost.installs_silently();
-    match std::process::Command::new(exe)
-        .args(setup_flags(per_user))
-        .arg(SETUP_LAUNCH)
-        .spawn()
-    {
-        Ok(child) => watch_setup(child, cx),
-        Err(e) => {
+    let exe = exe.to_path_buf();
+    // Checking reads the whole installer: not on the UI thread.
+    let (tx, rx) = flume::bounded(1);
+    crate::explorer::spawn_thread("update-setup-start", move || {
+        let started = check_download(&exe).and_then(|checked| {
+            let child = std::process::Command::new(&exe)
+                .args(setup_flags(per_user))
+                .arg(SETUP_LAUNCH)
+                .spawn()?;
+            Ok((child, checked))
+        });
+        let _ = tx.send(started);
+    });
+    cx.spawn(async move |cx| {
+        let Ok(started) = rx.recv_async().await else {
             SETUP_RUNNING.store(false, Ordering::SeqCst);
-            UpdateState::set(cx, UpdateState::Failed(e.to_string()));
-        }
-    }
+            return;
+        };
+        cx.update(|cx| match started {
+            Ok((child, checked)) => watch_setup(child, Some(checked), cx),
+            Err(e) => {
+                SETUP_RUNNING.store(false, Ordering::SeqCst);
+                UpdateState::set(cx, UpdateState::Failed(e.to_string()));
+            }
+        });
+    })
+    .detach();
 }
 
 /// The installer's flags for an update: no wizard, no questions (`installer/fylix.iss`).
@@ -1010,18 +1199,25 @@ pub(crate) const SETUP_BACKGROUND: &str = "/BACKGROUND";
 /// An installer's exit code once it ends, from a background thread.
 pub(crate) type SetupExit = flume::Receiver<std::io::Result<Option<i32>>>;
 
-/// Waits for `child` on a background thread.
-pub(crate) fn wait_for_setup(mut child: std::process::Child) -> SetupExit {
+/// Waits for `child` on a background thread, holding its file (`checked`, none in tests) until it
+/// ends: the installer reads itself while it runs.
+pub(crate) fn wait_for_setup(
+    mut child: std::process::Child,
+    checked: Option<Checked>,
+) -> SetupExit {
     let (tx, rx) = flume::bounded(1);
     crate::explorer::spawn_thread("update-setup", move || {
-        let _ = tx.send(child.wait().map(|status| status.code()));
+        let exit = child.wait().map(|status| status.code());
+        drop(checked);
+        let _ = tx.send(exit);
     });
     rx
 }
 
-/// Waits for the installer [`run_setup`] started. Normally this copy is closed before it exits.
-pub(crate) fn watch_setup(child: std::process::Child, cx: &mut App) {
-    watch_installer(wait_for_setup(child), cx);
+/// Waits for the installer [`run_setup`] started, holding its file. Normally this copy is closed
+/// before it exits.
+pub(crate) fn watch_setup(child: std::process::Child, checked: Option<Checked>, cx: &mut App) {
+    watch_installer(wait_for_setup(child, checked), cx);
 }
 
 /// [`watch_setup`] for an installer that reports on `rx`.
@@ -1115,6 +1311,33 @@ pub(crate) fn channel_changed(channel: Channel, cx: &mut App) {
     }
 }
 
+/// "Update automatically" was just flipped in Settings. Turning it on looks for an update right
+/// away (not at the next hourly round), so the card shows what there is: found, then
+/// downloading in the background.
+pub(crate) fn auto_changed(cx: &mut App) {
+    let settings = crate::settings::SettingsStore::global(cx)
+        .read(cx)
+        .settings
+        .clone();
+    if !settings.update_auto || !crate::update_quiet::host(cx).can_update() {
+        return;
+    }
+    start_check(settings.update_channel(), cx);
+}
+
+/// The version a pre-release will become (`0.12.0` for `0.12.0-rc.2`), when `current` is a
+/// pre-release and `channel` is Stable: a stable check found nothing newer, so this test version
+/// is ahead of the stable releases, and Fylix has no downgrade to offer (it follows the stable
+/// channel again once that release is out).
+pub(crate) fn ahead_of_stable(channel: Channel, current: &str) -> Option<String> {
+    let version = Version::parse(current)?;
+    if channel != Channel::Stable || version.channel() == Channel::Stable {
+        return None;
+    }
+    let (a, b, c) = version.core;
+    Some(format!("{a}.{b}.{c}"))
+}
+
 /// Least time between two automatic checks. A release can follow another within hours (0.10.0
 /// and 0.10.1 came out the same day), so Fylix looks about once an hour, as VS Code does; just
 /// under the hour, so the hourly timer in `lib.rs` isn't skipped by a few seconds' drift. When
@@ -1172,6 +1395,24 @@ mod tests {
             check_due(Some(at), at - 3 * 86_400),
             "clock set back three days"
         );
+    }
+
+    /// A test version newer than the stable release says so on the stable channel; a stable build,
+    /// or any other channel, says nothing.
+    #[test]
+    fn a_prerelease_ahead_of_stable_names_the_release_it_becomes() {
+        assert_eq!(
+            ahead_of_stable(Channel::Stable, "0.12.0-rc.2").as_deref(),
+            Some("0.12.0")
+        );
+        assert_eq!(
+            ahead_of_stable(Channel::Stable, "0.12.1-nightly.20261201").as_deref(),
+            Some("0.12.1")
+        );
+        assert_eq!(ahead_of_stable(Channel::Stable, "0.11.2"), None);
+        assert_eq!(ahead_of_stable(Channel::Rc, "0.12.0-rc.2"), None);
+        assert_eq!(ahead_of_stable(Channel::Nightly, "0.12.0-rc.2"), None);
+        assert_eq!(ahead_of_stable(Channel::Stable, "garbage"), None);
     }
 
     #[test]
@@ -1568,12 +1809,18 @@ mod tests {
             "fylix-0.4.0.exe",
             "fylix-0.5.0.exe",
             "fylix-0.6.0.exe",
+            "fylix-0.6.0.exe.minisig",
+            "fylix-0.5.0.exe.minisig",
             "fylix-0.7.0.part",
             "fylix-0.2.0.part",
             "fylix-0.6.0-setup.exe",
+            // The installer failed on these (a mark is only for a version still to come).
+            "fylix-0.6.0.exe.failed",
+            "fylix-0.3.0.exe.failed",
         ] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
+        assert_eq!(failed_setups(&dir, &v("0.4.0"), ""), ["0.6.0"]);
         let kept = keep_pending(&dir, &v("0.4.0"), "");
         assert_eq!(kept, Some(dir.join("fylix-0.6.0.exe")));
         let mut left: Vec<String> = std::fs::read_dir(&dir)
@@ -1581,7 +1828,15 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         left.sort();
-        assert_eq!(left, ["fylix-0.6.0.exe", "fylix-0.7.0.part"]);
+        assert_eq!(
+            left,
+            [
+                "fylix-0.6.0.exe",
+                "fylix-0.6.0.exe.failed",
+                "fylix-0.6.0.exe.minisig",
+                "fylix-0.7.0.part"
+            ]
+        );
         assert_eq!(keep_pending(&dir, &v("0.7.0"), ""), None, "all went in");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
@@ -1598,7 +1853,119 @@ mod tests {
         swap_in(&new, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         assert_eq!(std::fs::read(old_path(&exe)).unwrap(), b"old");
-        assert!(!new.exists() && !dir.join("fylix.exe.new").exists());
+        assert!(!dir.join("fylix.exe.new").exists());
+    }
+
+    /// Something still runs from the program of the update before (a menu command's window): the
+    /// next update goes in all the same, and what is left is deleted once nothing runs from it.
+    #[test]
+    #[cfg(windows)]
+    fn an_old_exe_still_running_doesnt_stop_the_next_update() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let dir = tmp_dir.path().to_path_buf();
+        let exe = dir.join("fylix.exe");
+        let new = dir.join("fylix-0.6.0.exe");
+        std::fs::write(&exe, b"0.5.0").unwrap();
+        std::fs::write(&new, b"0.6.0").unwrap();
+        // A program that runs for a while on its own, as fylix.exe.old.
+        let system = std::env::var_os("SystemRoot").unwrap();
+        let ping = Path::new(&system).join(r"System32\PING.EXE");
+        std::fs::copy(ping, old_path(&exe)).unwrap();
+        let mut running = std::process::Command::new(old_path(&exe))
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let swapped = swap_in(&new, &exe);
+        let still_runs = running.try_wait().unwrap().is_none();
+        delete_old(&exe);
+        let while_running = std::fs::read_dir(&dir).unwrap().count();
+        running.kill().unwrap();
+        running.wait().unwrap();
+        swapped.unwrap();
+        assert!(still_runs);
+        assert_eq!(std::fs::read(&exe).unwrap(), b"0.6.0");
+        assert_eq!(while_running, 3, "fylix.exe, the download, what still runs");
+        // The installer's name for it goes too.
+        std::fs::write(dir.join("fylix.exe.kept"), b"x").unwrap();
+        delete_old(&exe);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    }
+
+    /// A download kept for later goes in or runs only while it is still what was downloaded:
+    /// signed for the version its name says, with the signature kept beside it. While it goes in
+    /// it can't be changed, moved or deleted. Anything else is deleted, signature and all.
+    #[test]
+    fn a_download_is_checked_again_before_it_goes_in() {
+        let key = crate::update_sig::tests::TestKey::new();
+        let public = key.public();
+        let verify = |data: &[u8], sig: &str, asset: &str, version: &str| {
+            crate::update_sig::verify_with(&[&public], data, sig, asset, version)
+        };
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let dir = tmp_dir.path();
+        let signed = |name: &str, data: &[u8], signed_as: (&str, &str)| {
+            let file = dir.join(name);
+            std::fs::write(&file, data).unwrap();
+            std::fs::write(
+                signature_path(&file),
+                key.sign(data, signed_as.0, signed_as.1),
+            )
+            .unwrap();
+            file
+        };
+        let gone = |file: &Path| !file.exists() && !signature_path(file).exists();
+
+        let good = signed(
+            "fylix-0.9.0.exe",
+            b"new fylix",
+            ("fylix-0.9.0.exe", "0.9.0"),
+        );
+        let held = check_download_with(&good, "", &verify).unwrap();
+        #[cfg(windows)]
+        {
+            assert!(std::fs::OpenOptions::new().write(true).open(&good).is_err());
+            assert!(std::fs::rename(&good, dir.join("moved.exe")).is_err());
+            assert!(std::fs::remove_file(&good).is_err());
+        }
+        // Others may still read it, as Windows does to run it.
+        assert_eq!(std::fs::read(&good).unwrap(), b"new fylix");
+        drop(held);
+        let setup = signed(
+            "fylix-0.9.0-setup.exe",
+            b"installer",
+            ("fylix-0.9.0-setup.exe", "0.9.0"),
+        );
+        assert!(check_download_with(&setup, "-setup", &verify).is_ok());
+
+        // Without its signature.
+        let bare = dir.join("fylix-1.0.0.exe");
+        std::fs::write(&bare, b"x").unwrap();
+        assert!(matches!(
+            check_download_with(&bare, "", &verify),
+            Err(UpdateError::BadSignature)
+        ));
+        assert!(gone(&bare));
+        // Changed after it was downloaded.
+        std::fs::write(&good, b"other").unwrap();
+        assert!(check_download_with(&good, "", &verify).is_err());
+        assert!(gone(&good));
+        // Signed, but for another version than its name says.
+        let renamed = signed(
+            "fylix-2.0.0.exe",
+            b"new fylix",
+            ("fylix-0.9.0.exe", "0.9.0"),
+        );
+        assert!(check_download_with(&renamed, "", &verify).is_err());
+        assert!(gone(&renamed));
+        // Not a download of this copy's kind.
+        let other = signed(
+            "fylix-0.9.0-arm64.exe",
+            b"arm",
+            ("fylix-0.9.0-arm64.exe", "0.9.0"),
+        );
+        assert!(check_download_with(&other, "", &verify).is_err());
     }
 
     #[test]

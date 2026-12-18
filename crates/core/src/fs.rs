@@ -153,26 +153,36 @@ pub trait Fs: Send + Sync + 'static {
     /// Lists `dir` for a folder size walk: calls `each` once per entry. Same entries as
     /// [`Fs::read_dir`]; the real file system skips building an [`Entry`] for each file.
     fn scan_sizes(&self, dir: &Path, each: &mut dyn FnMut(SizeItem)) -> io::Result<()> {
-        for entry in self.read_dir(dir)? {
-            each(match entry {
-                Ok(e) => match e.kind {
-                    EntryKind::File => SizeItem::File(e.size),
-                    EntryKind::Dir => SizeItem::Dir {
-                        name: OsString::from(&*e.name),
-                        modified: e.modified,
-                    },
-                    EntryKind::Link { .. } => SizeItem::Link,
-                },
-                Err(_) => SizeItem::Unreadable,
-            });
-        }
-        Ok(())
+        scan_sizes_by_listing(self, dir, each)
     }
     /// Watches a whole tree (recursive, used by the global search index). The default only
     /// watches one level, like [`Fs::watch`].
     fn watch_tree(&self, path: &Path, on_event: WatchCallback) -> io::Result<Box<dyn Send>> {
         self.watch(path, on_event)
     }
+}
+
+/// [`Fs::scan_sizes`] over [`Fs::read_dir`]: what the trait does unless the file system has a
+/// walk of its own. For a wrapper that sends only some paths to a file system with one.
+pub fn scan_sizes_by_listing<F: Fs + ?Sized>(
+    fs: &F,
+    dir: &Path,
+    each: &mut dyn FnMut(SizeItem),
+) -> io::Result<()> {
+    for entry in fs.read_dir(dir)? {
+        each(match entry {
+            Ok(e) => match e.kind {
+                EntryKind::File => SizeItem::File(e.size),
+                EntryKind::Dir => SizeItem::Dir {
+                    name: OsString::from(&*e.name),
+                    modified: e.modified,
+                },
+                EntryKind::Link { .. } => SizeItem::Link,
+            },
+            Err(_) => SizeItem::Unreadable,
+        });
+    }
+    Ok(())
 }
 
 thread_local! {
@@ -536,6 +546,66 @@ mod tests {
                 "the watch stopped after the overflow"
             );
             std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(watch);
+    }
+
+    /// #1131: a watch inside a folder keeps Windows from moving the folder ("in use"), even
+    /// though its handle shares delete. Held for the move ([`crate::watches::hold`]), the folder
+    /// moves, and the watch left behind stays closed. A held folder that stays where it is is
+    /// watched again once the hold ends, and its owner is told to relist what it missed.
+    #[test]
+    fn a_held_folder_moves_and_one_that_stays_is_watched_again() {
+        const WAIT: Duration = Duration::from_secs(10);
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let base = tmp_dir.path().to_path_buf();
+        let folder = base.join("FolderA");
+        std::fs::create_dir_all(folder.join("dev")).unwrap();
+        let inside = RealFs
+            .watch_changes(&folder.join("dev"), Box::new(|_: ChangeEvent| {}))
+            .unwrap();
+        let done = base.join("Done");
+        assert!(
+            std::fs::rename(&folder, &done).is_err(),
+            "the watch inside keeps the folder where it is"
+        );
+        let hold = crate::watches::hold([folder.as_path()]);
+        std::fs::rename(&folder, &done).unwrap();
+        drop(hold);
+        assert!(done.join("dev").is_dir());
+        drop(inside);
+
+        let stays = done.join("dev");
+        let (tx, rx) = flume::unbounded();
+        let watch = RealFs
+            .watch_changes(
+                &stays,
+                Box::new(move |event: ChangeEvent| {
+                    let _ = tx.send(event);
+                }),
+            )
+            .unwrap();
+        let hold = crate::watches::hold([done.as_path()]);
+        std::fs::write(stays.join("while-held.txt"), b"x").unwrap();
+        drop(hold);
+        let rescanned = rx
+            .recv_timeout(WAIT)
+            .is_ok_and(|event| matches!(event, ChangeEvent::Rescan));
+        assert!(rescanned, "what changed while held is relisted");
+        std::fs::write(stays.join("after.txt"), b"y").unwrap();
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let event = rx
+                .recv_timeout(left)
+                .expect("the folder is watched again after the hold");
+            if let ChangeEvent::Changed(changes) = event
+                && changes
+                    .iter()
+                    .any(|c| c.path().file_name() == Some(std::ffi::OsStr::new("after.txt")))
+            {
+                break;
+            }
         }
         drop(watch);
     }

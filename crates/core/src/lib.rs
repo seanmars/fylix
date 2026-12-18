@@ -78,7 +78,9 @@ pub(crate) mod alloc_largest {
     }
 }
 // File formats live in fylix-formats; they keep their paths here (`fylix_core::office`, ...).
-pub use fylix_formats::{design, exif, highlight, markdown, office, text, text_lines};
+pub use fylix_formats::{
+    design, exif, highlight, markdown, office, photo_header, raw, text, text_lines,
+};
 
 pub mod archive;
 pub mod collate;
@@ -109,6 +111,7 @@ pub mod loader;
 pub mod media_info;
 pub mod model;
 pub mod net;
+pub mod once;
 pub mod path;
 pub mod pdf_text;
 mod pinyin;
@@ -126,6 +129,7 @@ pub mod time;
 pub mod timeline;
 pub mod tree;
 pub mod typeahead;
+pub mod url_shortcut;
 pub mod verify;
 pub mod watches;
 #[cfg(windows)]
@@ -137,7 +141,7 @@ pub use entry::{Entry, EntryKind};
 pub use fs::{Fs, RealFs};
 pub use history::{History, Location, NavKind, NavPage};
 pub use model::{Delta, DeltaOutcome, DirModel};
-pub use search::{SearchHit, SearchResults, SearchService};
+pub use search::{RootListing, SearchHit, SearchResults, SearchService};
 pub use selection::Selection;
 pub use service::{DirService, Gen, IoEvent, ListOptions, ListTiming};
 pub use sort::{

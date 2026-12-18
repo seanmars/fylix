@@ -92,14 +92,14 @@ impl Render for Workspace {
             .child(left)
             // Settings and Recycle Bin pages replace the panes; the sidebar stays.
             .child(match self.render_settings_page(window, cx) {
-                Some(page) => page,
+                Some(page) => self.over_covered_pane(page, cx),
                 None => match self.render_recycle_page(window, cx) {
-                    Some(page) => page,
+                    Some(page) => self.over_covered_pane(page, cx),
                     None => match self.render_home_page(window, cx) {
                         Some(page) => page,
                         None => {
                             if let Some(page) = self.render_whats_new_page(window, cx) {
-                                page
+                                self.over_covered_pane(page, cx)
                             } else {
                                 self.hand_start_clock(start_clock, cx);
                                 self.render_panes(window, cx)
@@ -117,13 +117,17 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::frame())
+            // Under a translucent material the frame is drawn with a grain instead, which keeps
+            // the material's gradient from showing as bands (`grain.rs`, #1164).
+            .when(!theme::mica(), |d| d.bg(theme::frame()))
             .text_color(theme::text())
             .ui_font()
             .text_size(theme::fs_14())
             // First, so it hears every mouse event before the elements do.
             .child(self.held_buttons.watch())
             .child(self.touch_hold.watch())
+            // Under everything else.
+            .children(super::grain::frame_layer())
             .when(
                 self.dividers.panes || self.dividers.sidebar,
                 gpui::Styled::cursor_col_resize,
@@ -193,6 +197,10 @@ impl Render for Workspace {
                 this.page_key(window, cx, |e, window, cx| e.focus_path_bar(a, window, cx));
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::GoUp, window, cx| {
+                // Nothing is above Home (#878).
+                if this.home_open() {
+                    return;
+                }
                 this.page_key(window, cx, |e, window, cx| e.go_up(a, window, cx));
             }))
             // Back and forward on a page, as the mouse buttons there: the pane steps through its
@@ -204,6 +212,15 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, a: &crate::explorer::GoForward, window, cx| {
                 let view = this.active_view().clone();
                 view.update(cx, |e, cx| e.go_forward(a, window, cx));
+            }))
+            // From a page or the sidebar; a pane with the keyboard undoes by itself.
+            .on_action(cx.listener(|this, a: &crate::explorer::UndoFileOp, window, cx| {
+                let view = this.active_view().clone();
+                view.update(cx, |e, cx| e.undo_file_op(a, window, cx));
+            }))
+            .on_action(cx.listener(|this, a: &crate::explorer::RedoFileOp, window, cx| {
+                let view = this.active_view().clone();
+                view.update(cx, |e, cx| e.redo_file_op(a, window, cx));
             }))
             .capture_action(cx.listener(|this, _: &crate::explorer::GoBack, window, cx| {
                 if Self::across_tabs(cx) {
@@ -258,6 +275,7 @@ impl Render for Workspace {
                 }
             })
             .child(body)
+            .child(Self::watch_pointer_exit(cx))
             .children(self.render_split_drop_zone(cx))
             // Horizontal tabs: the pin zone floats under the start of the strip, where the pinned
             // tabs are, without moving the tabs.
@@ -398,10 +416,9 @@ impl Workspace {
         let sizing = tabstrip::TabSizing::of(cx);
         let tabs: Vec<AnyElement> = (0..self.tabs.len())
             .map(|ix| {
-                // Pinned tabs are narrow and don't shrink, like a browser's.
                 let pinned = self.tabs[ix].pinned;
                 div()
-                    .when(pinned, |d| d.w(crate::theme::scaled_px(132.)).flex_none())
+                    .when(pinned, |d| sizing.apply_pinned(d))
                     .when(!pinned, |d| sizing.apply(d))
                     .child({
                         let strip_close = self.strip_close_shown(ix);

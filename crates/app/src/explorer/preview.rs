@@ -424,6 +424,7 @@ impl Explorer {
             bordered: !self.hosts_shared_preview(),
             search_mode: self.search.mode,
             show_hidden: self.display.show_hidden,
+            hidden_rules: self.display.hidden_rules,
             sort: self.sort,
             position: (self.current_cursor(), self.list_len()),
         }
@@ -851,7 +852,7 @@ impl Explorer {
     /// The side preview (pane or the column view's last column) is on and fits at this width.
     /// One switch (the Preview button's setting) controls both: in column view the preview
     /// column is the pane, and off leaves just the parent and current folder columns.
-    pub(super) fn preview_shown(&self) -> bool {
+    pub(crate) fn preview_shown(&self) -> bool {
         self.display.preview_pane && self.measured.fit.preview
     }
 
@@ -865,14 +866,21 @@ impl Explorer {
     }
 
     pub(super) fn render_preview_pane(&self) -> Option<AnyElement> {
-        if !self.preview_shown() || self.quick_look.open {
+        if !self.preview_shown() {
             return None;
         }
-        Some(self.side_preview(|| {
+        let frame = || {
             preview_frame(self.measured.fit.preview_w)
                 .border_l_1()
                 .border_color(theme::line())
-        }))
+        };
+        if self.quick_look.open {
+            // Quick Look shows the item itself, but the pane keeps its room: the list behind it
+            // would otherwise reflow into more columns, and Up and Down would step by that many
+            // instead of the rows seen when it opened.
+            return Some(frame().into_any_element());
+        }
+        Some(self.side_preview(frame))
     }
 
     /// What the side preview shows: a summary of a multiple selection in `frame` (previewing the

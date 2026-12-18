@@ -140,6 +140,51 @@ fn copy_cut_paste_through_clipboard(cx: &mut TestAppContext) {
     );
 }
 
+/// A paste right after a copy that isn't on the clipboard yet (slow for a server's files) waits
+/// for it, instead of pasting what was copied before.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_paste_waits_for_the_copy_before_it(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let names = ["a.txt", "b.txt", "c.txt"];
+    fs.insert_dir(r"C:\a", names.iter().map(|n| file(n, 1)).collect());
+    fs.insert_dir(r"C:\b", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\a");
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
+
+    cx.simulate_keystrokes("down ctrl-c");
+    wait_shell("one on clipboard", || shell.clipboard().is_some());
+
+    let (open, gate) = flume::bounded(0);
+    *shell.clipboard_gate.lock() = Some(gate);
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\b"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "load b", loaded(r"C:\b"));
+    cx.simulate_keystrokes("ctrl-v");
+    cx.run_until_parked();
+    assert_eq!(
+        view.update(cx, |v, _| v.running.count()),
+        0,
+        "nothing is pasted before the copy is there"
+    );
+    assert!(shell.ops().is_empty());
+
+    open.send(()).unwrap();
+    wait_until(cx, &view, "paste done", |v| {
+        v.running.count() == 0 && !shell.ops().is_empty()
+    });
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Copy {
+            sources: names.iter().map(|n| Path::new(r"C:\a").join(n)).collect(),
+            dest: PathBuf::from(r"C:\b"),
+        }]
+    );
+}
+
 #[gpui::test]
 fn delete_recycles_and_selects_next(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -183,6 +228,30 @@ fn delete_recycles_and_selects_next(cx: &mut TestAppContext) {
         shell.ops()[1],
         FileOp::Delete { recycle: false, .. }
     ));
+}
+
+/// #1587: after several items are deleted, the one right after them is selected, not the one
+/// that was as far down the list as the cursor.
+#[gpui::test]
+fn deleting_several_selects_the_item_after_them(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let dir_path = Path::new(r"C:\several");
+    let names_in: Vec<String> = ["a", "b", "c", "d", "e", "f"]
+        .iter()
+        .map(|n| format!("{n}.txt"))
+        .collect();
+    fs.insert_dir(dir_path, names_in.iter().map(|n| file(n, 1)).collect());
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\several");
+    wait_until(cx, &view, "load", loaded(r"C:\several"));
+    wait_watcher(&fs, dir_path);
+
+    // b, c and d go; the cursor is on d, the last of them.
+    cx.simulate_keystrokes("down down shift-down shift-down delete");
+    wait_until(cx, &view, "the item after them selected", |v| {
+        names(v) == ["a.txt", "e.txt", "f.txt"] && selected_name(v).as_deref() == Some("e.txt")
+    });
 }
 
 /// A delete where one item is open in another program: the rest go, the toast names the file and
@@ -712,6 +781,40 @@ fn extract_zip_from_context_menu(cx: &mut TestAppContext) {
     );
 }
 
+/// An archive that is one folder named like itself doesn't end up as `album\album\` (#450).
+#[gpui::test]
+fn extract_single_top_level_folder_is_not_wrapped_again(cx: &mut TestAppContext) {
+    use std::io::Write as _;
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let sandbox = tmp_dir.path().to_path_buf();
+    let zip_path = sandbox.join("album.zip");
+    {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("album/photo.txt", opts).unwrap();
+        zip.write_all(b"one").unwrap();
+        zip.finish().unwrap();
+    }
+    let fs = FakeFs::new();
+    let dir_str = sandbox.to_string_lossy().into_owned();
+    fs.insert_dir(&sandbox, vec![file("album.zip", 100)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), &dir_str);
+    let sb = sandbox.clone();
+    wait_until(cx, &view, "load", move |v| {
+        v.current_path() == Some(sb.as_path()) && v.model.as_ref().is_some_and(|m| m.complete)
+    });
+    right_click(&view, cx, Some(0));
+    run_command(&view, cx, MenuCommand::ExtractToFolder);
+    wait_until(cx, &view, "extract done", |v| {
+        v.archives.jobs.is_empty() && v.selection.contains("album")
+    });
+    assert_eq!(
+        std::fs::read_to_string(sandbox.join("album").join("photo.txt")).unwrap(),
+        "one"
+    );
+    assert!(!sandbox.join("album").join("album").exists());
+}
+
 #[test]
 fn shortcut_names_follow_windows_and_never_overwrite() {
     let label = |name: &str| format!("{name} - Shortcut");
@@ -1010,4 +1113,42 @@ fn operations_in_a_local_folder_do_not_relist(cx: &mut TestAppContext) {
     });
     wait_until(cx, &view, "delete shows", |v| names(v) == ["a.txt"]);
     assert_eq!(fs.read_dir_calls(), reads, "the watcher did it, no relist");
+}
+
+/// A folder isn't pasted into itself or a folder inside it, cut or copied, as a drop there isn't
+/// offered: nothing is handed to the copy engine, the error says why, and what was cut is still
+/// on the clipboard for another folder.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_folder_is_not_pasted_into_itself(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![dir("docs"), file("a.txt", 1)]);
+    fs.insert_dir(r"C:\a\docs", vec![dir("in")]);
+    fs.insert_dir(r"C:\a\docs\in", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\a");
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
+    let on_clipboard = |cut| ClipboardFiles {
+        paths: [r"C:\a\a.txt", r"C:\a\docs"].map(PathBuf::from).to_vec(),
+        cut,
+    };
+    for (cut, dest) in [(true, r"C:\a\docs\in"), (false, r"C:\a\docs")] {
+        view.update(cx, |v, cx| {
+            v.navigate(PathBuf::from(dest), NavKind::New, cx);
+        });
+        wait_until(cx, &view, dest, loaded(dest));
+        *shell.clipboard.lock() = Some((on_clipboard(cut), 1));
+        cx.simulate_keystrokes("ctrl-v");
+        wait_until(cx, &view, "pasted or refused", |v| v.running.count() == 0);
+        assert!(shell.ops().is_empty(), "{:?}", shell.ops());
+        let error = view.update(cx, |v, _| v.error.take());
+        let why = t!("fail.into_itself").into_owned();
+        assert!(
+            error
+                .as_ref()
+                .is_some_and(|e| e.contains("docs") && e.contains(&why)),
+            "{error:?}"
+        );
+        assert_eq!(shell.clipboard(), Some(on_clipboard(cut)));
+    }
 }

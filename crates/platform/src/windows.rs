@@ -12,6 +12,7 @@ pub mod dragimage;
 pub mod e_hook;
 pub mod eject;
 pub mod elevation;
+pub(crate) mod env_sync;
 pub mod external_pipe;
 pub mod fast_copy;
 pub(crate) mod fast_move;
@@ -42,9 +43,13 @@ pub mod quick_access;
 pub mod recycle;
 pub mod redirection_guard;
 pub mod registry;
+pub mod share;
 pub mod shell_drop;
+pub mod shell_notify;
+pub(crate) mod stuck_io;
 pub mod takeover;
 pub mod text;
+pub mod to_explorer;
 pub mod tray;
 pub mod video;
 pub mod viewsite;
@@ -252,14 +257,27 @@ pub fn mouse_hover_time() -> std::time::Duration {
     })
 }
 
-/// Windows accent color as 0xRRGGBB. Asks DWM only (no registry); cheap enough for the UI thread.
+/// Windows accent color as 0xRRGGBB, as Settings shows it. One registry value, so cheap enough for
+/// the UI thread. DWM's own color is only the fallback: it is the accent blended for window
+/// frames, far darker with some accents (#958).
 pub fn system_accent() -> Option<u32> {
     use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    const DWM: &str = r"Software\Microsoft\Windows\DWM";
+    if let Some(abgr) = read_reg_dword(HKEY_CURRENT_USER, DWM, "AccentColor") {
+        return Some(rgb_of_abgr(abgr));
+    }
     let mut color = 0u32;
     let mut opaque = windows::core::BOOL::default();
     // SAFETY: both are correctly sized out params.
     unsafe { DwmGetColorizationColor(&raw mut color, &raw mut opaque) }.ok()?;
     Some(color & 0x00ff_ffff)
+}
+
+/// `0xAABBGGRR`, as Windows stores a color, as 0xRRGGBB.
+const fn rgb_of_abgr(abgr: u32) -> u32 {
+    let [red, green, blue, _alpha] = abgr.to_le_bytes();
+    u32::from_be_bytes([0, red, green, blue])
 }
 
 /// Sets a dark or light window frame (title bar, Mica). Needed when the app theme differs from
@@ -430,7 +448,7 @@ pub fn supports_mica() -> bool {
     status.is_ok() && info.dwMajorVersion >= 10 && info.dwBuildNumber >= 22000
 }
 
-/// UI language: `FYLIX_LANG` wins, otherwise the user locale. Traditional Chinese locales
+/// UI language: `FYLIX_LANG` wins, otherwise Windows' display language. Traditional Chinese locales
 /// (TW, HK, MO, Hant) map to zh-TW, other Chinese ones (CN, SG, Hans, plain zh) to zh-CN,
 /// Japanese, German, Spanish and Portuguese ones to ja, de, es and pt-BR, everything else to
 /// English.
@@ -441,10 +459,11 @@ pub fn ui_locale() -> String {
     system_locale().to_owned()
 }
 
-/// UI language Windows itself is set to (`zh-TW`, `zh-CN`, `ja`, `de`, `es`, `pt-BR` or `en`), ignoring `FYLIX_LANG` and the
-/// Language setting.
+/// The language Windows itself is shown in, or English when Fylix has no translation for it,
+/// ignoring `FYLIX_LANG` and the Language setting. Not the regional format: an English Windows
+/// with German dates is English (#1076).
 pub(crate) fn system_locale() -> &'static str {
-    locale_for(&user_locale_name())
+    system_display_locale().unwrap_or("en")
 }
 
 /// The user's locale name as Windows reports it (`zh-HK`, `en-US`), empty if it can't be read.
@@ -481,8 +500,8 @@ pub fn text_locale(ui: &str, system: &str) -> Option<&'static str> {
 }
 
 /// The language Windows shows its own texts in (File Explorer's type names), as one of Fylix's
-/// locales; `None` when Fylix has no translation for it. Not the regional format of
-/// [`system_locale`].
+/// locales; `None` when Fylix has no translation for it. Not the regional format
+/// ([`user_locale_name`]).
 pub fn system_display_locale() -> Option<&'static str> {
     let mut buf = [0u16; 85];
     // SAFETY: no arguments.
@@ -575,10 +594,20 @@ pub fn dos_device(letter: char) -> Option<String> {
     (!first.is_empty()).then(|| String::from_utf16_lossy(first))
 }
 
+/// The drives to list, a bit per letter (A: first): every drive but those the policy "Hide these
+/// specified drives in My Computer" (`NoDrives`) hides, as in File Explorer (#1088). Their folders
+/// still open when asked for.
+pub fn listed_drives() -> u32 {
+    use windows::Win32::UI::Shell::{REST_NODRIVES, SHRestricted};
+    // SAFETY: no arguments; reads the current drive letter bitmask.
+    let drives = unsafe { GetLogicalDrives() };
+    // SAFETY: plain query; the shell reads the policy, the machine's before the user's.
+    drives & !unsafe { SHRestricted(REST_NODRIVES) }
+}
+
 /// Fixed drive roots (`C:\`). Only asks for the drive type, no disk access; fine on the UI thread.
 pub fn fixed_drive_roots() -> Vec<PathBuf> {
-    // SAFETY: no arguments; reads the current drive letter bitmask.
-    let mask = unsafe { GetLogicalDrives() };
+    let mask = listed_drives();
     (0..26u8)
         .filter(|i| mask & (1 << i) != 0)
         .map(|i| format!("{}:\\", char::from(b'A' + i)))
@@ -593,8 +622,7 @@ pub fn fixed_drive_roots() -> Vec<PathBuf> {
 
 /// Network drive roots (`X:\`). Only asks for the drive type, no network; fine on the UI thread.
 pub fn network_drive_roots() -> Vec<PathBuf> {
-    // SAFETY: no arguments; reads the current drive letter bitmask.
-    let mask = unsafe { GetLogicalDrives() };
+    let mask = listed_drives();
     (0..26u8)
         .filter(|i| mask & (1 << i) != 0)
         .map(|i| format!("{}:\\", char::from(b'A' + i)))
@@ -641,6 +669,46 @@ pub fn reg_subkeys(root: windows::Win32::System::Registry::HKEY, key: &str) -> V
         // SAFETY: buf holds len UTF-16 units; the other out params are optional.
         let result = unsafe {
             RegEnumKeyExW(
+                *handle,
+                index,
+                Some(windows::core::PWSTR(buf.as_mut_ptr())),
+                &raw mut len,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        if result.is_err() {
+            break;
+        }
+        out.push(String::from_utf16_lossy(&buf[..len as usize]));
+    }
+    out
+}
+
+/// Names of a registry key's values (empty if it can't be opened). Read only.
+pub fn reg_value_names(root: windows::Win32::System::Registry::HKEY, key: &str) -> Vec<String> {
+    use windows::Win32::System::Registry::{HKEY, KEY_READ, RegEnumValueW, RegOpenKeyExW};
+    use windows::core::Owned;
+    let name = wide(key);
+    let mut handle = HKEY::default();
+    // SAFETY: name is NUL-terminated; the handle is closed by the Owned below.
+    let opened =
+        unsafe { RegOpenKeyExW(root, PCWSTR(name.as_ptr()), None, KEY_READ, &raw mut handle) };
+    if opened.is_err() {
+        return Vec::new();
+    }
+    // SAFETY: RegOpenKeyExW just opened this key for us; Owned closes it once, when it drops.
+    let handle = unsafe { Owned::new(handle) };
+    let mut out = Vec::new();
+    // Value names are at most 16383 characters.
+    let mut buf = vec![0u16; 16_384];
+    for index in 0.. {
+        let mut len = buf.len() as u32;
+        // SAFETY: buf holds len UTF-16 units; the type and data are not asked for.
+        let result = unsafe {
+            RegEnumValueW(
                 *handle,
                 index,
                 Some(windows::core::PWSTR(buf.as_mut_ptr())),

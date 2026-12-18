@@ -38,6 +38,8 @@ impl Explorer {
             return;
         }
         window.focus(&self.list_focus, cx);
+        // This press decides what the menu is for; a pending point-to-select must not (#935).
+        self.press.hover_pick = None;
         if self.search.mode {
             self.search_right_press(ix);
         } else if let Some(view) = self.view()
@@ -67,6 +69,7 @@ impl Explorer {
         if self.renaming.is_some() || self.model.is_none() {
             return;
         }
+        self.press.hover_pick = None;
         if !self.search.mode {
             self.selection.clear();
         }
@@ -131,6 +134,9 @@ impl Explorer {
     }
 
     pub(in crate::explorer) fn menu_targets(&self) -> Vec<(PathBuf, bool)> {
+        if let Some(place) = &self.context_menu.place_menu {
+            return place.clone();
+        }
         if self.search.mode {
             return self.selected_hit_items();
         }
@@ -174,6 +180,26 @@ impl Explorer {
         for event in early_events {
             self.handle_shell_menu_event(event, cx);
         }
+    }
+
+    /// The file list's menu for `place` (a folder when `is_dir`) at `position`, with Windows' items
+    /// under its "More options": what "More options" in the sidebar's and Home's menus opens, for
+    /// the commands Windows and other programs add. The selection stays as it was.
+    pub(crate) fn open_place_menu(
+        &mut self,
+        place: PathBuf,
+        is_dir: bool,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_early_menu();
+        self.context_menu.place_menu = Some(vec![(place, is_dir)]);
+        let menu = self.make_context_menu(position, false, cx);
+        self.context_menu.place_menu = None;
+        window.focus(&menu.focus, cx);
+        self.release_shell_menu();
+        self.show_menu(menu, window, cx);
     }
 
     /// A right press on items: makes their menu now, reading the Windows menu while the button
@@ -388,7 +414,7 @@ impl Explorer {
     fn dual_toggle_items(&self) -> Vec<MenuEntry> {
         use MenuCommand as C;
         let mut items = vec![MenuEntry::Separator];
-        if !self.locked {
+        if self.pane.syncable {
             items.push(checked_item(
                 lab("sync", t!("compare.sync_tip")),
                 Some("Ctrl+Shift+S"),
@@ -428,10 +454,10 @@ impl Explorer {
 
     /// "Sort by › Then by": the Sort flyout's second key choices, None first; its directions only
     /// while there is a second key.
-    fn then_submenu(sort: fylix_core::SortSpec) -> MenuEntry {
+    fn then_submenu(sort: fylix_core::SortSpec, columns: &[fylix_core::SortColumn]) -> MenuEntry {
         use MenuCommand as C;
         let second = sort.then[0];
-        let mut children: Vec<MenuEntry> = crate::explorer::sortopts::then_columns(sort)
+        let mut children: Vec<MenuEntry> = crate::explorer::sortopts::then_columns(sort, columns)
             .map(|column| {
                 let label = column.map_or_else(
                     || t!("settings.then_by_none"),
@@ -483,8 +509,10 @@ impl Explorer {
     fn sort_submenu(&self) -> MenuEntry {
         use MenuCommand as C;
         let sort = self.sort;
-        let mut children: Vec<MenuEntry> = crate::explorer::sortopts::SORT_COLUMNS
-            .into_iter()
+        let offered = self.sort_columns();
+        let mut children: Vec<MenuEntry> = offered
+            .iter()
+            .copied()
             .map(|column| {
                 checked_item(
                     crate::explorer::sortopts::column_label(column),
@@ -509,7 +537,7 @@ impl Explorer {
                 !sort.ascending,
             ),
             MenuEntry::Separator,
-            Self::then_submenu(sort),
+            Self::then_submenu(sort, &offered),
         ]);
         let label = t!("settings.sort_by");
         let access = own_access("sort_by", &label, None);
@@ -522,8 +550,9 @@ impl Explorer {
             children,
             shell: false,
             lazy: None,
-            // No entry of its own in Settings › Context menu: it goes with View.
-            key: None,
+            // No entry of its own in Settings › Context menu: it is shown or hidden with View,
+            // whose switch covers "Sort by" (#1372).
+            key: Some("view"),
             pin: None,
         }
     }
@@ -796,9 +825,25 @@ impl Explorer {
                 C::GoToLinkTarget,
             ));
         }
+        // A search result: the folder it is in, here (one hit) or in new tabs (#487, #695). It
+        // stands for "Open file location" of shortcuts too, as in File Explorer's results.
+        if self.search.mode {
+            if single {
+                entries.push(item(
+                    t!("menu.open_file_location"),
+                    None,
+                    C::OpenHitLocation,
+                ));
+            }
+            entries.push(item(
+                t!("menu.open_file_location_new_tab"),
+                None,
+                C::OpenHitLocationInNewTab,
+            ));
+        }
         // Single file: Windows "Open with"; shortcuts also get "Open file location".
         if single && !*is_dir {
-            if name.to_lowercase().ends_with(".lnk") {
+            if !self.search.mode && name.to_lowercase().ends_with(".lnk") {
                 entries.push(item(
                     lab("file_location", t!("menu.open_file_location")),
                     None,

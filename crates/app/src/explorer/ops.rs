@@ -18,10 +18,15 @@ use gpui::{
     Window, actions,
 };
 
+use super::dnd::Writable;
+use super::extract_undo::Made;
+use super::restore_undo::RestoreUndo;
 use super::{AppEvent, Explorer, spawn_thread};
+use crate::finish_first::deliver;
 use crate::shell::WindowRef;
 use crate::shell::{
-    ClipboardFiles, FileOp, Landing, OpOutcome, OpProgress, Placed, SettledOp, ShellError, Undo,
+    ClipboardFiles, FileOp, ItemFailure, Landing, OpOutcome, OpProgress, Placed, SettledOp,
+    ShellError, Undo,
 };
 use crate::text_input::{InputEvent, TextInput};
 
@@ -57,9 +62,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-delete", DeletePermanently, root),
         KeyBinding::new("f2", RenameFile, root),
         KeyBinding::new("ctrl-shift-n", NewFolder, root),
-        KeyBinding::new("ctrl-z", UndoFileOp, root),
-        KeyBinding::new("ctrl-y", RedoFileOp, root),
-        KeyBinding::new("ctrl-shift-z", RedoFileOp, root),
         // Ctrl+Z inside a text input undoes the typing (`text_input.rs`), not a file operation; Ctrl+Y
         // redoes nothing there either.
         KeyBinding::new("ctrl-y", gpui::NoAction, Some("TextInput")),
@@ -69,7 +71,20 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", RenameNext, Some("RenameBox")),
         KeyBinding::new("shift-tab", RenamePrev, Some("RenameBox")),
     ]);
+    // Also where no file list has the keyboard but files can be deleted or restored; the window
+    // hands them to its active pane there (`workspace/render.rs`).
+    for place in UNDO_CONTEXTS {
+        let place = Some(*place);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-z", UndoFileOp, place),
+            KeyBinding::new("ctrl-y", RedoFileOp, place),
+            KeyBinding::new("ctrl-shift-z", RedoFileOp, place),
+        ]);
+    }
 }
+
+/// Where Ctrl+Z and Ctrl+Y undo and redo file operations.
+pub(crate) const UNDO_CONTEXTS: &[&str] = &["Explorer", "Sidebar", "HomePage", "RecycleBin"];
 
 /// Undo history for file operations, global across windows and tabs like Explorer. Holds up to
 /// `UNDO_MAX`.
@@ -90,6 +105,27 @@ pub(crate) struct UndoEntry {
     pub(crate) undo: Undo,
     /// What redoes it once undone (see [`crate::shell::redo_of`]); `None` if it can't be redone.
     redo: Option<FileOp>,
+    /// An extraction: undone only while what it made is as it left it.
+    made: Option<Arc<Made>>,
+    /// See [`OpFollowUp::into_new`].
+    into_new: Option<PathBuf>,
+    /// It can't be undone. It stays in the history so that Ctrl+Z says so, instead of undoing
+    /// the operation before it.
+    blocked: bool,
+}
+
+impl UndoEntry {
+    const fn blocked(id: u64, verb: &'static str) -> Self {
+        Self {
+            id,
+            verb,
+            undo: Undo::Remove(Vec::new()),
+            redo: None,
+            made: None,
+            into_new: None,
+            blocked: true,
+        }
+    }
 }
 
 const UNDO_MAX: usize = 30;
@@ -109,15 +145,63 @@ impl UndoHistory {
         if fresh {
             RedoStack::clear(cx);
         }
+        Self::add(
+            cx,
+            UndoEntry {
+                id: 0,
+                verb,
+                undo,
+                redo,
+                made: None,
+                into_new: None,
+                blocked: false,
+            },
+        )
+    }
+
+    /// The operation just recorded moved items into `folder`, made for them.
+    fn last_moved_into_new(cx: &mut App, folder: PathBuf) {
+        if let Some(entry) = cx.default_global::<Self>().entries.last_mut() {
+            entry.into_new = Some(folder);
+        }
+    }
+
+    /// [`Self::push`] for an operation undone only while what it `made` is as it left it.
+    pub(super) fn push_checked(
+        cx: &mut App,
+        verb: &'static str,
+        undo: Undo,
+        made: Arc<Made>,
+    ) -> u64 {
+        let id = Self::push(cx, verb, undo, None, true);
+        if let Some(entry) = cx.global_mut::<Self>().entries.last_mut() {
+            entry.made = Some(made);
+        }
+        id
+    }
+
+    /// Records an operation that can't be undone: until a newer one is recorded, Ctrl+Z says so
+    /// and undoes nothing older.
+    pub(super) fn push_blocked(cx: &mut App, verb: &'static str) {
+        RedoStack::clear(cx);
+        Self::add(cx, UndoEntry::blocked(0, verb));
+    }
+
+    /// The operation `id`, taken to be undone, turned out not to be: it is back in its place, as
+    /// one that can't be.
+    fn block(cx: &mut App, id: u64, verb: &'static str) {
+        let entries = &mut cx.default_global::<Self>().entries;
+        let at = entries.partition_point(|e| e.id < id);
+        entries.insert(at, UndoEntry::blocked(id, verb));
+    }
+
+    /// Adds `entry` as the newest, with an id of its own.
+    fn add(cx: &mut App, mut entry: UndoEntry) -> u64 {
         let history = cx.default_global::<Self>();
         history.next_id += 1;
         let id = history.next_id;
-        history.entries.push(UndoEntry {
-            id,
-            verb,
-            undo,
-            redo,
-        });
+        entry.id = id;
+        history.entries.push(entry);
         if history.entries.len() > UNDO_MAX {
             history.entries.remove(0);
         }
@@ -127,7 +211,13 @@ impl UndoHistory {
     /// Whether this operation can still be undone (not undone yet, not dropped as too old).
     pub(crate) fn has(cx: &App, id: u64) -> bool {
         cx.try_global::<Self>()
-            .is_some_and(|h| h.entries.iter().any(|e| e.id == id))
+            .is_some_and(|h| h.entries.iter().any(|e| e.id == id && !e.blocked))
+    }
+
+    /// Whether this operation is there only to say that it can't be undone.
+    fn is_blocked(cx: &App, id: u64) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|h| h.entries.iter().any(|e| e.id == id && e.blocked))
     }
 
     /// Removes and returns this operation's entry, wherever it is in the history.
@@ -157,16 +247,23 @@ pub(crate) struct RedoEntry {
     /// Original operation (locale key, `op.*`).
     pub(crate) verb: &'static str,
     op: FileOp,
+    /// See [`OpFollowUp::into_new`].
+    into_new: Option<PathBuf>,
 }
 
 impl Global for RedoStack {}
 
 impl RedoStack {
-    fn push(cx: &mut App, verb: &'static str, op: FileOp) -> u64 {
+    fn push(cx: &mut App, verb: &'static str, op: FileOp, into_new: Option<PathBuf>) -> u64 {
         let stack = cx.default_global::<Self>();
         stack.next_id += 1;
         let id = stack.next_id;
-        stack.entries.push(RedoEntry { id, verb, op });
+        stack.entries.push(RedoEntry {
+            id,
+            verb,
+            op,
+            into_new,
+        });
         if stack.entries.len() > UNDO_MAX {
             stack.entries.remove(0);
         }
@@ -236,6 +333,10 @@ pub(crate) struct Renaming {
     /// A file just made by "New file…": the whole name is typed over, so a new extension is what
     /// the user asked for and isn't confirmed.
     pub(crate) fresh: bool,
+    /// The extension left out of the box while "Show file extensions" is off (`.docx`, with its
+    /// dot), put back on the typed name when it is checked and committed. Empty when the box
+    /// holds the whole name (extensions shown, folders, items without an extension).
+    pub(crate) hidden_ext: String,
     _subscriptions: [Subscription; 2],
 }
 
@@ -282,8 +383,8 @@ pub(crate) struct OpFollowUp {
     /// Start renaming once this item appears (new folder); `true`: a file from "New file…", whose
     /// whole name is selected.
     rename: Option<(Arc<str>, bool)>,
-    /// After delete: deleted names and the old cursor index. Once they leave the list, select the
-    /// item at that index.
+    /// After delete: deleted names and where the item after them is without them. Once they leave
+    /// the list, select the item at that index.
     deleted: Option<(Vec<Arc<str>>, usize)>,
     /// How to undo this operation (whatever completed, including before a cancel).
     undo: Option<Undo>,
@@ -318,9 +419,35 @@ pub(crate) struct OpFollowUp {
     /// of their properties, placed to run again without them ([`lossy_rerun`]): Fylix asks about
     /// them instead of reporting them.
     lossy: Option<Box<SettledOp>>,
+    /// This undoes a rename: what it renames back ([`renames_undone`]).
+    renamed_back: Vec<(PathBuf, PathBuf)>,
+    /// This undoes the operation with this id in [`UndoHistory`], and its verb.
+    undoing: Option<(u64, &'static str)>,
+    /// This is an undo: the folders items come back to or leave by it, which the sidebar's tree
+    /// may list where no pane shows them.
+    undone_in: Vec<PathBuf>,
+    /// "Move to new folder": the folder made for the move. Undoing it takes the folder away again
+    /// if nothing else is in it, and redoing it makes it anew.
+    into_new: Option<PathBuf>,
+    /// A restore from the Recycle Bin: how to undo it.
+    restore: Option<RestoreUndo>,
 }
 
 impl OpFollowUp {
+    /// A paste of `paths`: their names are what to select once it is done, the first (and how
+    /// many) what the job is called.
+    fn pasting(&mut self, paths: &[PathBuf]) {
+        self.select = paths
+            .iter()
+            .filter_map(|p| p.file_name())
+            .map(|n| Arc::from(n.to_string_lossy().as_ref()))
+            .collect();
+        self.subject = paths
+            .first()
+            .and_then(|p| p.file_name())
+            .map(|n| (n.to_string_lossy().into_owned(), paths.len()));
+    }
+
     /// Follow-up for the permanent half of a delete split by [`Explorer::ask_no_recycle_bin`]:
     /// same folder and reselect, no "moved to Recycle Bin" notice.
     pub(crate) fn purge_part(follow: &Self) -> Self {
@@ -403,7 +530,7 @@ pub(super) struct Awaited {
     rename_after_compress: Option<Arc<str>>,
     /// "New folder…" / "New file…" on a folder item, waiting for that folder's listing.
     create: Option<PendingCreate>,
-    /// After delete, wait for the items to disappear, then select the item at the old position.
+    /// After delete, wait for the items to disappear, then select the item at this index.
     reselect: Option<(Vec<Arc<str>>, usize)>,
 }
 
@@ -479,6 +606,26 @@ pub(crate) fn changes_share_list(op: &FileOp) -> bool {
     }
 }
 
+/// The folders `op` would copy or move into themselves, or into a folder inside them, as
+/// failures. With any, none of it is done: the same is no drop target at all (`dnd.rs`), and the
+/// copy engine would only find out after the items before it are done.
+fn into_itself(op: &FileOp) -> Vec<ItemFailure> {
+    let (FileOp::Copy { sources, dest } | FileOp::Move { sources, dest }) = op else {
+        return Vec::new();
+    };
+    sources
+        .iter()
+        .filter(|source| fylix_core::path::is_within(dest, source))
+        .map(|source| {
+            ItemFailure::new(
+                source.clone(),
+                fylix_core::failure::FailReason::Other,
+                t!("fail.into_itself").into_owned(),
+            )
+        })
+        .collect()
+}
+
 /// How a job ended: result, how to undo what completed, whether the external copy program took
 /// it over, for a copy or move the names its items landed under in the destination (Keep both
 /// gives some new ones) when known, and the items that failed only because the destination can't
@@ -493,8 +640,8 @@ type JobOutcome = (
 
 /// The names the top-level items of a settled copy or move land under in its destination: their
 /// own, a Keep both name, or for a folder that merged, the folder's. A copy beside itself is
-/// named by the system, so it isn't known.
-fn landed(settled: &SettledOp) -> Vec<Arc<str>> {
+/// named by the system: known once it is among `created`, what the copy reported making.
+fn landed(settled: &SettledOp, created: &[PathBuf]) -> Vec<Arc<str>> {
     use fylix_core::path::key as path_key;
     let (FileOp::Copy { sources, dest } | FileOp::Move { sources, dest }) = &settled.op else {
         return Vec::new();
@@ -506,14 +653,25 @@ fn landed(settled: &SettledOp) -> Vec<Arc<str>> {
         .filter(|item| path_key(&item.folder) == home)
         .map(|item| (path_key(&item.source), &item.landing))
         .collect();
+    let name_of = |path: &Path| {
+        path.file_name()
+            .map(|n| Arc::<str>::from(n.to_string_lossy().as_ref()))
+    };
+    let beside: std::collections::HashMap<String, Arc<str>> =
+        if tops.values().any(|l| **l == Landing::Duplicate) {
+            settled_copies(settled, created)
+                .into_iter()
+                .filter_map(|(source, copy)| Some((path_key(&source), name_of(&copy?)?)))
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
     sources
         .iter()
         .filter_map(|source| match tops.get(&path_key(source)) {
             Some(Landing::Renamed(name)) => Some(Arc::from(name.as_str())),
-            Some(Landing::Duplicate) => None,
-            _ => source
-                .file_name()
-                .map(|n| Arc::from(n.to_string_lossy().as_ref())),
+            Some(Landing::Duplicate) => beside.get(&path_key(source)).cloned(),
+            _ => name_of(source),
         })
         .collect()
 }
@@ -553,16 +711,81 @@ fn settled_copies(settled: &SettledOp, created: &[PathBuf]) -> Vec<(PathBuf, Opt
         .collect()
 }
 
+/// How a rename asked for outside a pane ended ([`JobEnv::rename`]).
+pub(crate) struct RenameEnd {
+    pub(crate) result: Result<OpOutcome, ShellError>,
+    pub(crate) undo: Option<Undo>,
+    /// The system's permission prompt was answered no: nothing ran.
+    pub(crate) refused: bool,
+}
+
 impl JobEnv {
-    /// Waits for this job's turn in the queue; `Err` if cancelled while waiting. Background
+    /// For a rename asked for outside a pane, in the Properties window: one settles no names with
+    /// the user, and neither waits for the drive nor goes to another program.
+    pub(crate) fn outside_pane(services: &super::Services, owner: Option<WindowRef>) -> Self {
+        let (asks, _) = flume::unbounded();
+        Self {
+            shell: Arc::clone(&services.shell),
+            fs: Arc::clone(&services.fs),
+            asks,
+            owner,
+            serialize: false,
+            verify: false,
+            external_copy: None,
+        }
+    }
+
+    /// Runs the rename `op` as the list runs its own, or as administrator (#586). Background
     /// thread.
+    pub(crate) fn rename(&self, op: &FileOp, as_admin: bool) -> RenameEnd {
+        let progress = Arc::new(OpProgress::default());
+        let (result, undo) = if as_admin {
+            (self.run_elevated(op, &progress, &[]).0, None)
+        } else {
+            let (result, undo, ..) = self.run(op, &progress);
+            (result, undo)
+        };
+        let refused = progress.refused.load(std::sync::atomic::Ordering::Relaxed);
+        RenameEnd {
+            result,
+            undo,
+            refused,
+        }
+    }
+
+    /// Waits for this job's turn in the queue (see `op_queue.rs` for who waits for whom); `Err`
+    /// if cancelled while waiting. `sources`: what a copy or move reads, measured only if it would
+    /// wait. Background thread.
     fn turn(
         &self,
-        paths: &[PathBuf],
+        claim: crate::op_queue::Claim,
+        sources: &[PathBuf],
         progress: &OpProgress,
     ) -> Result<crate::op_queue::Turn<'static>, OpOutcome> {
-        let keys = crate::op_queue::drive_keys(&*self.shell, paths.iter().map(PathBuf::as_path));
-        crate::op_queue::enter(keys, self.serialize, progress).ok_or(OpOutcome::Cancelled)
+        let fs = &*self.fs;
+        crate::op_queue::enter(claim, self.serialize, progress, || {
+            crate::op_queue::transfer_is_small(fs, sources)
+        })
+        .ok_or(OpOutcome::Cancelled)
+    }
+
+    /// [`Self::turn`] for `op`, on the drives of its paths.
+    fn op_turn(
+        &self,
+        op: &FileOp,
+        progress: &OpProgress,
+    ) -> Result<crate::op_queue::Turn<'static>, OpOutcome> {
+        let drives = self.drives(&op_paths(op));
+        let sources: &[PathBuf] = match op {
+            FileOp::Copy { sources, .. } | FileOp::Move { sources, .. } => sources,
+            _ => &[],
+        };
+        self.turn(crate::op_queue::Claim::of_op(op, drives), sources, progress)
+    }
+
+    /// The physical drives `paths` are on ([`crate::op_queue::drive_keys`]).
+    fn drives(&self, paths: &[PathBuf]) -> Vec<String> {
+        crate::op_queue::drive_keys(&*self.shell, paths.iter().map(PathBuf::as_path))
     }
 
     /// Runs an operation: hands copies and moves to the external copy program when set, otherwise
@@ -573,6 +796,29 @@ impl JobEnv {
         // instead of leaving it running forever.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_job(op, progress)))
             .unwrap_or_else(|_| (Err(job_crashed()), None, false, None, None))
+    }
+
+    /// A paste of files the clipboard lists that aren't there (#678): the clipboard's data object
+    /// itself goes to the copy engine, which is what makes a virtual machine's tools bring them
+    /// over. In the destination drive's turn, like any copy. Background thread with OLE
+    /// (`clipboard_thread`).
+    fn run_clipboard_object(
+        &self,
+        dest: &Path,
+        progress: &Arc<OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+        // Its size is unknown until the files come: a large transfer into `dest`.
+        let dest = [dest.to_path_buf()];
+        let claim = crate::op_queue::Claim::new(
+            self.drives(&dest),
+            dest.iter().map(PathBuf::as_path),
+            crate::op_queue::Load::Heavy,
+        );
+        let _turn = match self.turn(claim, &[], progress) {
+            Ok(turn) => turn,
+            Err(outcome) => return (Ok(outcome), None),
+        };
+        crate::platform::sys::paste_clipboard_object(&dest[0], self.owner, progress)
     }
 
     /// Settles the name conflicts of a copy or move with the user before it runs (see
@@ -593,6 +839,10 @@ impl JobEnv {
             let refused = std::io::Error::other(t!("error.share_list").into_owned());
             return (Err(refused.into()), None, false, None, None);
         }
+        let failed = into_itself(op);
+        if !failed.is_empty() {
+            return (Err(ShellError::Items { failed }), None, false, None, None);
+        }
         // Servers (SFTP, WebDAV) are Fylix's own: the external copy program and verify-after-copy
         // only see local and network-share paths.
         let remote = op_paths(op)
@@ -610,8 +860,8 @@ impl JobEnv {
                 ),
             }
         }
-        let _turn = if op.listed() {
-            match self.turn(&op_paths(op), progress) {
+        let turn = if op.listed() {
+            match self.op_turn(op, progress) {
                 Ok(turn) => Some(turn),
                 Err(outcome) => return (Ok(outcome), None, false, None, None),
             }
@@ -619,7 +869,7 @@ impl JobEnv {
             None
         };
         if !matches!(op, FileOp::Copy { .. } | FileOp::Move { .. }) {
-            let (result, undo) = self.shell.file_op_tracked(op, self.owner, progress);
+            let (result, undo) = self.run_in_place(op, progress);
             return (result, undo, false, None, None);
         }
         // Once its turn has come, so what it reads is what the destination holds when it runs.
@@ -631,6 +881,9 @@ impl JobEnv {
             }
             Err(outcome) => return (Ok(outcome), None, false, None, None),
         };
+        if let Some(turn) = &turn {
+            turn.makes(&settled);
+        }
         let (result, undo) = self.shell.file_op_settled(&settled, self.owner, progress);
         let result = self.verified(&settled, remote, result, undo.as_ref(), progress);
         // Looked into only when items failed: nothing more to do otherwise.
@@ -638,7 +891,12 @@ impl JobEnv {
             Err(ShellError::Items { failed }) => lossy_rerun(&settled, failed).map(Box::new),
             _ => None,
         };
-        (result, undo, false, Some(landed(&settled)), lossy)
+        let created = match &undo {
+            Some(Undo::Remove(created)) => created.as_slice(),
+            _ => &[],
+        };
+        let names = landed(&settled, created);
+        (result, undo, false, Some(names), lossy)
     }
 
     /// `result` of a settled copy, with the copies read back and compared with their sources
@@ -671,12 +929,14 @@ impl JobEnv {
         progress: &Arc<OpProgress>,
     ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let paths = op_paths(&settled.op);
-            let _turn = match self.turn(&paths, progress) {
+            let turn = match self.op_turn(&settled.op, progress) {
                 Ok(turn) => turn,
                 Err(outcome) => return (Ok(outcome), None),
             };
-            let remote = paths.iter().any(|p| fylix_core::remote::is_remote(p));
+            turn.makes(settled);
+            let remote = op_paths(&settled.op)
+                .iter()
+                .any(|p| fylix_core::remote::is_remote(p));
             let (result, undo) = self.shell.file_op_settled(settled, self.owner, progress);
             let result = self.verified(settled, remote, result, undo.as_ref(), progress);
             (result, undo)
@@ -695,7 +955,7 @@ impl JobEnv {
         earlier: &[(super::conflicts::Conflict, super::conflicts::Choice)],
     ) -> (Result<OpOutcome, ShellError>, Option<Vec<Arc<str>>>) {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _turn = match self.turn(&op_paths(op), progress) {
+            let turn = match self.op_turn(op, progress) {
                 Ok(turn) => turn,
                 Err(outcome) => return (Ok(outcome), None),
             };
@@ -707,16 +967,72 @@ impl JobEnv {
             } else {
                 SettledOp::plain(op.clone())
             };
+            turn.makes(&settled);
             let result = self.shell.file_op_elevated(&settled, self.owner, progress);
-            (result, Some(landed(&settled)))
+            (result, Some(landed(&settled, &[])))
         }))
         .unwrap_or_else(|_| (Err(job_crashed()), None))
+    }
+
+    /// Runs an operation that is neither a copy nor a move. Of a rename, the folders a running
+    /// copy or move is still putting items into are left out and reported as still in use
+    /// ([`crate::op_queue::is_being_filled`]). Background thread.
+    fn run_in_place(
+        &self,
+        op: &FileOp,
+        progress: &Arc<OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+        let renamed: Vec<&PathBuf> = match op {
+            FileOp::Rename { path, .. } => vec![path],
+            FileOp::RenameMany { items } => items.iter().map(|(path, _)| path).collect(),
+            _ => Vec::new(),
+        };
+        let busy: Vec<PathBuf> = renamed
+            .into_iter()
+            .filter(|path| crate::op_queue::is_being_filled(&*self.fs, path))
+            .cloned()
+            .collect();
+        if busy.is_empty() {
+            return self.shell.file_op_tracked(op, self.owner, progress);
+        }
+        log::info!("not renamed, still being copied into: {busy:?}");
+        let rest: Vec<(PathBuf, String)> = match op {
+            FileOp::RenameMany { items } => items
+                .iter()
+                .filter(|(path, _)| !busy.contains(path))
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        let (result, undo) = if rest.is_empty() {
+            (Ok(OpOutcome::Done), None)
+        } else {
+            let rest = FileOp::RenameMany { items: rest };
+            self.shell.file_op_tracked(&rest, self.owner, progress)
+        };
+        let mut failed: Vec<crate::shell::ItemFailure> = busy.into_iter().map(still_busy).collect();
+        let result = match result {
+            Ok(OpOutcome::Done) => Err(ShellError::Items { failed }),
+            Err(ShellError::Items { failed: others }) => {
+                failed.extend(others);
+                Err(ShellError::Items { failed })
+            }
+            other => other,
+        };
+        (result, undo)
     }
 
     /// Runs an undo after waiting for its turn on the drives it touches. Background thread.
     fn undo(&self, undo: &Undo, progress: &Arc<OpProgress>) -> Result<OpOutcome, ShellError> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _turn = match self.turn(&crate::op_queue::undo_paths(undo), progress) {
+            let drives = self.drives(&crate::op_queue::undo_paths(undo));
+            // Items going back to another volume are copied there: measured like a copy.
+            let sources: Vec<PathBuf> = match undo {
+                Undo::PutBack(items) => items.iter().map(|i| PathBuf::from(&i.now)).collect(),
+                Undo::Remove(_) => Vec::new(),
+            };
+            let claim = crate::op_queue::Claim::of_undo(undo, drives);
+            let _turn = match self.turn(claim, &sources, progress) {
                 Ok(turn) => turn,
                 Err(outcome) => return Ok(outcome),
             };
@@ -874,6 +1190,15 @@ fn reruns(rerun: &SettledOp, failure: &crate::shell::ItemFailure) -> bool {
         })
 }
 
+/// The failure of an item something is still at work on: it can be tried again in a moment.
+pub(crate) fn still_busy(path: PathBuf) -> crate::shell::ItemFailure {
+    crate::shell::ItemFailure::new(
+        path,
+        fylix_core::failure::FailReason::StillBusy,
+        String::new(),
+    )
+}
+
 /// The items of the settled copy or move `settled` that failed only because the destination can't
 /// keep some of their properties ([`FailReason::PropertiesLost`]: alternate data streams or
 /// extended attributes on an exFAT drive, #613), placed where they were going, to run again
@@ -999,6 +1324,39 @@ pub(crate) struct PropertiesAsk {
     dest: Option<PathBuf>,
 }
 
+/// How long after an operation of Fylix's own changed the folder shown its watch has to report it
+/// before the folder is listed again ([`Explorer::expect_change_notice`]).
+const CHANGE_NOTICE_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+impl Explorer {
+    /// An operation of Fylix's own changed the folder shown: unless the list changes within
+    /// [`CHANGE_NOTICE_WAIT`] (its watch told of the change), the folder is listed again. On one
+    /// PC the watch told of nothing, and what Fylix had just made only showed after F5 (#1130).
+    /// Where the watch works the list has changed by then, and nothing more is done.
+    fn expect_change_notice(&mut self, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let (generation, version) = (model.generation, model.version);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CHANGE_NOTICE_WAIT).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(model) = this.model.as_ref() else {
+                    return;
+                };
+                if model.generation == generation && model.version == version {
+                    log::info!(
+                        "no change notice for {} after an operation there: listing it again",
+                        model.path.display()
+                    );
+                    this.reload(cx);
+                }
+            });
+        })
+        .detach();
+    }
+}
+
 /// Folders whose changes never reach the watcher: SFTP/WebDAV servers and WSL's 9P share. After
 /// an operation of Fylix's own the list is read again (local disks and SMB deliver events).
 fn sends_no_changes(path: &Path) -> bool {
@@ -1023,6 +1381,71 @@ pub(crate) fn removed_paths(op: &FileOp, result: &Result<OpOutcome, ShellError>)
             .cloned()
             .collect(),
         // Cancelled or failed as a whole: what was done shows when the search runs again.
+        _ => Vec::new(),
+    }
+}
+
+/// The items a finished rename gave another name: their old paths and the new ones. `undo` has the
+/// ones it reached, under the names they got; without it (run as administrator) a rename that is
+/// done reached them all.
+fn renamed_paths(
+    op: &FileOp,
+    undo: Option<&Undo>,
+    result: &Result<OpOutcome, ShellError>,
+) -> Vec<(PathBuf, PathBuf)> {
+    let asked = match op {
+        FileOp::Rename { path, new_name } => vec![(path.clone(), path.with_file_name(new_name))],
+        FileOp::RenameMany { items } => items
+            .iter()
+            .map(|(path, new_name)| (path.clone(), path.with_file_name(new_name)))
+            .collect(),
+        _ => return Vec::new(),
+    };
+    match undo {
+        Some(undo) => renames_undone(undo)
+            .into_iter()
+            .map(|(now, before)| (before, now))
+            .collect(),
+        None if matches!(result, Ok(OpOutcome::Done)) => asked,
+        None => Vec::new(),
+    }
+}
+
+/// What undoing a rename renames back: where each item is, and where it goes. None for the undo
+/// of anything else, whose items come back from another folder.
+fn renames_undone(undo: &Undo) -> Vec<(PathBuf, PathBuf)> {
+    let Undo::PutBack(items) = undo else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let now = Path::new(&item.now);
+            if !super::same_folder(now.parent()?, &item.parent) {
+                return None;
+            }
+            // Its folder as the list has it: the engine may say it in another form.
+            let now = item.parent.join(now.file_name()?);
+            Some((now, item.parent.join(&item.name)))
+        })
+        .collect()
+}
+
+/// Of `renames`, what an undo that ended with `result` renamed back: all but the ones that failed.
+/// Cancelled, or failed as a whole, it doesn't say.
+fn renamed_back(
+    renames: Vec<(PathBuf, PathBuf)>,
+    result: &Result<OpOutcome, ShellError>,
+) -> Vec<(PathBuf, PathBuf)> {
+    match result {
+        Ok(OpOutcome::Done) => renames,
+        Err(ShellError::Items { failed }) => renames
+            .into_iter()
+            .filter(|(now, before)| {
+                let is = |path: &Path| failed.iter().any(|f| super::same_folder(&f.path, path));
+                !is(now) && !is(before)
+            })
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -1103,6 +1526,8 @@ fn verify_copies(
         };
         let found = fylix_core::verify::compare(&source, &copy, &progress.cancel, &mut |n| {
             progress.work_done.fetch_add(n, Ordering::Relaxed);
+            // Between two blocks read: a paused job waits here.
+            progress.wait_if_paused();
         });
         for mismatch in found {
             let name = mismatch.path.display().to_string();
@@ -1215,20 +1640,7 @@ impl Explorer {
             paths: targets.into_iter().map(|(p, _)| p).collect(),
             cut,
         };
-        let count = files.paths.len();
-        let shell = Arc::clone(&self.services.shell);
-        let tx = self.events_tx.clone();
-        spawn_thread("clipboard", move || {
-            let result = shell.set_clipboard_files(&files);
-            let _ = tx.send(AppEvent::ClipboardSet {
-                result,
-                cut,
-                count,
-                parent,
-                names,
-            });
-        });
-        cx.notify();
+        self.set_clipboard(files, parent, names, cx);
     }
 
     pub(super) fn handle_clipboard_set(
@@ -1254,10 +1666,18 @@ impl Explorer {
 
     /// Which of these names are currently cut and pending paste (drawn translucent).
     pub(crate) fn cut_flags(&self, names: &[Arc<str>], cx: &App) -> Vec<bool> {
-        let marks = cx.try_global::<CutMarks>().filter(|m| {
-            m.seq == self.services.shell.clipboard_seq()
-                && self.current_path() == Some(m.parent.as_path())
-        });
+        match self.current_path() {
+            Some(dir) => self.cut_flags_in(dir, names, cx),
+            None => vec![false; names.len()],
+        }
+    }
+
+    /// [`Self::cut_flags`] for the items `names` of the folder `dir`, which needn't be the one
+    /// shown (a search hit's).
+    pub(crate) fn cut_flags_in(&self, dir: &Path, names: &[Arc<str>], cx: &App) -> Vec<bool> {
+        let marks = cx
+            .try_global::<CutMarks>()
+            .filter(|m| m.seq == self.services.shell.clipboard_seq() && m.parent.as_path() == dir);
         names
             .iter()
             .map(|n| marks.is_some_and(|m| m.names.contains(n)))
@@ -1268,6 +1688,15 @@ impl Explorer {
         let Some(dest) = self.current_path().map(PathBuf::from) else {
             return;
         };
+        self.paste_into(dest, cx);
+    }
+
+    /// Pastes the clipboard's files into `dest`, the folder shown; after the copies under way are
+    /// on the clipboard ([`Self::paste_after_copying`]).
+    pub(super) fn paste_into(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
+        if Self::paste_after_copying(&dest, cx) {
+            return;
+        }
         let shell = Arc::clone(&self.services.shell);
         let env = self.job_env(true, cx);
         let tx = self.events_tx.clone();
@@ -1304,19 +1733,18 @@ impl Explorer {
                 {
                     Ok(OpOutcome::Done)
                 }
+                // Copied files not there, a virtual machine's (#678): see `paste_not_there`.
+                Ok(Some((files, _)))
+                    if !files.cut && files.paths.iter().any(|p| absent(&*env.fs, p)) =>
+                {
+                    verb = "op.copy";
+                    paste_not_there(&files.paths, &dest, &env, &progress, &mut follow)
+                }
                 Ok(Some((files, seq))) => {
-                    follow.select = files
-                        .paths
-                        .iter()
-                        .filter_map(|p| p.file_name())
-                        .map(|n| Arc::from(n.to_string_lossy().as_ref()))
-                        .collect();
+                    follow.pasting(&files.paths);
                     let cut = files.cut;
-                    follow.subject = files
-                        .paths
-                        .first()
-                        .and_then(|p| p.file_name())
-                        .map(|n| (n.to_string_lossy().into_owned(), files.paths.len()));
+                    // Kept until they are copied.
+                    let late = super::late_files::fetch(&files.paths, &progress.cancel);
                     let op = if cut {
                         FileOp::Move {
                             sources: files.paths,
@@ -1329,14 +1757,8 @@ impl Explorer {
                         }
                     };
                     verb = op.verb();
-                    let (result, undo, handed_off, landed, lossy) = env.run(&op, &progress);
-                    if let Some(names) = landed {
-                        follow.select = names;
-                    }
-                    follow.undo = undo;
-                    follow.lossy = lossy;
-                    follow.op = Some(Box::new(op));
-                    follow.handed_off = handed_off;
+                    let result = run_pasted(op, &env, &progress, &mut follow);
+                    drop(late);
                     // Like Explorer, cut items leave the clipboard once pasted.
                     if cut && matches!(result, Ok(OpOutcome::Done)) {
                         shell.clear_clipboard_if(seq);
@@ -1344,11 +1766,12 @@ impl Explorer {
                     result
                 }
             };
-            let _ = tx.send(AppEvent::OpFinished {
+            let finished = AppEvent::OpFinished {
                 verb,
                 result,
                 follow: Box::new(follow),
-            });
+            };
+            deliver(&tx, finished);
         });
         cx.notify();
     }
@@ -1409,6 +1832,28 @@ impl Explorer {
         is_move: bool,
         cx: &mut Context<Self>,
     ) {
+        self.run_transfer_with(sources, dest, is_move, Writable::default(), cx);
+    }
+
+    /// Copies files another program dropped; those in `writable` stay writable (#482).
+    pub(super) fn run_dropped_copy(
+        &mut self,
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        writable: Writable,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_transfer_with(sources, dest, false, writable, cx);
+    }
+
+    fn run_transfer_with(
+        &mut self,
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        is_move: bool,
+        writable: Writable,
+        cx: &mut Context<Self>,
+    ) {
         let touched = Some(dest.clone());
         let names: Vec<Arc<str>> = sources
             .iter()
@@ -1427,25 +1872,50 @@ impl Explorer {
         let (job, progress) = self.track_op(op.verb(), op.subject(), true, cx);
         spawn_thread("transfer", move || {
             let verb = op.verb();
-            let (result, undo, handed_off, landed, lossy) = env.run(&op, &progress);
+            // Dropped files the program they come from is still writing are waited for first.
+            let sources: &[PathBuf] = match &op {
+                FileOp::Copy { sources, .. } | FileOp::Move { sources, .. } => sources,
+                _ => &[],
+            };
+            let dropped = super::dnd::settle(sources, &progress);
+            let (result, undo, handed_off, landed, lossy) = if dropped.is_some() {
+                env.run(&op, &progress)
+            } else {
+                (Ok(OpOutcome::Cancelled), None, false, None, None)
+            };
+            let result = match (dropped, &landed, &arrive) {
+                (Some(dropped), Some(names), Some((dest, _))) if !handed_off => {
+                    dropped.checked(result, sources, dest, names)
+                }
+                _ => result,
+            };
+            if !writable.is_empty()
+                && matches!(result, Ok(OpOutcome::Done))
+                && let (Some(names), Some((dest, _))) = (&landed, &arrive)
+            {
+                writable.unlock_copies(dest, names);
+            }
             let arrive = match (landed, arrive) {
                 (Some(names), Some((dir, _))) => Some((dir, names)),
                 (_, arrive) => arrive,
             };
-            let _ = tx.send(AppEvent::OpFinished {
-                verb,
-                result,
-                follow: Box::new(OpFollowUp {
-                    undo,
-                    job,
-                    op: Some(Box::new(op)),
-                    handed_off,
-                    touched,
-                    arrive,
-                    lossy,
-                    ..OpFollowUp::default()
-                }),
-            });
+            deliver(
+                &tx,
+                AppEvent::OpFinished {
+                    verb,
+                    result,
+                    follow: Box::new(OpFollowUp {
+                        undo,
+                        job,
+                        op: Some(Box::new(op)),
+                        handed_off,
+                        touched,
+                        arrive,
+                        lossy,
+                        ..OpFollowUp::default()
+                    }),
+                },
+            );
         });
         cx.notify();
     }
@@ -1471,11 +1941,14 @@ impl Explorer {
                 ..OpFollowUp::default()
             };
             let result = stage_and_move_virtual(drop, dest, &env, &progress, &mut follow);
-            let _ = tx.send(AppEvent::OpFinished {
-                verb: "op.copy",
-                result,
-                follow: Box::new(follow),
-            });
+            deliver(
+                &tx,
+                AppEvent::OpFinished {
+                    verb: "op.copy",
+                    result,
+                    follow: Box::new(follow),
+                },
+            );
         });
         cx.notify();
     }
@@ -1505,10 +1978,32 @@ impl Explorer {
         if targets.is_empty() {
             return;
         }
-        let cursor = self.current_cursor().unwrap_or(0);
         let (paths, names): (Vec<_>, Vec<_>) = targets.into_iter().unzip();
-        let reselect = (!self.search.mode).then_some((names, cursor));
+        let reselect = (!self.search.mode).then(|| {
+            let ix = self.place_once_gone(&names);
+            (names, ix)
+        });
         self.delete_paths(paths, recycle, reselect, window, cx);
+    }
+
+    /// Where the item to select is once the items `names` have left the list: the one after the
+    /// cursor (or the cursor's own, if it stays), counted without the ones that go, which the
+    /// cursor may be in the middle or at the end of (#1587). A folder expanded in place takes the
+    /// rows under it along. Without a cursor, the one after the last item that goes.
+    fn place_once_gone(&self, names: &[Arc<str>]) -> usize {
+        let Some(view) = self.view() else {
+            return 0;
+        };
+        let gone: HashSet<&str> = names.iter().map(|n| &**n).collect();
+        let goes = |name: &str| {
+            std::iter::successors(Some(name), |n| fylix_core::tree::parent(n))
+                .any(|n| gone.contains(n))
+        };
+        let cursor = self
+            .cursor
+            .or_else(|| view.iter().rposition(|e| gone.contains(&*e.name)))
+            .unwrap_or(0);
+        view.iter().take(cursor).filter(|e| !goes(&e.name)).count()
     }
 
     /// Files let go on the Recycle Bin (`dnd.rs`): recycled, or deleted permanently, asking first
@@ -1526,8 +2021,8 @@ impl Explorer {
         self.delete_paths(paths, recycle, None, window, cx);
     }
 
-    /// Recycles or deletes `paths`; `reselect` is the selection's names and the cursor, for the
-    /// list to select what takes their place.
+    /// Recycles or deletes `paths`; `reselect` is the selection's names and where the item after
+    /// them is without them ([`Self::place_once_gone`]), for the list to select it.
     fn delete_paths(
         &mut self,
         paths: Vec<PathBuf>,
@@ -1578,8 +2073,9 @@ impl Explorer {
         }
     }
 
-    /// Deleted items have left the list: select the item at the old position so Delete can be
-    /// pressed again.
+    /// Deleted items have left the list: select the item after them, or the last one left, so
+    /// Delete can be pressed again. One in a collapsed section can't be seen, so the nearest one
+    /// on screen is taken instead (none when every section is collapsed).
     pub(super) fn try_reselect_after_delete(&mut self) {
         let Some((names, ix)) = &self.awaited.reselect else {
             return;
@@ -1590,8 +2086,10 @@ impl Explorer {
         }
         let ix = *ix;
         self.awaited.reselect = None;
-        if !view.is_empty() {
-            let ix = ix.min(view.len() - 1);
+        let on_screen = self
+            .skip_collapsed(ix, true)
+            .or_else(|| self.skip_collapsed(ix, false));
+        if let Some(ix) = on_screen {
             self.selection.select_only(&view, ix);
             self.cursor = Some(ix);
             self.scroll_to_index(ix, ScrollStrategy::Nearest);
@@ -1668,17 +2166,27 @@ impl Explorer {
             .shown
             .as_deref()
             .unwrap_or_else(|| fylix_core::tree::leaf(&name));
-        let range = if fresh || entry.shown.is_some() {
-            0..leaf.len()
+        // With extensions hidden, the box holds only the stem, as in File Explorer, so the
+        // extension can't be edited by mistake; it is put back on commit.
+        let hide = !self.display.show_extensions && !entry.is_dir_like() && entry.shown.is_none();
+        let (stem, hidden_ext) = if hide {
+            fylix_core::path::split_hidden_extension(leaf)
+        } else {
+            (leaf, "")
+        };
+        let range = if fresh || entry.shown.is_some() || hide {
+            0..stem.len()
         } else {
             fylix_core::path::rename_selection(leaf, entry.is_dir_like())
         };
-        let text = leaf.to_string();
+        let text = stem.to_string();
+        let hidden_ext = hidden_ext.to_owned();
+        let max_len = fylix_core::path::NAME_MAX.saturating_sub(hidden_ext.len());
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", cx);
             // No name can be longer, so typing or pasting stops there, as in File Explorer's
-            // rename box (#645).
-            input.set_max_len(fylix_core::path::NAME_MAX);
+            // rename box (#645); the hidden extension counts.
+            input.set_max_len(max_len);
             input.set_text(text, cx);
             input.select_range(range, cx);
             input
@@ -1712,6 +2220,7 @@ impl Explorer {
             batch: Vec::new(),
             problem: None,
             fresh,
+            hidden_ext,
             _subscriptions: subscriptions,
         });
         self.error = None;
@@ -1724,7 +2233,11 @@ impl Explorer {
         let Some(renaming) = self.renaming.as_mut() else {
             return;
         };
-        let problem = typing_problem(renaming.input.read(cx).text());
+        let problem = typing_problem(&format!(
+            "{}{}",
+            renaming.input.read(cx).text(),
+            renaming.hidden_ext
+        ));
         if renaming.problem != problem {
             renaming.problem = problem;
             cx.notify();
@@ -1808,7 +2321,20 @@ impl Explorer {
                 window.focus(list, cx);
             }
         };
-        let typed = renaming.input.read(cx).text().to_owned();
+        let mut typed = renaming.input.read(cx).text().to_owned();
+        // An empty box cancels, whatever extension is hidden; otherwise the hidden extension goes
+        // back on, so every check below sees the final full name.
+        // Spaces typed at the end of the visible part would end up inside the name (#998); a name
+        // that had some and wasn't edited keeps them.
+        if !typed.trim().is_empty() {
+            let old = fylix_core::tree::leaf(&renaming.name);
+            if !renaming.hidden_ext.is_empty()
+                && old.strip_suffix(&*renaming.hidden_ext) != Some(typed.as_str())
+            {
+                typed.truncate(typed.trim_end().len());
+            }
+            typed.push_str(&renaming.hidden_ext);
+        }
         let new_name = typed.trim().to_owned();
         if renaming.batch.len() <= 1
             && let Some(shown) = self.view().and_then(|v| {
@@ -1934,10 +2460,9 @@ impl Explorer {
         }
     }
 
-    /// Multi-item rename like Explorer: the typed name minus extension becomes the stem, and items
-    /// are
-    /// renamed in display order to "name (1)", "name (2)", ... keeping their own extensions.
-    /// Runs as one operation with a single undo.
+    /// Multi-item rename like Explorer: the typed name minus extension becomes the stem, and the
+    /// items keep their own extensions, named as [`batch_names`] says in display order. Runs as
+    /// one operation with a single undo.
     fn commit_batch_rename(
         &mut self,
         dir: &Path,
@@ -1958,18 +2483,24 @@ impl Explorer {
         } else {
             typed.to_owned()
         };
-        let items: Vec<(PathBuf, String)> = renaming
+        let picked: Vec<(&Arc<str>, String)> = renaming
             .batch
             .iter()
-            .enumerate()
-            .filter_map(|(ix, name)| {
+            .filter_map(|name| {
                 let entry = view.iter().find(|e| e.name == *name)?;
                 let ext = (!entry.is_dir_like())
                     .then(|| Path::new(&**name).extension())
                     .flatten()
                     .map_or_default(|e| format!(".{}", e.to_string_lossy()));
-                let new_name = format!("{stem} ({}){ext}", ix + 1);
-                (new_name != fylix_core::tree::leaf(name)).then(|| (dir.join(&**name), new_name))
+                Some((name, ext))
+            })
+            .collect();
+        let exts: Vec<&str> = picked.iter().map(|(_, ext)| ext.as_str()).collect();
+        let items: Vec<(PathBuf, String)> = picked
+            .iter()
+            .zip(batch_names(&stem, &exts))
+            .filter_map(|((name, _), new_name)| {
+                (new_name != fylix_core::tree::leaf(name)).then(|| (dir.join(&***name), new_name))
             })
             .collect();
         if items.is_empty() {
@@ -2144,8 +2675,8 @@ impl Explorer {
 
     /// "Move to new folder": creates a folder here, moves the selection into it, then starts
     /// renaming it.
-    /// Both steps run in order on one background thread. Ctrl+Z undoes the move and leaves the
-    /// empty folder.
+    /// Both steps run in order on one background thread. Ctrl+Z undoes the move and takes the
+    /// folder away again.
     pub(super) fn move_into_new_folder(&mut self, cx: &mut Context<Self>) {
         if self.search.mode {
             return;
@@ -2178,7 +2709,7 @@ impl Explorer {
             parent: parent.clone(),
             name: name.clone(),
         };
-        let mv = FileOp::Move {
+        let mut mv = FileOp::Move {
             sources,
             dest: parent.join(&name),
         };
@@ -2190,30 +2721,43 @@ impl Explorer {
         self.notice.text = None;
         let (job, progress) = self.track_op(mv.verb(), mv.subject(), mv.listed(), cx);
         spawn_thread("move-to-new-folder", move || {
-            let (created, _) = shell.file_op_tracked(&create, owner, &progress);
+            let (created, made) = shell.file_op_tracked(&create, owner, &progress);
             if let Err(error) = created {
-                let _ = tx.send(AppEvent::OpFinished {
-                    verb: create.verb(),
-                    result: Err(error),
-                    follow: Box::new(OpFollowUp {
-                        job,
-                        ..OpFollowUp::default()
-                    }),
-                });
+                deliver(
+                    &tx,
+                    AppEvent::OpFinished {
+                        verb: create.verb(),
+                        result: Err(error),
+                        follow: Box::new(OpFollowUp {
+                            job,
+                            ..OpFollowUp::default()
+                        }),
+                    },
+                );
                 return;
             }
+            // Into the folder just made, never one by its name that the list doesn't show.
+            let mut into_new = None;
+            if let FileOp::Move { dest, .. } = &mut mv {
+                *dest = made_item(made.as_ref(), dest);
+                into_new = Some(dest.clone());
+            }
             let (result, undo, _, _, lossy) = env.run(&mv, &progress);
-            let _ = tx.send(AppEvent::OpFinished {
-                verb: mv.verb(),
-                result,
-                follow: Box::new(OpFollowUp {
-                    undo,
-                    job,
-                    op: Some(Box::new(mv)),
-                    lossy,
-                    ..follow
-                }),
-            });
+            deliver(
+                &tx,
+                AppEvent::OpFinished {
+                    verb: mv.verb(),
+                    result,
+                    follow: Box::new(OpFollowUp {
+                        undo,
+                        job,
+                        op: Some(Box::new(mv)),
+                        lossy,
+                        into_new,
+                        ..follow
+                    }),
+                },
+            );
         });
         cx.notify();
     }
@@ -2266,13 +2810,13 @@ impl Explorer {
 
     /// Ctrl+Z: undoes the last file operation from any tab. Restored items in the current folder
     /// get selected.
-    pub(super) fn undo_file_op(&mut self, _: &UndoFileOp, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn undo_file_op(&mut self, _: &UndoFileOp, _: &mut Window, cx: &mut Context<Self>) {
         let last = UndoHistory::last(cx).map(|e| e.id);
         self.undo_by_id(last, cx);
     }
 
     /// Ctrl+Y / Ctrl+Shift+Z: redoes the last undone file operation.
-    pub(super) fn redo_file_op(&mut self, _: &RedoFileOp, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn redo_file_op(&mut self, _: &RedoFileOp, _: &mut Window, cx: &mut Context<Self>) {
         let last = RedoStack::last(cx).map(|e| e.id);
         self.redo_by_id(last, cx);
     }
@@ -2303,6 +2847,7 @@ impl Explorer {
             dest,
             select,
             redone: Some(entry.verb),
+            into_new: entry.into_new,
             ..OpFollowUp::default()
         };
         self.run_op(entry.op, follow, cx);
@@ -2315,6 +2860,11 @@ impl Explorer {
     }
 
     fn undo_by_id(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
+        if id.is_some_and(|id| UndoHistory::is_blocked(cx, id)) {
+            self.notice.text = Some(t!("undo.blocked").into_owned());
+            cx.notify();
+            return;
+        }
         let Some(entry) = id.and_then(|id| UndoHistory::take(cx, id)) else {
             self.notice.text = Some(t!("undo.nothing").into_owned());
             cx.notify();
@@ -2328,6 +2878,10 @@ impl Explorer {
             dest: entry.undo.target_dir().map(Path::to_path_buf),
             select,
             redo: entry.redo.clone().map(|op| Box::new((entry.verb, op))),
+            renamed_back: renames_undone(&entry.undo),
+            undoing: Some((entry.id, entry.verb)),
+            undone_in: undone_in(&entry.undo),
+            into_new: entry.into_new.clone(),
             ..OpFollowUp::default()
         };
         let env = self.job_env(false, cx);
@@ -2338,12 +2892,26 @@ impl Explorer {
         let (job, progress) = self.track_op("op.undo", undo_subject(&entry.undo), true, cx);
         let follow = OpFollowUp { job, ..follow };
         spawn_thread("undo", move || {
-            let result = env.undo(&entry.undo, &progress);
-            let _ = tx.send(AppEvent::OpFinished {
-                verb: "op.undo",
-                result,
-                follow: Box::new(follow),
-            });
+            let result = match &entry.made {
+                Some(made) if !made.untouched() => {
+                    Err(ShellError::ChangedSince { name: made.name() })
+                }
+                _ => env.undo(&entry.undo, &progress),
+            };
+            // Only goes while it is empty.
+            if let (Some(folder), Ok(OpOutcome::Done)) = (&entry.into_new, &result)
+                && let Err(e) = std::fs::remove_dir(folder)
+            {
+                log::info!("undo: {} stays: {e}", folder.display());
+            }
+            deliver(
+                &tx,
+                AppEvent::OpFinished {
+                    verb: "op.undo",
+                    result,
+                    follow: Box::new(follow),
+                },
+            );
         });
         cx.notify();
     }
@@ -2525,17 +3093,20 @@ impl Explorer {
         spawn_thread("file-op-elevated", move || {
             let (result, landed) = env.run_elevated(&op, &progress, &answers);
             let refused = progress.refused.load(std::sync::atomic::Ordering::Relaxed);
-            let _ = tx.send(AppEvent::OpFinished {
-                verb,
-                result,
-                follow: Box::new(OpFollowUp {
-                    job,
-                    arrive: dest.zip(landed),
-                    op: Some(Box::new(op)),
-                    refused,
-                    ..follow
-                }),
-            });
+            deliver(
+                &tx,
+                AppEvent::OpFinished {
+                    verb,
+                    result,
+                    follow: Box::new(OpFollowUp {
+                        job,
+                        arrive: dest.zip(landed),
+                        op: Some(Box::new(op)),
+                        refused,
+                        ..follow
+                    }),
+                },
+            );
         });
         cx.notify();
     }
@@ -2570,16 +3141,19 @@ impl Explorer {
         };
         spawn_thread("file-op-without-properties", move || {
             let (result, undo) = env.run_settled(&rerun, &progress);
-            let _ = tx.send(AppEvent::OpFinished {
-                verb,
-                result,
-                follow: Box::new(OpFollowUp {
-                    undo,
-                    job,
-                    op: plain.then(|| Box::new(rerun.op)),
-                    ..follow
-                }),
-            });
+            deliver(
+                &tx,
+                AppEvent::OpFinished {
+                    verb,
+                    result,
+                    follow: Box::new(OpFollowUp {
+                        undo,
+                        job,
+                        op: plain.then(|| Box::new(rerun.op)),
+                        ..follow
+                    }),
+                },
+            );
         });
         cx.notify();
     }
@@ -2617,18 +3191,31 @@ impl Explorer {
         self.notice.text = None;
         let (job, progress) = self.track_op(op.verb(), op.subject(), op.listed(), cx);
         spawn_thread("file-op", move || {
+            if let Some(folder) = &follow.into_new {
+                // Redone: the folder went with the undo. Still there, it stayed.
+                let _ = std::fs::create_dir(folder);
+            }
             let (result, undo, _, _, lossy) = env.run(&op, &progress);
-            let _ = tx.send(AppEvent::OpFinished {
-                verb: op.verb(),
-                result,
-                follow: Box::new(OpFollowUp {
-                    undo,
-                    job,
-                    op: Some(Box::new(op)),
-                    lossy,
-                    ..follow
-                }),
-            });
+            // Windows asked whether to delete them for good: not "moved to the Recycle Bin".
+            let for_good = &progress.deleted_for_good;
+            let announce = follow
+                .announce
+                .filter(|_| !for_good.load(std::sync::atomic::Ordering::Relaxed));
+            deliver(
+                &tx,
+                AppEvent::OpFinished {
+                    verb: op.verb(),
+                    result,
+                    follow: Box::new(OpFollowUp {
+                        undo,
+                        job,
+                        op: Some(Box::new(op)),
+                        lossy,
+                        announce,
+                        ..follow
+                    }),
+                },
+            );
         });
         cx.notify();
     }
@@ -2641,6 +3228,49 @@ impl Explorer {
         self.scroll_to_cursor = Some(ScrollStrategy::Nearest);
         self.resolve_cursor();
         cx.notify();
+    }
+
+    /// Whether the user must see `event`, from an operation whose tab closed: a question or a
+    /// failure (not the user declining to run it as administrator).
+    pub(crate) fn needs_user(event: &AppEvent) -> bool {
+        match event {
+            AppEvent::ConflictAsk(_) => true,
+            AppEvent::OpFinished { result, follow, .. } => result.is_err() && !follow.refused,
+            AppEvent::ExtractDone { result, .. } => result.is_err(),
+            AppEvent::CompressDone { result, .. } => result.is_err(),
+            _ => false,
+        }
+    }
+
+    /// Takes over what an operation reports after its own tab closed (`finish_first.rs`).
+    /// `opened`: this window opened for it, so a failure also shows the operation list, which
+    /// the new window's first folder doesn't clear like a toast.
+    pub(crate) fn adopt(&mut self, event: AppEvent, opened: bool, cx: &mut Context<Self>) {
+        let failed = !matches!(event, AppEvent::ConflictAsk(_));
+        let archive = match &event {
+            AppEvent::ExtractDone { job, result, .. } => {
+                result.as_ref().err().map(|e| (*job, "op.extract", e))
+            }
+            AppEvent::CompressDone { job, result, .. } => {
+                result.as_ref().err().map(|e| (*job, "op.compress", e))
+            }
+            _ => None,
+        };
+        if let Some((job, verb, error)) = archive {
+            let failure: Result<OpOutcome, _> = Err(error);
+            crate::op_center::OpCenter::finish(cx, job, verb, &failure);
+            self.error = Some(error.to_string());
+            cx.notify();
+        } else {
+            if failed {
+                // It ends as if it had started here.
+                self.running.start();
+            }
+            self.handle_event(event, cx);
+        }
+        if failed && opened {
+            self.open_ops(cx);
+        }
     }
 
     #[expect(
@@ -2685,14 +3315,24 @@ impl Explorer {
         let undo_id = follow
             .undo
             .clone()
-            .map(|undo| UndoHistory::push(cx, verb, undo, redo, follow.redone.is_none()));
+            .map(|undo| UndoHistory::push(cx, verb, undo, redo, follow.redone.is_none()))
+            .or_else(|| follow.restore.and_then(|restore| restore.record(cx)));
+        if undo_id.is_some()
+            && let Some(folder) = follow.into_new.clone()
+        {
+            UndoHistory::last_moved_into_new(cx, folder);
+        }
         if let (Some(job), Some(undo)) = (follow.job, undo_id) {
             crate::op_center::OpCenter::set_undo(cx, job, undo);
+        }
+        if let (Some((id, verb)), Err(ShellError::ChangedSince { .. })) = (follow.undoing, &result)
+        {
+            UndoHistory::block(cx, id, verb);
         }
         // Undone completely: Ctrl+Y can redo it.
         if let (Some(redo), Ok(OpOutcome::Done)) = (follow.redo.clone(), &result) {
             let (original, op) = *redo;
-            let redo_id = RedoStack::push(cx, original, op);
+            let redo_id = RedoStack::push(cx, original, op, follow.into_new.clone());
             if let Some(job) = follow.job {
                 crate::op_center::OpCenter::set_redo(cx, job, redo_id);
             }
@@ -2707,11 +3347,25 @@ impl Explorer {
             matches!(result, Ok(OpOutcome::Done)),
             cx,
         );
+        // Tabs on a renamed folder, in any window, and the favorites go on to its new path.
+        let renamed = match follow.op.as_deref() {
+            Some(op) => renamed_paths(op, follow.undo.as_ref(), &result),
+            None => renamed_back(follow.renamed_back, &result),
+        };
+        if !renamed.is_empty() {
+            // Later: this pane is one of those that may follow.
+            cx.defer(move |cx| crate::workspace::follow_own_renames(&renamed, cx));
+        }
         let here = follow.dest.is_none() || follow.dest.as_deref() == self.current_path();
         // Servers and WSL folders send no change notifications (#804): relist to show what the
         // operation changed.
-        if self.current_path().is_some_and(sends_no_changes) {
+        let current = self.current_path().map(Path::to_path_buf);
+        if let Some(folder) = current.filter(|p| sends_no_changes(p)) {
             self.reload(cx);
+            // Nor does the other pane on this folder hear of it: the window has it relist.
+            cx.emit(super::ExplorerEvent::RemoteChanged(folder));
+        } else if follow.dest.is_some() && here && matches!(result, Ok(OpOutcome::Done)) {
+            self.expect_change_notice(cx);
         }
         if let Some(other) = follow
             .touched
@@ -2719,6 +3373,12 @@ impl Explorer {
             .filter(|p| sends_no_changes(p) && Some(p.as_path()) != self.current_path())
         {
             cx.emit(super::ExplorerEvent::RemoteChanged(other));
+        }
+        // The sidebar's tree shows folders that arrived or came back, where no pane's watcher
+        // would tell it; also when only some did.
+        let arrived_in = follow.arrive.iter().map(|(dir, _)| dir);
+        for dir in follow.undone_in.iter().chain(arrived_in) {
+            cx.emit(super::ExplorerEvent::FolderRescanned(dir.clone()));
         }
         // Copied or moved items: select them where they landed.
         if let (Ok(OpOutcome::Done), false, Some((dir, names))) =
@@ -2732,7 +3392,12 @@ impl Explorer {
             }
         }
         if let Some(op) = follow.op.as_deref() {
-            self.forget_search_hits(&removed_paths(op, &result), cx);
+            let gone = removed_paths(op, &result);
+            self.forget_search_hits(&gone, cx);
+            // The sidebar's tree drops them now, not when a watcher gets round to it (#914).
+            if !gone.is_empty() {
+                cx.emit(super::ExplorerEvent::PathsGone(gone));
+            }
         }
         let recycled = matches!(
             follow.op.as_deref(),
@@ -2832,7 +3497,7 @@ impl Explorer {
 /// answer depends only on the path's root, and asking reads drive info and the registry on the
 /// UI thread, which for a few thousand selected items was a noticeable wait after Delete. Paths
 /// without a root (relative ones) are asked one by one.
-fn split_by_recycle_bin(
+pub(super) fn split_by_recycle_bin(
     paths: Vec<PathBuf>,
     has_bin: impl Fn(&Path) -> bool,
 ) -> (Vec<PathBuf>, Vec<PathBuf>) {
@@ -2852,6 +3517,20 @@ fn split_by_recycle_bin(
     })
 }
 
+/// The folders `undo` puts items back in or takes them out of, each once.
+fn undone_in(undo: &Undo) -> Vec<PathBuf> {
+    let parent = |path: &Path| path.parent().map(Path::to_path_buf);
+    let folders: HashSet<PathBuf> = match undo {
+        Undo::PutBack(items) => items
+            .iter()
+            .flat_map(|i| [Some(i.parent.clone()), parent(Path::new(&i.now))])
+            .flatten()
+            .collect(),
+        Undo::Remove(paths) => paths.iter().filter_map(|p| parent(p)).collect(),
+    };
+    folders.into_iter().collect()
+}
+
 /// First name and item count of an undo, for the progress center title.
 fn undo_subject(undo: &Undo) -> Option<(String, usize)> {
     let first = match undo {
@@ -2864,9 +3543,167 @@ fn undo_subject(undo: &Undo) -> Option<(String, usize)> {
     Some((first, undo.len()))
 }
 
+/// The names a rename of several items gives them, for `stem` and their extensions (with the
+/// dot; none for a folder), as File Explorer names them (#1173): all `stem` when no two share an
+/// extension, since they can't clash; else every one numbered, from 1 within each extension.
+/// Extensions are told apart as the file system does, ignoring case; folders and files without
+/// one are together, as their names would clash.
+fn batch_names(stem: &str, exts: &[&str]) -> Vec<String> {
+    let keys: Vec<String> = exts.iter().map(|ext| ext.to_lowercase()).collect();
+    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for key in &keys {
+        *counts.entry(key).or_default() += 1;
+    }
+    let numbered = counts.values().any(|&n| n > 1);
+    let mut taken: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    exts.iter()
+        .zip(&keys)
+        .map(|(ext, key)| {
+            if !numbered {
+                return format!("{stem}{ext}");
+            }
+            let n = taken.entry(key).or_default();
+            *n += 1;
+            format!("{stem} ({n}){ext}")
+        })
+        .collect()
+}
+
+/// The file or folder an operation asked to make `asked` made, to put something in it: the one it
+/// reported, since the system gives it another name where `asked` is taken by an item the list
+/// doesn't show, and that one must be left alone.
+fn made_item(undo: Option<&Undo>, asked: &Path) -> PathBuf {
+    let made = match undo {
+        Some(Undo::Remove(made)) => made.first(),
+        _ => None,
+    };
+    made.map_or_else(|| asked.to_path_buf(), Clone::clone)
+}
+
+/// Whether a path the clipboard lists for a paste isn't there: just a name (a virtual machine's
+/// tools list only that), or a path to nothing (#678). Background thread.
+fn absent(fs: &dyn fylix_core::Fs, path: &Path) -> bool {
+    !path.is_absolute()
+        || fs
+            .stat(path)
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Runs `op`, a paste's copy or move, and keeps what the follow-up needs of it: what landed (to
+/// select), how to undo it, and the op itself. Background thread.
+fn run_pasted(
+    op: FileOp,
+    env: &JobEnv,
+    progress: &Arc<OpProgress>,
+    follow: &mut OpFollowUp,
+) -> Result<OpOutcome, ShellError> {
+    let (result, undo, handed_off, landed, lossy) = env.run(&op, progress);
+    if let Some(names) = landed {
+        follow.select = names;
+    }
+    follow.undo = undo;
+    follow.lossy = lossy;
+    follow.op = Some(Box::new(op));
+    follow.handed_off = handed_off;
+    result
+}
+
+/// Pastes files the clipboard lists that aren't there into `dest` (#678), a virtual machine's.
+/// Outside it (on the host, of files copied inside), the clipboard's data object goes to the copy
+/// engine ([`JobEnv::run_clipboard_object`]), which makes VMware's tools bring them over. Inside
+/// it, the engine fails before copying anything: there the tools bring them over only for the
+/// shell's own copy ([`crate::platform::sys::bring_over_files`]), and Fylix then copies them from
+/// where they came like any paste. The listed names are what to select afterwards. Background
+/// thread.
+fn paste_not_there(
+    paths: &[PathBuf],
+    dest: &Path,
+    env: &JobEnv,
+    progress: &Arc<OpProgress>,
+    follow: &mut OpFollowUp,
+) -> Result<OpOutcome, ShellError> {
+    log::info!(
+        "paste: {} listed, not there; the clipboard's data object goes to the copy engine",
+        paths.len()
+    );
+    follow.pasting(paths);
+    let _ole = crate::platform::sys::clipboard_thread();
+    let (result, undo) = env.run_clipboard_object(dest, progress);
+    let error = match (result, undo) {
+        (Err(error), None) => error,
+        (result, undo) => {
+            follow.undo = undo;
+            return result;
+        }
+    };
+    log::info!(
+        "paste: the copy engine copied nothing ({error}); the shell's copy brings them over"
+    );
+    let started = std::time::Instant::now();
+    match crate::platform::sys::bring_over_files(paths, dest, progress)? {
+        crate::shell::BroughtOver::Cancelled => Ok(OpOutcome::Cancelled),
+        crate::shell::BroughtOver::Copied => Ok(OpOutcome::Done),
+        crate::shell::BroughtOver::Here(sources) => {
+            log::info!(
+                "paste: {} brought over in {:?}; copied from there",
+                sources.len(),
+                started.elapsed()
+            );
+            // The bytes brought over were shown as they came; the copy counts its own, and its
+            // speed and time left are its own too.
+            progress
+                .bytes
+                .store(0, std::sync::atomic::Ordering::Relaxed);
+            progress
+                .restart
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            let op = FileOp::Copy {
+                sources,
+                dest: dest.to_path_buf(),
+            };
+            run_pasted(op, env, progress, follow)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #678: a bare name, or a path to nothing, is a file not there; a file that is there isn't.
+    #[test]
+    fn a_listed_file_not_there_is_absent() {
+        let fs = fylix_core::fs::RealFs;
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().join("here.txt");
+        std::fs::write(&here, "x").unwrap();
+        assert!(!absent(&fs, &here));
+        assert!(absent(&fs, &dir.path().join("gone.txt")));
+        assert!(absent(&fs, Path::new("folder-test")), "just a name");
+        assert!(absent(&fs, Path::new("file-test.bin")));
+    }
+
+    /// Checked against File Explorer on Windows 11 (#1173): a.txt, b.docx and c.png renamed to
+    /// "x" become x.txt, x.docx and x.png; a.txt, b.docx, c.txt and d.png become x (1).txt,
+    /// x (1).docx, x (2).txt and x (1).png.
+    #[test]
+    fn several_items_are_named_as_file_explorer_names_them() {
+        assert_eq!(
+            batch_names("x", &[".txt", ".docx", ".png"]),
+            ["x.txt", "x.docx", "x.png"]
+        );
+        assert_eq!(
+            batch_names("x", &[".txt", ".docx", ".txt", ".png"]),
+            ["x (1).txt", "x (1).docx", "x (2).txt", "x (1).png"]
+        );
+        // The same extension in another case, and a folder with a file without one, would clash.
+        assert_eq!(
+            batch_names("x", &[".TXT", ".txt"]),
+            ["x (1).TXT", "x (2).txt"]
+        );
+        assert_eq!(batch_names("x", &["", ""]), ["x (1)", "x (2)"]);
+        assert_eq!(batch_names("x", &["", ".jpg"]), ["x", "x.jpg"]);
+    }
 
     #[test]
     fn the_recycle_bin_is_asked_about_once_per_drive() {
@@ -3134,6 +3971,31 @@ mod tests {
             folder: PathBuf::from(folder),
             landing,
         }
+    }
+
+    /// What a copy selects once it is done: for an item copied beside itself the copy the system
+    /// named, when the copy reported it; the others' own names.
+    #[test]
+    fn a_copy_beside_itself_lands_under_its_new_name() {
+        let op = SettledOp {
+            items: vec![
+                placed(r"C:\s\a.txt", r"C:\s", Landing::Duplicate),
+                placed(r"D:\b.txt", r"C:\s", Landing::Free),
+            ],
+            ..SettledOp::plain(FileOp::Copy {
+                sources: [r"C:\s\a.txt", r"D:\b.txt"].map(PathBuf::from).to_vec(),
+                dest: PathBuf::from(r"C:\s"),
+            })
+        };
+        let created = [r"C:\s\a - Copy.txt", r"C:\s\b.txt"].map(PathBuf::from);
+        let names = |created: &[PathBuf]| -> Vec<String> {
+            landed(&op, created)
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+        assert_eq!(names(&created), ["a - Copy.txt", "b.txt"]);
+        assert_eq!(names(&[]), ["b.txt"]);
     }
 
     /// Items that failed only for properties the destination can't keep (#613) run again where

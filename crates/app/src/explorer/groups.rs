@@ -141,6 +141,15 @@ impl Sections {
 /// Slots taken by one row of tiles when grouping in grid view (a header takes one).
 pub(crate) const TILE_SLOTS: usize = 4;
 
+/// How tall one slot of the grouped grid is, for tiles `tile_h` tall: a quarter of the tile, in
+/// whole pixels. The list lays its slots out at whole-pixel heights; a fraction here (a tile 245
+/// px tall at 125%, 61.25 px a slot) made a marquee's box drift up from what it covered, by a
+/// quarter pixel a slot, a row and more far down a long folder (#1182). Drawing, the list and the
+/// marquee all go by this.
+pub(crate) fn slot_height(tile_h: gpui::Pixels) -> gpui::Pixels {
+    (tile_h / TILE_SLOTS as f32).floor().max(gpui::px(1.))
+}
+
 /// One slot of the grouped grid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Slot {
@@ -346,11 +355,12 @@ fn size_group(entry: &Entry) -> String {
     t!(key).into_owned()
 }
 
-/// Name section: first ASCII letter, with one section for digits and one for everything else.
+/// Name section: first letter (a Chinese name's pinyin initial), with one section for digits and
+/// one for everything else.
 fn name_group(entry: &Entry) -> String {
-    match entry.name.chars().next() {
-        Some(c) if c.is_ascii_alphabetic() => c.to_ascii_uppercase().to_string(),
-        Some(c) if c.is_ascii_digit() => "0–9".into(),
+    match fylix_core::sort::name_bucket(&entry.name) {
+        0 => "0–9".into(),
+        letter @ 1..=26 => char::from(b'A' + letter - 1).to_string(),
         _ => t!("group.other").into_owned(),
     }
 }
@@ -510,7 +520,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let tile_h = self.tile().h;
-        let slot_h = tile_h / TILE_SLOTS as f32;
+        let slot_h = slot_height(tile_h);
         let first = range.start;
         let mut wanted: Vec<(usize, usize)> = Vec::new();
         for slot in range.clone() {
@@ -999,8 +1009,10 @@ mod tests {
             Entry::new("apple.txt", EntryKind::File, 1, None, 0),
             Entry::new("avocado.txt", EntryKind::File, 1, None, 0),
             Entry::new("banana.txt", EntryKind::File, 1, None, 0),
-            // A non-ASCII first letter falls into "Other".
+            // A Chinese name by its pinyin initial: 報 is bao.
             Entry::new("報告.docx", EntryKind::File, 1, None, 0),
+            // A first letter of another script falls into "Other".
+            Entry::new("ファイル.txt", EntryKind::File, 1, None, 0),
         ];
         let (rows, row_of) = build(
             &entries,
@@ -1022,7 +1034,7 @@ mod tests {
             [
                 (fylix_core::format::type_label(&entries[0]), 1),
                 ("A".into(), 2),
-                ("B".into(), 1),
+                ("B".into(), 2),
                 (t!("group.other").into_owned(), 1)
             ]
         );

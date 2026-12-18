@@ -37,6 +37,33 @@ use super::{Explorer, ExplorerEvent, GoUp};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::theme;
+use crate::workspace::TooltipBelowExt as _;
+
+/// Set while this Fylix runs as administrator beside a desktop that doesn't (#955). It never
+/// becomes the resident Fylix, so every folder another program opens as administrator gets a window
+/// of its own: [`admin_mark`] says so.
+pub(crate) struct AdminAlone;
+
+impl gpui::Global for AdminAlone {}
+
+/// Windows' shield in the title row, which says on hover that Fylix runs as administrator and what
+/// that means.
+fn admin_mark() -> AnyElement {
+    let text = t!("title.admin");
+    div()
+        .id("admin-mark")
+        .debug_selector(|| "admin-mark".to_owned())
+        .a11y(gpui::Role::Image, text.to_string())
+        .relative()
+        .flex_none()
+        .size(theme::h_ctl())
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(crate::components::uac_shield(theme::icon()))
+        .tooltip_below(text.into_owned())
+        .into_any_element()
+}
 
 /// Share of the title row the search box takes at rest.
 const SEARCH_SHARE: f32 = 0.45;
@@ -283,6 +310,7 @@ impl Explorer {
             self.render_op_center(window, cx)
                 .map(IntoElement::into_any_element),
         );
+        controls.extend(cx.has_global::<AdminAlone>().then(admin_mark));
         // The window buttons and the space after them, which the bands above and below the
         // controls leave alone (maximized, the buttons reach up to the screen edge).
         let caption_w = theme::h_ctl() * 3. + theme::s_2() * 2. + theme::s_8();
@@ -625,7 +653,7 @@ impl Explorer {
                 let typing = this.top_row.search_press.is_none();
                 this.top_row.search_focused_on_press = collapsed || summary || typing;
                 if collapsed {
-                    this.focus_filter_input(window, cx);
+                    this.enter_search_box(typing, window, cx);
                 } else if summary {
                     this.search_summary_pressed(e.position, false, window, cx);
                 }
@@ -652,8 +680,10 @@ impl Explorer {
             )
         })
         .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+            // The press already took the focus into the text box, so "was it in the box" is
+            // what the press recorded: not typing, or this wouldn't be the entering click.
             if !std::mem::take(&mut this.top_row.search_focused_on_press) {
-                this.focus_filter_input(window, cx);
+                this.enter_search_box(false, window, cx);
             }
         }))
     }
@@ -748,7 +778,9 @@ fn text_offset(text: &str, x: Pixels, size: Pixels, window: &Window) -> usize {
         &[run],
         None,
     );
-    text.floor_char_boundary(line.closest_index_for_x(x.max(px(0.))))
+    // Right-to-left text is drawn out of text order (#868).
+    let (offset, _) = crate::text_input::offset_for_x(&line, x.max(px(0.)));
+    text.floor_char_boundary(offset)
 }
 
 /// Width of `text` in the UI font.

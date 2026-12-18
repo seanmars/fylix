@@ -62,7 +62,12 @@ pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElem
         card(
             Icon::Power,
             t!("settings.keep_running"),
-            Some(t!("settings.keep_running_desc")),
+            // Said before it happens, while it would.
+            Some(if s.open_folders_in_fylix {
+                t!("settings.keep_running_takeover")
+            } else {
+                t!("settings.keep_running_desc")
+            }),
             switch("keep-running", s.keep_running, |st| {
                 st.keep_running = !st.keep_running;
                 // Taking over Explorer only works while Fylix stays in the background.
@@ -76,14 +81,20 @@ pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElem
             Icon::Explorer,
             t!("settings.win_e"),
             Some(t!("settings.win_e_desc")),
-            switch("win-e", s.win_e_opens_fylix, |st| {
-                st.win_e_opens_fylix = !st.win_e_opens_fylix;
-                // Only means something while Fylix opens folders.
-                if st.win_e_opens_fylix {
-                    st.open_folders_in_fylix = true;
-                    st.keep_running = true;
-                }
-            }),
+            // Off while Fylix doesn't open folders, whatever was chosen before: it does nothing
+            // then (#34). The choice is kept for when folders open in Fylix again.
+            switch(
+                "win-e",
+                s.win_e_opens_fylix && s.open_folders_in_fylix,
+                |st| {
+                    st.win_e_opens_fylix = !(st.win_e_opens_fylix && st.open_folders_in_fylix);
+                    // Only means something while Fylix opens folders.
+                    if st.win_e_opens_fylix {
+                        st.open_folders_in_fylix = true;
+                        st.keep_running = true;
+                    }
+                },
+            ),
         ),
         card(
             Icon::TabOpen,

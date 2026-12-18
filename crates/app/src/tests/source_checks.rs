@@ -310,6 +310,7 @@ const STAYS_LOCAL: &[&str] = &[
     "explorer/op_view.rs undo_button",
     "explorer/op_view.rs redo_button",
     "explorer/op_view.rs pause_button",
+    "explorer/op_view.rs pause_job_button",
     // Names the › for screen readers and hands it to `chevron`, which draws an IconButton.
     "explorer/path_bar.rs chevron_button",
     // A slide of a presentation, not a control.
@@ -325,6 +326,9 @@ const STAYS_LOCAL: &[&str] = &[
     // The search box's scope: a part of the text box, not a button beside it.
     "explorer/scope.rs render_scope_chip",
     "page_filter.rs scope_chip",
+    // The row a toast's buttons sit in at the end of their line (Pause, then the others); each
+    // one is a component button.
+    "explorer/view/toasts.rs toast_buttons",
     // A list of failures in a toast, not a card component.
     "explorer/view/toasts.rs failure_list_card",
     // The other pane's button carries that pane's accent edge (signal_line and signal_wash)
@@ -418,6 +422,31 @@ const WORDS: &[&str] = &[
 ];
 /// What a function that draws returns.
 const ELEMENTS: &[&str] = &["Div", "AnyElement", "IntoElement", "Stateful", "Svg"];
+
+/// Fylix only ever asks the system through `RemoteShell`, which sends what isn't on a server on
+/// to the system's own `Shell`. A function it leaves out answers with the trait's default there,
+/// silently: files opened together and a drive handed to File Explorer did nothing, while the
+/// system's own `Shell` did them in every test. So it has every one, also those the default
+/// would do for.
+#[test]
+fn the_remote_shell_passes_everything_on() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let functions = |file: &str, start: &str| -> std::collections::BTreeSet<String> {
+        let source = std::fs::read_to_string(src.join(file)).unwrap();
+        let body = source.split_once(start).expect(start).1;
+        // Up to the closing brace of the trait or `impl`, the first one at the margin.
+        let body = body.lines().take_while(|line| *line != "}");
+        body.filter_map(|line| line.strip_prefix("    fn "))
+            .filter_map(|rest| rest.split(['(', '<']).next())
+            .map(str::to_owned)
+            .collect()
+    };
+    let all = functions("shell.rs", "pub(crate) trait Shell:");
+    let sent = functions("remote_shell.rs", "impl Shell for RemoteShell {");
+    assert!(all.len() > 100, "found only {} functions", all.len());
+    let missing: Vec<&String> = all.difference(&sent).collect();
+    assert!(missing.is_empty(), "RemoteShell leaves out {missing:?}");
+}
 
 /// Controls come from `fylix_ui::components` (`docs/design.md`): a function in the app named like
 /// a control (`...button`, `...toggle`, `...switch`, `...checkbox`, `...card`, `...chip`,
@@ -696,7 +725,16 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "explorer/columns.rs NEXT_LISTING",
         "id counter; never drawn",
     ),
+    (
+        "explorer/copying.rs NEWEST",
+        "which copy is on the clipboard, so a later one isn't overwritten; never drawn",
+    ),
+    ("explorer/copying.rs NEXT", "id counter; never drawn"),
     ("explorer/dnd.rs DRAG_ID", "id counter; never drawn"),
+    (
+        "explorer/dnd/hold.rs DROPPED",
+        "where dropped files came from, for their transfer to wait for; never drawn",
+    ),
     ("explorer/dnd/hold.rs NEXT", "id counter; never drawn"),
     ("explorer/menu/archive.rs NEXT", "id counter; never drawn"),
     ("explorer/menu.rs NEXT_MENU", "id counter; never drawn"),
@@ -742,12 +780,25 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "design files without a thumbnail; read when loading, not while drawing",
     ),
     (
+        "media.rs ASK_WINDOWS",
+        "images and PDFs Windows makes the thumbnail of; the failed load that adds one redraws",
+    ),
+    (
         "media.rs PER_FILE_ICONS",
         "icon lookup cache; an answer calls the probe's `changed`, which redraws",
     ),
     (
         "media.rs PROBE",
         "the icon probe thread's queue; never drawn",
+    ),
+    (
+        "media.rs THUMBNAIL_HANDLERS",
+        "which extensions have a Windows thumbnail handler, read once in the background; the \
+         window draws again when the answer comes",
+    ),
+    (
+        "media.rs HANDLER_PROBE",
+        "whether the thumbnail handler probe has started; never drawn",
     ),
     (
         "menu_order.rs RANKS",
@@ -761,6 +812,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "menu_pin_looks.rs SAVING",
         "a write in progress; never drawn",
+    ),
+    (
+        "finish_first.rs TABLESS",
+        "where operations report once their tab closed; set once, never drawn",
     ),
     (
         "op_queue.rs QUEUE",
@@ -929,6 +984,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "shell helper process: who serves menus; never drawn",
     ),
     (
+        "shell_host/again.rs READ",
+        "shell helper process: what open menus were read from; never drawn",
+    ),
+    (
         "thumb_host.rs PDF_NEXT",
         "thumbnail helper process: which to wait for; never drawn",
     ),
@@ -950,6 +1009,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "an installer is running; read on a click, never drawn",
     ),
     (
+        "update.rs FAILED_SETUPS",
+        "installers that failed before this start; read before an update goes in, never drawn",
+    ),
+    (
         "update_quiet.rs HEAD_START",
         "started at sign-in; read at startup, never drawn",
     ),
@@ -960,6 +1023,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "update_quiet.rs RESIDENT",
         "whether this process stays in the background; never drawn",
+    ),
+    (
+        "update_quiet.rs WINDOW_WANTED",
+        "stops an update going in by itself, read on its background thread; never drawn",
     ),
     (
         "update_quiet.rs WRITABLE",
@@ -1017,6 +1084,11 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "workspace/settings_panel/search.rs REVEAL",
         "set by the Settings page's own handlers, which notify it",
     ),
+    (
+        "workspace/grain.rs TILE_CACHE",
+        "the frame's grain tile for the frame color drawn; the color comes from the theme, which \
+         redraws the window, and the tile is only made again for it",
+    ),
     ("workspace/tabdrag.rs NEXT", "id counter; never drawn"),
     (
         "workspace/tabghost.rs SHOWN",
@@ -1066,6 +1138,23 @@ fn shared_state_is_listed() {
 /// GPUI globals no view follows, each with why: not drawn, or drawn only when the window is
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
+    (
+        "explorer/copying.rs Copying",
+        "copies on their way to the clipboard and the pastes waiting for them; nothing draws \
+         from it",
+    ),
+    (
+        "explorer/top_bar.rs AdminAlone",
+        "set before the first window opens, if at all, and never changed",
+    ),
+    (
+        "finish_first.rs Waiting",
+        "a quit waiting for file operations; nothing draws from it",
+    ),
+    (
+        "open_request.rs RecentRequests",
+        "counts open requests that keep coming back (#913); nothing draws from it",
+    ),
     (
         "commands.rs Applied",
         "the shortcuts last applied; read when the settings change",
@@ -1400,6 +1489,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/dnd.rs drop_hover_for_test", INSIDE),
     ("app/explorer/dnd.rs on_row_mouse_down_for_test", OUTSIDE),
     ("app/explorer/filters.rs panel_geometry_for_test", DRAWN),
+    ("app/explorer/marquee.rs grid_left_for_test", DRAWN),
     ("app/explorer/marquee.rs header_offset_for_test", DRAWN),
     ("app/explorer/marquee.rs list_bounds_for_test", DRAWN),
     ("app/explorer/marquee.rs list_scroll_for_test", DRAWN),
@@ -1512,7 +1602,15 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/settings_panel.rs dropdown_placed_for_test",
         DRAWN,
     ),
+    (
+        "app/workspace/settings_panel.rs list_scroll_for_test",
+        DRAWN,
+    ),
     ("app/workspace/settings_panel.rs scroll_for_test", DRAWN),
+    (
+        "app/workspace/settings_panel.rs set_fonts_for_test",
+        SETS_UP,
+    ),
     (
         "app/workspace/settings_panel.rs settings_panel_for_test",
         REACHES,
@@ -1540,6 +1638,8 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/whats_new_page.rs whats_new_for_test",
         REACHES,
     ),
+    // Stands in for security software that refuses Fylix's own copy of a file.
+    ("platform/windows/fast_copy.rs refuse_for_test", SETS_UP),
     ("ui/motion.rs force_for_test", SETS_UP),
     ("ui/motion.rs set_playing_for_test", MOTION),
     ("ui/splitter.rs hover_color_for_test", DRAWN),

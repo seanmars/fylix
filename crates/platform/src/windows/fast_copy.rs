@@ -57,8 +57,12 @@
 //! of a total: the bytes plus a fixed share per item, so a copy of many small files still moves
 //! steadily. Big files report their bytes as they go. Cancel stops before the next file and in the
 //! middle of a big one, whose half-written copy `CopyFile2` removes; what is copied stays, as with
-//! Windows. A file that fails is reported with the others at the end while the rest go on; nothing
-//! is retried through the engine. Undo removes the top-level copies, like the engine's undo.
+//! Windows. Pause holds at the same places: no file starts, and a big one under way waits between
+//! two chunks with its files open, until resumed. A file that fails is reported with the others at
+//! the end while the rest go on. One that
+//! is refused with "access denied" ([`Denied`]) is tried once more by the engine before that is
+//! reported (`perform.rs`): security software on managed PCs can refuse `CopyFile2` and let the
+//! engine through (#993). Undo removes the top-level copies, like the engine's undo.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -83,6 +87,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::core::{HSTRING, Owned};
 
 use crate::types::{ItemFailure, OpProgress, Undo};
+use crate::windows::stuck_io::IoThreads;
 
 /// The setting, mirrored for the file operation threads.
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -108,8 +113,6 @@ const UNBUFFERED_FILE: u64 = 256 << 20;
 const ITEM_WORK: u64 = 64 << 10;
 /// Space a file or folder takes at least (a cluster), for the free space check.
 const ITEM_SPACE: u64 = 4 << 10;
-/// Most new items reported to Explorer one by one; past this the destination is reported once.
-const NOTIFY_EACH_MAX: usize = 64;
 
 const ATTR_DIRECTORY: u32 = 0x10;
 const ATTR_REPARSE_POINT: u32 = 0x400;
@@ -149,8 +152,26 @@ pub(crate) struct Copied {
     pub(crate) rest: Vec<(usize, PathBuf)>,
     /// Files and folders that could not be copied.
     pub(crate) failed: Vec<ItemFailure>,
+    /// Files and folders refused with "access denied", for the engine to try.
+    pub(crate) denied: Vec<Denied>,
     /// Cancel was pressed: nothing is left to the engine.
     pub(crate) cancelled: bool,
+}
+
+/// A file or folder Windows refused to copy here with "access denied". Nothing is at its target,
+/// and for a folder nothing in it was tried, so the engine can copy it whole.
+#[derive(Debug)]
+pub(crate) struct Denied {
+    /// Its index among the sources when it is one of them, `None` when it is inside one.
+    pub(crate) index: Option<usize>,
+    /// It and the folder it goes into, as the caller names them.
+    pub(crate) source: PathBuf,
+    pub(crate) folder: PathBuf,
+    /// What to report if the engine isn't asked.
+    pub(crate) failure: ItemFailure,
+    /// The copied folder it goes into (`\\?\`) and the modified time that folder keeps, when it is
+    /// inside a source.
+    dated: Option<(PathBuf, u64)>,
 }
 
 /// Copies what it can of `sources` into the folder `dest` (see the module docs); the rest is
@@ -182,12 +203,30 @@ pub(crate) fn from_wsl(path: &Path) -> bool {
 /// [`copy`]; `ssd_only: false` takes drives with a seek penalty too (tests, which may run on any
 /// disk). `local`: items on local drives are taken too (fast copy is on); items from WSL always
 /// are.
-fn copy_with(
+pub(crate) fn copy_with(
     sources: &[PathBuf],
     dest: &Path,
     progress: &OpProgress,
     ssd_only: bool,
     local: bool,
+) -> Copied {
+    // A cancel cuts short the I/O a thread is stuck in (`stuck_io.rs`): listing the tree on this
+    // one, copying on the workers.
+    let io = IoThreads::default();
+    crate::windows::stuck_io::watch(&progress.cancel, &io, || {
+        let _entered = io.enter();
+        copy_watched(sources, dest, progress, ssd_only, local, &io)
+    })
+}
+
+/// [`copy_with`], with the threads doing its I/O counted in `io`.
+fn copy_watched(
+    sources: &[PathBuf],
+    dest: &Path,
+    progress: &OpProgress,
+    ssd_only: bool,
+    local: bool,
+    io: &IoThreads,
 ) -> Copied {
     let mut out = Copied::default();
     let everything = || sources.iter().cloned().enumerate().collect::<Vec<_>>();
@@ -266,15 +305,16 @@ fn copy_with(
         progress.bytes_total.store(plan.bytes, Ordering::Relaxed);
     }
     let started = std::time::Instant::now();
-    let mut failed = plan.run(progress, threads());
+    let (mut failed, denied) = plan.run(progress, threads(), sources, io);
     failed.extend(plan.linux.iter().map(|path| linux_special_failure(path)));
     log::info!(
-        "fast copy: {} items, {} files, {} folders in {:?}; {} failed, {} left to Windows",
+        "fast copy: {} items, {} files, {} folders in {:?}; {} failed, {} refused, {} to Windows",
         plan.items.len(),
         plan.files.len(),
         plan.folders.len(),
         started.elapsed(),
         failed.len(),
+        denied.len(),
         out.rest.len()
     );
     crate::windows::fileops::explain(&mut failed);
@@ -283,12 +323,13 @@ fn copy_with(
         .iter()
         .filter(|item| item.made.load(Ordering::Relaxed))
         .collect();
-    notify(&made, dest);
+    notify(&made);
     out.made = made
         .iter()
         .map(|item| (item.index, item.shown.clone()))
         .collect();
     out.failed = failed;
+    out.denied = denied;
     out.cancelled = progress.cancel.load(Ordering::Relaxed);
     out
 }
@@ -298,15 +339,16 @@ fn copy_with(
 /// Windows reported creating. A copy only creates, so Windows' undo of it is a list to remove.
 pub(crate) fn merged_undo(fast: &Copied, dest: &Path, engine: Option<Undo>) -> Option<Undo> {
     let folder = fylix_core::path::key;
-    let dest = folder(dest);
+    let dest = folder(&long(dest));
     let engine = match engine {
         Some(Undo::Remove(paths)) => paths,
         Some(other @ Undo::PutBack(_)) if fast.made.is_empty() => return Some(other),
         _ => Vec::new(),
     };
-    let (top, inside): (Vec<PathBuf>, Vec<PathBuf>) = engine
-        .into_iter()
-        .partition(|p| p.parent().is_some_and(|parent| folder(parent) == dest));
+    let (top, inside): (Vec<PathBuf>, Vec<PathBuf>) = engine.into_iter().partition(|p| {
+        p.parent()
+            .is_some_and(|parent| folder(&long(parent)) == dest)
+    });
     let mut order: Vec<(usize, Option<&PathBuf>)> = fast
         .made
         .iter()
@@ -325,6 +367,54 @@ pub(crate) fn merged_undo(fast: &Copied, dest: &Path, engine: Option<Undo>) -> O
     out.extend(top);
     out.extend(inside);
     (!out.is_empty()).then_some(Undo::Remove(out))
+}
+
+impl Copied {
+    /// Gives the copied folders the engine added items to their modified times back.
+    pub(crate) fn date_again(&self) {
+        let folders: HashSet<&(PathBuf, u64)> = self
+            .denied
+            .iter()
+            .filter_map(|d| d.dated.as_ref())
+            .collect();
+        for (folder, written) in folders {
+            if let Err(err) = stamp(folder, *written) {
+                log::debug!("fast copy: {} keeps its new time: {err}", folder.display());
+            }
+        }
+    }
+
+    /// Takes over the copies the engine made of [`Self::denied`] (`created`, as it recorded them):
+    /// those of sources count as made here, in their place among the others, and what is inside a
+    /// copy goes with it. Anything else it made is returned.
+    pub(crate) fn adopt(&mut self, created: Vec<PathBuf>) -> Vec<PathBuf> {
+        let key = fylix_core::path::key;
+        let keys: HashSet<String> = created.iter().map(|path| key(&long(path))).collect();
+        for item in &self.denied {
+            if let (Some(index), Some(name)) = (item.index, item.source.file_name()) {
+                let copy = item.folder.join(name);
+                if keys.contains(&key(&long(&copy))) {
+                    self.made.push((index, copy));
+                }
+            }
+        }
+        self.made.sort_by_key(|(index, _)| *index);
+        let made: HashSet<String> = self.made.iter().map(|(_, copy)| key(&long(copy))).collect();
+        created
+            .into_iter()
+            .filter(|path| !long(path).ancestors().any(|up| made.contains(&key(up))))
+            .collect()
+    }
+}
+
+/// `path` with 8.3 names (`RUNNER~1`) written out: Windows' engine reports what it made that way,
+/// whatever the destination was given as. Only a path that may hold one is looked up.
+fn long(path: &Path) -> std::borrow::Cow<'_, Path> {
+    if path.to_string_lossy().contains('~') {
+        crate::windows::fileops::long_form(path).into()
+    } else {
+        path.into()
+    }
 }
 
 // ───────────────────────── Checks ─────────────────────────
@@ -999,8 +1089,16 @@ impl Plan {
         order
     }
 
-    /// Makes the folders, copies the files, then dates the folders; returns what failed.
-    fn run(&self, progress: &OpProgress, threads: usize) -> Vec<ItemFailure> {
+    /// Makes the folders, copies the files, then dates the folders; returns what failed, and
+    /// apart from that what the engine should try ([`Denied`]). `sources`: what the items were
+    /// given as. The threads doing it are counted in `io` while they work.
+    fn run(
+        &self,
+        progress: &OpProgress,
+        threads: usize,
+        sources: &[PathBuf],
+        io: &IoThreads,
+    ) -> (Vec<ItemFailure>, Vec<Denied>) {
         let state = State {
             progress,
             ready: (0..self.folders.len())
@@ -1013,14 +1111,16 @@ impl Plan {
         progress.work_in_bytes.store(true, Ordering::Relaxed);
         progress.work_total.store(self.work(), Ordering::Relaxed);
         for level in self.levels() {
-            parallel(&level, threads, |&at| self.make_folder(at, &state));
+            parallel(&level, threads, io, |&at| self.make_folder(at, &state));
         }
-        parallel(&self.job_order(), threads, |&at| self.copy_file(at, &state));
+        parallel(&self.job_order(), threads, io, |&at| {
+            self.copy_file(at, &state);
+        });
         if !state.cancelled() {
             let made: Vec<usize> = (0..self.folders.len())
                 .filter(|&at| state.ready[at].load(Ordering::Relaxed))
                 .collect();
-            parallel(&made, threads, |&at| {
+            parallel(&made, threads, io, |&at| {
                 let folder = &self.folders[at];
                 if let Err(err) = stamp(&folder.dst, folder.written) {
                     log::debug!(
@@ -1030,10 +1130,49 @@ impl Plan {
                 }
             });
         }
-        state.failed.into_inner()
+        // On a full drive the engine would only fail again.
+        let full = state.full.load(Ordering::Relaxed);
+        let (mut failed, mut denied) = (Vec::new(), Vec::new());
+        for fail in state.failed.into_inner() {
+            match self.denied(&fail, sources).filter(|_| !full) {
+                Some(refused) => denied.push(refused),
+                None => failed.push(fail.failure),
+            }
+        }
+        (failed, denied)
+    }
+
+    /// What failed, for the engine to try when it was refused with "access denied". Not from WSL:
+    /// the engine can't copy that.
+    fn denied(&self, fail: &Fail, sources: &[PathBuf]) -> Option<Denied> {
+        use fylix_core::failure::FailReason;
+        let item = &self.items[fail.item];
+        let given = sources.get(item.index)?;
+        if fail.failure.reason != FailReason::AccessDenied || from_wsl(given) {
+            return None;
+        }
+        let inside = fail.src.strip_prefix(&item.src).ok()?;
+        let top = inside.as_os_str().is_empty();
+        let (source, folder) = if top {
+            (given.clone(), item.shown.parent()?.to_path_buf())
+        } else {
+            let folder = item.shown.join(inside).parent()?.to_path_buf();
+            (given.join(inside), folder)
+        };
+        Some(Denied {
+            index: top.then_some(item.index),
+            source,
+            folder,
+            failure: fail.failure.clone(),
+            dated: fail.parent.map(|parent| {
+                let folder = &self.folders[parent];
+                (folder.dst.clone(), folder.written)
+            }),
+        })
     }
 
     fn make_folder(&self, at: usize, state: &State<'_>) {
+        state.progress.wait_if_paused();
         if state.stopped() {
             return;
         }
@@ -1053,11 +1192,13 @@ impl Plan {
                     self.items[folder.item].made.store(true, Ordering::Relaxed);
                 }
             }
-            Err(error) => state.fail(&folder.src, &error),
+            Err(error) => state.fail(folder.item, folder.parent, &folder.src, &error),
         }
     }
 
     fn copy_file(&self, at: usize, state: &State<'_>) {
+        // Paused: no new file starts (the files under way stop at their next chunk).
+        state.progress.wait_if_paused();
         if state.stopped() {
             return;
         }
@@ -1087,7 +1228,7 @@ impl Plan {
             // `CopyFile2` has removed the half-written copy.
             Err(_) if state.cancelled() => {}
             Err(error) => {
-                state.fail(&src, &error);
+                state.fail(file.item, file.folder, &src, &error);
                 state
                     .progress
                     .work_done
@@ -1097,12 +1238,23 @@ impl Plan {
     }
 }
 
+/// A file or folder that failed.
+struct Fail {
+    /// The top-level item it belongs to, and the folder in the plan it is in (`None`: it is that
+    /// item).
+    item: usize,
+    parent: Option<usize>,
+    /// Its source, `\\?\`.
+    src: PathBuf,
+    failure: ItemFailure,
+}
+
 /// What the copying threads share.
 struct State<'a> {
     progress: &'a OpProgress,
     /// Per folder: it has been made.
     ready: Vec<AtomicBool>,
-    failed: Mutex<Vec<ItemFailure>>,
+    failed: Mutex<Vec<Fail>>,
     /// The destination drive is full: nothing more is started.
     full: AtomicBool,
 }
@@ -1122,8 +1274,8 @@ impl State<'_> {
         self.progress.work_done.fetch_add(work, Ordering::Relaxed);
     }
 
-    /// `path` (a source, `\\?\`) failed. A full drive stops the rest.
-    fn fail(&self, path: &Path, error: &windows::core::Error) {
+    /// `path` (a source, `\\?\`, see [`Fail`]) failed. A full drive stops the rest.
+    fn fail(&self, item: usize, parent: Option<usize>, path: &Path, error: &windows::core::Error) {
         use windows::Win32::Foundation::{ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL};
         if error.code() == ERROR_DISK_FULL.to_hresult()
             || error.code() == ERROR_HANDLE_DISK_FULL.to_hresult()
@@ -1135,7 +1287,12 @@ impl State<'_> {
             fylix_core::failure::from_hresult(error.code().0),
             crate::windows::fileops::message(error),
         );
-        self.failed.lock().push(failure);
+        self.failed.lock().push(Fail {
+            item,
+            parent,
+            src: path.to_path_buf(),
+            failure,
+        });
     }
 }
 
@@ -1152,8 +1309,9 @@ fn linux_special_failure(path: &Path) -> ItemFailure {
 }
 
 /// Runs `work` on each of `items`, on up to `threads` threads (this one included), each taking
-/// the next item when it is done with one.
-fn parallel<T: Sync>(items: &[T], threads: usize, work: impl Fn(&T) + Sync) {
+/// the next item when it is done with one. The threads it starts are counted in `io` while they
+/// work (this one is already).
+fn parallel<T: Sync>(items: &[T], threads: usize, io: &IoThreads, work: impl Fn(&T) + Sync) {
     let counter = AtomicUsize::new(0);
     let (next, work) = (&counter, &work);
     let run = move || {
@@ -1170,7 +1328,10 @@ fn parallel<T: Sync>(items: &[T], threads: usize, work: impl Fn(&T) + Sync) {
         for _ in 0..helpers {
             let spawned = std::thread::Builder::new()
                 .name("fast-copy".to_owned())
-                .spawn_scoped(scope, run);
+                .spawn_scoped(scope, move || {
+                    let _entered = io.enter();
+                    run();
+                });
             if let Err(err) = spawned {
                 log::warn!("fast copy: no more threads: {err}");
                 break;
@@ -1188,8 +1349,28 @@ fn threads() -> usize {
 
 // ───────────────────────── Copying ─────────────────────────
 
+/// Part of a name that makes this engine, and only this one, refuse the item in tests, as security
+/// software does (#993).
+#[cfg(test)]
+pub(crate) const REFUSED: &str = "fylix-refused";
+
+#[cfg(test)]
+fn refuse_for_test(src: &Path) -> windows::core::Result<()> {
+    let refused = src
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().contains(REFUSED));
+    if refused {
+        return Err(windows::Win32::Foundation::ERROR_ACCESS_DENIED
+            .to_hresult()
+            .into());
+    }
+    Ok(())
+}
+
 /// Makes the copy of `folder`, empty.
 fn create_folder(folder: &Folder) -> windows::core::Result<()> {
+    #[cfg(test)]
+    refuse_for_test(&folder.src)?;
     let src = HSTRING::from(folder.src.as_os_str());
     let dst = HSTRING::from(folder.dst.as_os_str());
     if folder.attributes & ATTR_REPARSE_POINT == 0 {
@@ -1326,6 +1507,8 @@ fn copy_one(
     compress: bool,
     chunks: &Chunks<'_>,
 ) -> windows::core::Result<()> {
+    #[cfg(test)]
+    refuse_for_test(src)?;
     let mut flags = with_compression(
         COPY_FILE_FAIL_IF_EXISTS,
         compress,
@@ -1353,8 +1536,9 @@ fn copy_one(
     unsafe { CopyFile2(&src, &dst, Some(&raw const params)) }
 }
 
-/// `CopyFile2`'s progress callback for big files: adds the bytes of each finished chunk, and
-/// cancels the copy when asked to (`CopyFile2` then removes what it wrote).
+/// `CopyFile2`'s progress callback for big files: adds the bytes of each finished chunk, waits
+/// here while the operation is paused (the copy holds its files open and goes on from the same
+/// place), and cancels the copy when asked to (`CopyFile2` then removes what it wrote).
 ///
 /// # Safety
 /// `message` points to a valid message and `context` to the [`Chunks`] given with the call;
@@ -1367,6 +1551,7 @@ unsafe extern "system" fn on_chunk(
     let message = unsafe { &*message };
     // SAFETY: as the function's contract says, `context` points to the call's `Chunks`.
     let chunks = unsafe { &*context.cast::<Chunks<'_>>() };
+    chunks.progress.wait_if_paused();
     if chunks.progress.cancel.load(Ordering::Relaxed) {
         return COPYFILE2_PROGRESS_CANCEL;
     }
@@ -1411,22 +1596,19 @@ fn stamp(path: &Path, written: u64) -> windows::core::Result<()> {
     unsafe { SetFileTime(*handle, None, None, Some(&raw const time)) }
 }
 
-/// Tells Explorer windows and the desktop about the new top-level items: one by one up to
-/// [`NOTIFY_EACH_MAX`], else the destination folder once.
-fn notify(made: &[&Item], dest: &Path) {
-    use windows::Win32::UI::Shell::{SHCNE_CREATE, SHCNE_MKDIR, SHCNE_UPDATEDIR};
-    if made.len() > NOTIFY_EACH_MAX {
-        crate::windows::fast_recycle::send(SHCNE_UPDATEDIR, dest);
-        return;
-    }
-    for item in made {
-        let event = if item.is_dir {
-            SHCNE_MKDIR
-        } else {
-            SHCNE_CREATE
-        };
-        crate::windows::fast_recycle::send(event, &item.shown);
-    }
+/// Tells Explorer windows and the desktop about the new top-level items
+/// ([`shell_notify`](crate::windows::shell_notify): each one up to its limit, else the destination
+/// folder once).
+fn notify(made: &[&Item]) {
+    use crate::windows::shell_notify::{Change, tell};
+    let changes: Vec<Change> = made
+        .iter()
+        .map(|item| Change::Created {
+            path: item.shown.clone(),
+            is_dir: item.is_dir,
+        })
+        .collect();
+    tell(&changes);
 }
 
 #[cfg(test)]

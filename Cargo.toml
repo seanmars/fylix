@@ -18,7 +18,7 @@ default-members = ["crates/app", "crates/indexd"]
 exclude = ["third_party"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.100"
 license = "AGPL-3.0-only"
@@ -44,6 +44,8 @@ gpui_windows = { package = "gpui-pre-windows", version = "=0.3.14" }
 windows = "0.62"
 # `#[implement]` expands to ::windows_core; keep in step with `windows`
 windows-core = "0.62"
+# The lists WinRT calls take (`IIterable`), which `windows` uses but doesn't pass on
+windows-collections = "0.3"
 notify = "9"
 flume = "0.12"
 # Search index scan threads, kept between queries (already in the build through image and gpui)
@@ -231,3 +233,6 @@ gpui-pre-windows = { path = "third_party/gpui-pre-windows" }
 # AccessKit's Windows adapter, which GPUI's uses: a menu item's key and access key reach UI
 # Automation (#795). Re-apply when GPUI moves to another accesskit_windows.
 accesskit_windows = { path = "third_party/accesskit_windows" }
+# The matcher of nucleo: a substring that ends a name with a non-ASCII char in it was not found.
+# Drop this once a nucleo-matcher after 0.3.1 has the fix.
+nucleo-matcher = { path = "third_party/nucleo-matcher" }

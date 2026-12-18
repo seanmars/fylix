@@ -107,6 +107,9 @@ pub struct WindowsWindowState {
     /// Arke: the window's placement when it went fullscreen, put back when it leaves.
     fullscreen_placement: Cell<Option<WINDOWPLACEMENT>>,
     initial_placement: Cell<Option<WindowOpenStatus>>,
+    /// Arke: how a window opened to be shown is shown, once its accessibility adapter exists
+    /// (`show_pending`).
+    pending_show: Cell<Option<WINDOWPLACEMENT>>,
     hwnd: HWND,
     pub(crate) a11y: RefCell<Option<A11yState>>,
     pub mouse_position: Cell<Point<Pixels>>,
@@ -222,6 +225,7 @@ impl WindowsWindowState {
             fullscreen: Cell::new(fullscreen),
             fullscreen_placement: Cell::new(None),
             initial_placement: Cell::new(initial_placement),
+            pending_show: Cell::new(None),
             hwnd,
             invalidate_devices,
             draw_coordinator,
@@ -269,7 +273,7 @@ impl WindowsWindowState {
                 &self.border_offset,
                 self.scale_factor.get(),
             ),
-            placement.showCmd == SW_SHOWMAXIMIZED.0 as u32,
+            comes_back_maximized(&placement),
         )
     }
 
@@ -501,6 +505,14 @@ struct WindowCreateContext {
 }
 
 impl WindowsWindow {
+    /// Arke: shows the window as it was opened to be shown, if it waits for that (see
+    /// `pending_show`); once.
+    fn show_pending(&self) {
+        if let Some(placement) = self.state.pending_show.take() {
+            unsafe { SetWindowPlacement(self.0.hwnd, &placement) }.log_err();
+        }
+    }
+
     /// `popup_owner`: for a `WindowKind::AnchoredPopup`, the window of `PopupOptions::parent`.
     pub(crate) fn new(
         handle: AnyWindowHandle,
@@ -708,10 +720,19 @@ impl WindowsWindow {
             retrieve_window_placement(hwnd, display, params.bounds, &this.state.border_offset)?;
         if params.show {
             let mut placement = placement;
-            if !params.focus {
+            if params.maximized && params.focus {
+                // Arke: shown maximized from the first frame (placement's normal rect is the
+                // restore bounds), not shown at those bounds and maximized by `zoom` after (#244).
+                placement.showCmd = SW_SHOWMAXIMIZED.0 as u32;
+            } else if !params.focus {
                 placement.showCmd = SW_SHOWNOACTIVATE.0 as u32;
             }
-            unsafe { SetWindowPlacement(hwnd, &placement)? };
+            // Arke: shown once the accessibility adapter exists (`show_pending`, from
+            // `a11y_init` or `show_deferred`). Shown before it, a screen reader that asked as the
+            // window appeared got the bare window, decided it wasn't a UI Automation window and
+            // ignored its focus from then on: NVDA read nothing as the keyboard moved, now and
+            // then (a race with NVDA's first look).
+            this.state.pending_show.set(Some(placement));
         } else {
             this.state.initial_placement.set(Some(WindowOpenStatus {
                 placement,
@@ -760,13 +781,8 @@ impl Drop for WindowsWindow {
                 if !unsafe { IsWindow(Some(handle)) }.as_bool() {
                     return;
                 }
-                unsafe {
-                    // Arke: popups take no drops (see `WindowsWindow::new`).
-                    if !this.popup {
-                        RevokeDragDrop(handle).log_err();
-                    }
-                    DestroyWindow(handle).log_err();
-                }
+                // Arke: `WM_DESTROY` revokes the drop target (`handle_destroy_msg`).
+                unsafe { DestroyWindow(handle).log_err() };
             })
             .detach();
     }
@@ -839,7 +855,13 @@ impl PlatformWindow for WindowsWindow {
             if let Err(err) = GetCursorPos(&mut point) {
                 log::debug!("no cursor position: {err}");
             }
-            ScreenToClient(self.0.hwnd, &mut point).ok().log_err();
+            // Arke: a window that is already destroyed (GPUI asks for the pointer while it
+            // closes) fails with "invalid window handle"; only a live window is worth an error.
+            if let Err(err) = ScreenToClient(self.0.hwnd, &mut point).ok()
+                && IsWindow(Some(self.0.hwnd)).as_bool()
+            {
+                log::error!("failed to convert the pointer to client coordinates: {err}");
+            }
             point
         };
         logical_point(point.x as f32, point.y as f32, scale_factor)
@@ -1110,7 +1132,10 @@ impl PlatformWindow for WindowsWindow {
 
     // Arke: the window follows the pointer, as if the title bar (`HTCAPTION`) had been pressed.
     // Posted rather than sent, since this runs inside the handler of a mouse move and the move
-    // loop must not start in the middle of it.
+    // loop must not start in the middle of it. `WM_SYSCOMMAND` with `SC_MOVE | HTCAPTION` (the
+    // title bar's drag) goes straight to `DefWindowProc`; a posted `WM_NCLBUTTONDOWN` would be
+    // handed to the app as a press first, and the element under the pointer (a text box) takes
+    // it, so the move never starts.
     fn start_window_move(&self) {
         let mut at = POINT::default();
         // SAFETY: `at` is a valid `POINT` that `GetCursorPos` fills in.
@@ -1120,14 +1145,14 @@ impl PlatformWindow for WindowsWindow {
         }
         // SAFETY: releases the mouse capture of this thread; it takes no arguments.
         unsafe { ReleaseCapture().log_err() };
-        // The screen position goes in the low and high words of `lparam`, as in `WM_NCLBUTTONDOWN`.
+        // The screen position goes in the low and high words of `lparam`, as for `WM_SYSCOMMAND`.
         let lparam = LPARAM(((at.y as u16 as isize) << 16) | (at.x as u16 as isize));
         // SAFETY: posts a message to this window, which is valid for as long as `self`.
         unsafe {
             PostMessageW(
                 Some(self.0.hwnd),
-                WM_NCLBUTTONDOWN,
-                WPARAM(HTCAPTION as usize),
+                WM_SYSCOMMAND,
+                WPARAM((SC_MOVE | HTCAPTION) as usize),
                 lparam,
             )
             .log_err();
@@ -1238,6 +1263,18 @@ impl PlatformWindow for WindowsWindow {
     fn draw(&self, scene: &Scene) {
         // zed#63821: the renderer keeps the Windows 10 top border row clear.
         let top_border_height = self.top_border_height();
+        // Arke: the swap chain takes the window's size here, once per frame, rather than on every
+        // `WM_SIZE` (see `DirectXRenderer::resize`, #1340).
+        let resized = self.state.renderer.borrow_mut().apply_pending_resize();
+        if let Err(e) = resized {
+            log::error!("Failed to resize renderer, invalidating devices: {}", e);
+            self.state
+                .invalidate_devices
+                .store(true, std::sync::atomic::Ordering::Release);
+            // Arke: the vsync thread handles it, so it must not be asleep.
+            self.state.frames.wake();
+            return;
+        }
         self.state
             .renderer
             .borrow_mut()
@@ -1331,10 +1368,36 @@ impl PlatformWindow for WindowsWindow {
         *self.state.a11y.borrow_mut() = Some(A11yState {
             adapter,
             activation_handler,
+            told_focused: is_focused,
         });
+        self.show_pending();
+    }
+
+    fn show_deferred(&self) {
+        self.show_pending();
     }
 
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
+        // Arke: the adapter is told the window's focus by `WM_ACTIVATE`, which skips telling it
+        // while the adapter is borrowed (a screen reader asking for the tree as the window comes
+        // up). It then believed the window never had focus and raised no focus events: NVDA,
+        // running before the window opened, read nothing as the keyboard moved through the list
+        // (only its first focus). Each update first makes it agree with the window again.
+        let active = self.state.active.get();
+        let focus_events = {
+            let mut a11y = self.state.a11y.borrow_mut();
+            a11y.as_mut().and_then(|a11y| {
+                if a11y.told_focused == active {
+                    return None;
+                }
+                a11y.told_focused = active;
+                log::info!("a11y: window focus {active} told late");
+                a11y.adapter.update_window_focus_state(active)
+            })
+        };
+        if let Some(events) = focus_events {
+            events.raise();
+        }
         let events = {
             let mut a11y = self.state.a11y.borrow_mut();
             a11y.as_mut()
@@ -1358,6 +1421,8 @@ impl PlatformWindow for WindowsWindow {
 pub(crate) struct A11yState {
     pub(crate) adapter: accesskit_windows::Adapter,
     pub(crate) activation_handler: A11yActivationHandler,
+    /// Arke: whether the adapter was last told the window is focused (see `a11y_tree_update`).
+    pub(crate) told_focused: bool,
 }
 
 pub(crate) struct A11yActivationHandler {
@@ -2290,11 +2355,42 @@ fn set_non_rude_hwnd(hwnd: HWND, non_rude: bool) {
     }
 }
 
+/// Fylix: whether a window placed so is maximized, or is minimized and was maximized before.
+/// Upstream took a minimized one for a window at its restored bounds, so an app that saves
+/// `window_bounds` as it changes lost the maximized state on minimizing.
+fn comes_back_maximized(placement: &WINDOWPLACEMENT) -> bool {
+    placement.showCmd == SW_SHOWMAXIMIZED.0 as u32
+        || (placement.showCmd == SW_SHOWMINIMIZED.0 as u32
+            && placement.flags.contains(WPF_RESTORETOMAXIMIZED))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::ClickState;
+    use super::{ClickState, comes_back_maximized};
     use gpui::{DevicePixels, MouseButton, point};
     use std::time::Duration;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SHOW_WINDOW_CMD, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT,
+        WINDOWPLACEMENT_FLAGS, WPF_RESTORETOMAXIMIZED,
+    };
+
+    #[test]
+    fn test_minimized_window_keeps_its_maximized_state() {
+        let placed = |show: SHOW_WINDOW_CMD, flags| {
+            comes_back_maximized(&WINDOWPLACEMENT {
+                showCmd: show.0 as u32,
+                flags,
+                ..Default::default()
+            })
+        };
+        let none = WINDOWPLACEMENT_FLAGS(0);
+        assert!(placed(SW_SHOWMAXIMIZED, none));
+        assert!(placed(SW_SHOWMINIMIZED, WPF_RESTORETOMAXIMIZED));
+        assert!(!placed(SW_SHOWMINIMIZED, none));
+        assert!(!placed(SW_SHOWNORMAL, none));
+        // Only says something about a minimized window.
+        assert!(!placed(SW_SHOWNORMAL, WPF_RESTORETOMAXIMIZED));
+    }
 
     #[test]
     fn test_double_click_interval() {

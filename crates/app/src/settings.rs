@@ -35,6 +35,18 @@ pub(crate) enum PinSlot {
     List(usize),
 }
 
+/// A favorite taken off ([`Settings::take_favorite`]): what Undo puts back.
+#[derive(Clone)]
+pub(crate) struct RemovedFavorite {
+    path: PathBuf,
+    /// Its slot on the tiles or in the list.
+    slot: PinSlot,
+    /// The name the user gave it (#259), which removing forgets.
+    name: Option<String>,
+    /// The tiles were the default folders (`Settings::favorites` unset).
+    default_tiles: bool,
+}
+
 /// A sidebar section. Favorites, This PC, WSL and Network collapse to their heading; Home (its row)
 /// never collapses, nor do the tabs. Home, Favorites, the Shelf, This PC, WSL and Network can be hidden
 /// (#323); the tiles belong to Favorites. The Shelf hides but doesn't collapse here: its own row
@@ -891,6 +903,8 @@ pub(crate) struct Settings {
     pub(crate) search_excluded: Vec<PathBuf>,
     /// Recently opened network shares (`\\server\share`), newest first (sidebar Network section).
     pub(crate) net_places: Vec<PathBuf>,
+    /// Shares the user took out of the Network list: opening one no longer puts it back.
+    pub(crate) net_places_removed: Vec<PathBuf>,
     /// Saved SFTP and WebDAV locations (sidebar Network section). Never holds a password: those
     /// stay in Windows Credential Manager.
     pub(crate) remote_places: Vec<RemotePlace>,
@@ -1062,6 +1076,10 @@ pub(crate) struct Settings {
     /// Share of the preview pane's height the dragged preview content takes above its details, in
     /// thousandths (`None`: automatic, from the content's shape).
     pub(crate) preview_split: Option<u16>,
+    /// The volume videos and audio files were last played at in Quick Look, in percent, and
+    /// whether they were muted: the next one starts the same way (#1482).
+    pub(crate) video_volume: u8,
+    pub(crate) video_muted: bool,
     /// Column view: the parent and current folder columns' widths.
     pub(crate) column_view_widths: ColumnViewWidths,
     pub(crate) show_type: bool,
@@ -1198,6 +1216,7 @@ impl Default for Settings {
             search_skip_build_dirs: false,
             search_history: true,
             net_places: Vec::new(),
+            net_places_removed: Vec::new(),
             remote_places: Vec::new(),
             insecure_http: Vec::new(),
             place_names: crate::place_names::Names::new(),
@@ -1262,6 +1281,8 @@ impl Default for Settings {
             column_widths: ColumnWidths::default(),
             preview_width: None,
             preview_split: None,
+            video_volume: 100,
+            video_muted: false,
             column_view_widths: ColumnViewWidths::default(),
             show_type: true,
             show_size: true,
@@ -1311,6 +1332,8 @@ impl Default for Settings {
 
 /// Max entries in the sidebar Network section.
 const NET_PLACES_MAX: usize = 6;
+/// Most removed shares remembered; the oldest removal is forgotten first.
+const NET_PLACES_REMOVED_MAX: usize = 100;
 
 impl Settings {
     /// Default sort from settings.
@@ -1351,7 +1374,12 @@ impl Settings {
         let Some(share) = fylix_core::net::share_root(path) else {
             return;
         };
-        if self.net_places.first() == Some(&share) {
+        if self.net_places.first() == Some(&share)
+            || self
+                .net_places_removed
+                .iter()
+                .any(|p| fylix_core::path::same(p, &share))
+        {
             return;
         }
         self.net_places
@@ -1360,8 +1388,33 @@ impl Settings {
         self.net_places.truncate(NET_PLACES_MAX);
     }
 
+    /// Drops the copies of a share an older settings file holds (the same share in another letter
+    /// case or with a trailing separator), keeping the newest, and the ones the user removed.
+    fn dedupe_net_places(&mut self) {
+        let removed = &self.net_places_removed;
+        let mut seen = std::collections::HashSet::new();
+        self.net_places.retain(|p| {
+            let key = fylix_core::path::key(p);
+            !removed.iter().any(|r| fylix_core::path::key(r) == key) && seen.insert(key)
+        });
+    }
+
+    /// Takes a share out of the Network list for good: visiting it later does not add it again.
     pub(crate) fn forget_share(&mut self, share: &Path) {
-        self.net_places.retain(|p| p != share);
+        self.net_places
+            .retain(|p| !fylix_core::path::same(p, share));
+        if !self
+            .net_places_removed
+            .iter()
+            .any(|p| fylix_core::path::same(p, share))
+        {
+            self.net_places_removed.push(share.to_path_buf());
+            let extra = self
+                .net_places_removed
+                .len()
+                .saturating_sub(NET_PLACES_REMOVED_MAX);
+            self.net_places_removed.drain(..extra);
+        }
         self.place_names.remove(&crate::place_names::key(share));
     }
 
@@ -1372,6 +1425,23 @@ impl Settings {
         place.keep_unknown_keys_of(saved.as_ref());
         self.remote_places.retain(|p| p.url != place.url);
         self.remote_places.insert(0, place);
+    }
+
+    /// The web page `typed` is the address of, as typed, for the browser to open as it does from
+    /// File Explorer's address bar (#1627). `None` for anything else, and for an address on a
+    /// WebDAV server the user has: a saved one, or the one `current` is on. A new WebDAV server is
+    /// added in the dialog for it, or typed as `davs://`.
+    pub(crate) fn web_page(&self, typed: &str, current: Option<&Path>) -> Option<String> {
+        let typed = fylix_core::path::unquote(typed);
+        let page = fylix_core::remote::web_address(typed)?;
+        let same_server = |place: &Path| {
+            fylix_core::remote::RemoteUrl::from_path(place).is_some_and(|url| {
+                url.scheme.is_dav() && url.host == page.host && url.port == page.port
+            })
+        };
+        let known = current.is_some_and(same_server)
+            || self.remote_places.iter().any(|p| same_server(&p.url));
+        (!known).then(|| typed.to_owned())
     }
 
     pub(crate) fn forget_remote_place(&mut self, url: &Path) {
@@ -1509,6 +1579,47 @@ impl Settings {
         self.favorite_names.remove(&crate::place_names::key(path));
     }
 
+    /// [`Self::unpin`], returning what [`Self::put_back_favorite`] puts back. `None` when `path`
+    /// isn't a favorite.
+    pub(crate) fn take_favorite(
+        &mut self,
+        path: &Path,
+        places: &[crate::shell::Place],
+    ) -> Option<RemovedFavorite> {
+        let tile = self.tiles(places).iter().position(|p| p == path);
+        let row = || self.pinned.iter().position(|p| p == path);
+        let removed = RemovedFavorite {
+            slot: tile
+                .map(PinSlot::Tile)
+                .or_else(|| row().map(PinSlot::List))?,
+            path: path.to_path_buf(),
+            name: self.favorite_name(path).map(str::to_owned),
+            default_tiles: self.favorites.is_none(),
+        };
+        self.unpin(path, places);
+        Some(removed)
+    }
+
+    /// Undoes [`Self::take_favorite`]: the favorite goes back to its slot as it was, with its
+    /// name. Tiles that were the defaults, and hold the same again, are unset again.
+    pub(crate) fn put_back_favorite(
+        &mut self,
+        removed: &RemovedFavorite,
+        places: &[crate::shell::Place],
+    ) {
+        self.insert_pin(&removed.path, removed.slot, places);
+        if removed.default_tiles {
+            let tiles = self.favorites.take();
+            if tiles.as_ref() != Some(&self.tiles(places)) {
+                self.favorites = tiles;
+            }
+        }
+        if let Some(name) = removed.name.clone() {
+            self.favorite_names
+                .insert(crate::place_names::key(&removed.path), name);
+        }
+    }
+
     /// Pins or unpins.
     pub(crate) fn toggle_pin(&mut self, path: &Path, places: &[crate::shell::Place]) {
         if !self.pin(path, places) {
@@ -1536,6 +1647,36 @@ impl Settings {
         self.pinned.retain(|p| p != path);
         tiles.push(path.to_path_buf());
         self.favorites = Some(tiles);
+    }
+
+    /// Fylix renamed items: the favorites that are one of them, or inside one, go on to the new
+    /// path, in their place and with the names they were given. Where the new path is a favorite
+    /// already (of an item long gone), one stays.
+    pub(crate) fn follow_renames(&mut self, renames: &crate::workspace::Renames) {
+        use crate::place_names::key;
+        let mut names = Vec::new();
+        let mut moved = false;
+        let tiles = self.favorites.iter_mut().flatten();
+        for path in tiles.chain(&mut self.pinned) {
+            let Some(new) = renames.rebased(path) else {
+                continue;
+            };
+            if let Some(name) = self.favorite_names.remove(&key(path)) {
+                names.push((key(&new), name));
+            }
+            *path = new;
+            moved = true;
+        }
+        if !moved {
+            return;
+        }
+        // Put back once all are read: one may take the name another gave up.
+        self.favorite_names.extend(names);
+        let mut seen = std::collections::HashSet::new();
+        if let Some(tiles) = &mut self.favorites {
+            tiles.retain(|path| seen.insert(key(path)));
+        }
+        self.pinned.retain(|path| seen.insert(key(path)));
     }
 }
 
@@ -1878,6 +2019,7 @@ fn decode(bytes: &[u8]) -> serde_json::Result<Settings> {
     let mut settings: Settings = serde_json::from_slice(bytes)?;
     // Not a migration: every version writes Acrylic this way, for 0.10's sake.
     settings.read_backdrop(bytes);
+    settings.dedupe_net_places();
     let from = usize::try_from(settings.version).unwrap_or(usize::MAX);
     for migrate in MIGRATIONS.iter().skip(from) {
         migrate(&mut settings, bytes);
@@ -2801,6 +2943,38 @@ mod tests {
         assert_eq!(many.pinned, [p(50)]);
     }
 
+    /// A favorite taken off (from the file list's menu or dragged off the sidebar) comes back
+    /// with Undo where it was, with its name; default tiles stay the defaults.
+    #[test]
+    fn a_removed_favorite_comes_back_where_it_was() {
+        use crate::shell::{KnownFolder, Place, PlaceKind};
+        let places = vec![Place {
+            label: "Desktop".into(),
+            path: PathBuf::from(r"C:\home\Desktop"),
+            kind: PlaceKind::Folder(KnownFolder::Desktop),
+        }];
+        let desktop = PathBuf::from(r"C:\home\Desktop");
+        let mut s = Settings::default();
+        let removed = s.take_favorite(&desktop, &places).expect("a default tile");
+        assert!(!s.is_pinned(&desktop, &places));
+        s.put_back_favorite(&removed, &places);
+        assert_eq!(s.favorites, None, "the defaults again");
+        let p = |n: usize| PathBuf::from(format!(r"D:\p{n}"));
+        let mut s = Settings {
+            favorites: Some(vec![p(0), p(1)]),
+            pinned: vec![p(10), p(11)],
+            ..Settings::default()
+        };
+        s.favorite_names
+            .insert(crate::place_names::key(&p(11)), "Eleven".to_owned());
+        let removed = s.take_favorite(&p(11), &places).expect("in the list");
+        assert_eq!(s.favorite_name(&p(11)), None);
+        s.put_back_favorite(&removed, &places);
+        assert_eq!(s.pinned, [p(10), p(11)]);
+        assert_eq!(s.favorite_name(&p(11)), Some("Eleven"));
+        assert!(s.take_favorite(&p(99), &places).is_none(), "not a favorite");
+    }
+
     /// Folders dragged onto the sidebar go in at an insertion point, whether pinned before or not.
     #[test]
     fn inserting_pins_adds_or_moves_them_to_the_insertion_point() {
@@ -3066,6 +3240,36 @@ mod tests {
         assert_eq!(
             s.remote_places,
             [place("https://dav.example.com/files", None)]
+        );
+    }
+
+    #[test]
+    fn a_removed_share_is_not_remembered_again() {
+        let mut s = Settings::default();
+        s.remember_share(Path::new(r"\\nas\docs\a"));
+        s.forget_share(Path::new(r"\\nas\docs"));
+        assert!(s.net_places.is_empty());
+        s.remember_share(Path::new(r"\\NAS\Docs\b"));
+        assert!(
+            s.net_places.is_empty(),
+            "visiting it does not bring it back"
+        );
+        s.forget_share(Path::new(r"\\nas\docs\"));
+        assert_eq!(
+            s.net_places_removed.len(),
+            1,
+            "removed once, whatever the spelling"
+        );
+    }
+
+    #[test]
+    fn saved_copies_of_a_share_are_merged_on_load() {
+        let json = r#"{"net_places": ["\\\\nas\\docs", "\\\\NAS\\Docs\\", "\\\\nas\\gone", "\\\\nas\\media"],
+            "net_places_removed": ["\\\\NAS\\GONE"]}"#;
+        let s = decode(json.as_bytes()).expect("settings decode");
+        assert_eq!(
+            s.net_places,
+            [PathBuf::from(r"\\nas\docs"), PathBuf::from(r"\\nas\media")]
         );
     }
 

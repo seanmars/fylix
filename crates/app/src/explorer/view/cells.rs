@@ -4,7 +4,7 @@
 use rust_i18n::t;
 use std::cell::Cell;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -20,6 +20,7 @@ use gpui::{
 use super::super::told_highlight;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::shell::KnownFolder;
 use crate::text_input::TextInput;
 use crate::theme;
 
@@ -33,7 +34,11 @@ fn rename_balloon_w() -> gpui::Pixels {
 /// Name as displayed: the file name only (nested tree rows are named by their relative path),
 /// without the extension unless `show_ext`.
 pub(crate) fn shown_name(entry: &Entry, show_ext: bool) -> SharedString {
-    let name = fylix_core::tree::leaf(&entry.name);
+    let name = match fylix_core::tree::leaf(&entry.name) {
+        // A drive a search of the whole PC found, named by its path.
+        "" => &*entry.name,
+        leaf => leaf,
+    };
     if show_ext || entry.is_dir_like() {
         return SharedString::from(name.to_owned());
     }
@@ -41,6 +46,15 @@ pub(crate) fn shown_name(entry: &Entry, show_ext: bool) -> SharedString {
         Some(dot) if dot > 0 => SharedString::from(name[..dot].to_owned()),
         _ => SharedString::from(name.to_owned()),
     }
+}
+
+/// [`shown_name`] for a file known by its path alone, as Home's recent files are.
+pub(crate) fn shown_file_name(path: &Path, show_ext: bool) -> SharedString {
+    let name = path
+        .file_name()
+        .map_or_default(|n| n.to_string_lossy().into_owned());
+    let file = Entry::new(name, fylix_core::EntryKind::File, 0, None, 0);
+    shown_name(&file, show_ext)
 }
 
 /// A list row's highlight: its selection background, cursor ring, hover wash and drop target.
@@ -93,7 +107,7 @@ fn rename_inset() -> gpui::Pixels {
 }
 
 /// Names of the entries in `range` (indexes past the end are skipped).
-pub(super) fn names_in(entries: &[Entry], range: Range<usize>) -> Vec<Arc<str>> {
+pub(crate) fn names_in(entries: &[Entry], range: Range<usize>) -> Vec<Arc<str>> {
     range
         .filter_map(|ix| entries.get(ix).map(|e| Arc::clone(&e.name)))
         .collect()
@@ -232,10 +246,13 @@ pub(crate) fn entry_visual(
 }
 
 /// [`entry_visual`], except that a server's shares (`share`: the folder listed is `\\nas`) get the
-/// network share icon instead of a folder.
+/// network share icon instead of a folder, and a known folder (`known`, see [`KnownHere`] and
+/// [`crate::media::MediaStore::known_folder`]) its own icon (#915), unless it has an icon of its
+/// own (`image`: one the user picked in its `desktop.ini`).
 pub(crate) fn listed_visual(
     share: bool,
     entry: &Entry,
+    known: Option<KnownFolder>,
     image: Option<Arc<RenderImage>>,
     image_size: Pixels,
     icon_size: Pixels,
@@ -244,7 +261,122 @@ pub(crate) fn listed_visual(
     if share {
         return crate::assets::tinted(Icon::NetDrive, icon_size, theme::text_muted());
     }
+    if image.is_none()
+        && let Some(kind) = known
+        && let Some(icon) = known_folder_icon(kind, icon_size)
+    {
+        let name = Arc::clone(&entry.name);
+        let visual = icon
+            .debug_selector(move || format!("known-icon:{name}:{kind:?}"))
+            .into_any_element();
+        if entry.is_link() {
+            return super::super::details::with_link_badge(visual, icon_size);
+        }
+        return visual;
+    }
     entry_visual(entry, image, image_size, icon_size, scale)
+}
+
+/// The current user's known folders (Desktop, Downloads, ...) in or under a folder being listed,
+/// by path key: [`crate::shell::Shell::load_places`] finds them where they are, a moved one
+/// (`D:\Downloads`) too (#915). Made once per frame; in nearly every folder it holds none, and
+/// then asks nothing of a row.
+pub(crate) struct KnownHere {
+    dir: PathBuf,
+    places: Vec<(String, KnownFolder)>,
+}
+
+impl KnownHere {
+    /// The known folders with an icon of their own ([`known_folder_icon`]) in or under `dir`.
+    pub(crate) fn new(dir: &Path, places: &[crate::shell::Place]) -> Self {
+        let mut dir_key = None;
+        let mut found = Vec::new();
+        for place in places {
+            let crate::shell::PlaceKind::Folder(kind) = place.kind else {
+                continue;
+            };
+            if known_glyph(kind).is_none() {
+                continue;
+            }
+            let here: &str = dir_key.get_or_insert_with(|| fylix_core::path::key(dir));
+            let key = fylix_core::path::key(&place.path);
+            // No folder: the hits of a search of the whole PC, named by their whole path.
+            if here.is_empty() || (key != here && fylix_core::path::key_within(&key, here)) {
+                found.push((key, kind));
+            }
+        }
+        Self {
+            dir: if found.is_empty() {
+                PathBuf::new()
+            } else {
+                dir.to_path_buf()
+            },
+            places: found,
+        }
+    }
+
+    /// Whether no known folder is in or under the folder listed.
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.places.is_empty()
+    }
+
+    /// Which known folder `entry` (an item of the folder listed) is, if any.
+    pub(crate) fn of(&self, entry: &Entry) -> Option<KnownFolder> {
+        if self.places.is_empty() || !entry.is_dir_like() {
+            return None;
+        }
+        let key = fylix_core::path::key(&self.dir.join(&*entry.name));
+        self.places
+            .iter()
+            .find(|(place, _)| *place == key)
+            .map(|&(_, kind)| kind)
+    }
+}
+
+/// The place icon whose color and glyph a known folder wears in the list, or `None` for one that
+/// keeps the plain folder (the user's own folder).
+const fn known_glyph(kind: KnownFolder) -> Option<Icon> {
+    match kind {
+        KnownFolder::Profile => None,
+        KnownFolder::Desktop => Some(Icon::KfDesktop),
+        KnownFolder::Downloads => Some(Icon::KfDownload),
+        KnownFolder::Documents => Some(Icon::KfDocuments),
+        KnownFolder::Pictures => Some(Icon::KfPictures),
+        KnownFolder::Music => Some(Icon::KfMusic),
+        KnownFolder::Videos => Some(Icon::KfVideos),
+    }
+}
+
+/// A known folder's icon in the list (#915), as File Explorer draws them: Fylix's own folder
+/// ([`kind_icon`]'s layers, small or large) with the folder's glyph on its front flap, in the
+/// color the sidebar gives that place. Never Windows' icon for it. `None` for a known folder that
+/// keeps the plain folder.
+pub(crate) fn known_folder_icon(kind: KnownFolder, size: Pixels) -> Option<gpui::Div> {
+    let place = known_glyph(kind)?;
+    let glyph = place.folder_glyph()?;
+    let color = theme::folder_glyph_color(place)?;
+    let layer = |icon: Icon, color: gpui::Rgba| {
+        svg()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size(size)
+            .path(icon.path())
+            .text_color(color)
+    };
+    let base = div().relative().size(size).flex_none();
+    let (back, front) = theme::folder_colors();
+    let folder = if size <= small_icon() {
+        base.child(layer(Icon::FolderBack, back))
+            .child(layer(Icon::FolderFront, front))
+    } else {
+        let (deep, paper, lip) = theme::folder_depth_colors();
+        base.child(layer(Icon::FolderLgBack, deep))
+            .child(layer(Icon::FolderLgPaper, paper))
+            .child(layer(Icon::FolderLgFront, front))
+            .child(layer(Icon::FolderLgLip, lip))
+    };
+    Some(folder.child(layer(glyph, color)))
 }
 
 /// The play mark on a video's frame in the icons view (#481): a small round badge in the
@@ -261,7 +393,7 @@ pub(super) fn video_badge(
     let frame_size = frame.size(0);
     let (w, h) = (frame_size.width.0 as f32, frame_size.height.0 as f32);
     // Small and medium icons have no room for it beside the picture's own content.
-    if is_system_icon_image(frame_size.width.0, icon, scale)
+    if is_system_icon_image(frame_size.width.0, frame_size.height.0, icon, scale)
         || h <= 0.
         || side < theme::scaled_px(72.)
     {
@@ -304,12 +436,16 @@ pub(crate) fn lists_shares(dir: Option<&Path>) -> bool {
     dir.and_then(fylix_core::net::share_server).is_some()
 }
 
-/// Whether a picture `width` pixels wide is a system icon, which is asked for at the physical size
-/// the kind icon is drawn at ([`crate::media::icon_source_px`]), rather than a thumbnail, which
-/// is decoded at a bigger one.
-pub(super) fn is_system_icon_image(width: i32, icon_size: Pixels, scale: f32) -> bool {
-    u32::try_from(width)
-        .is_ok_and(|w| w <= crate::media::icon_source_px(f32::from(icon_size), scale))
+/// Whether a picture `width` by `height` pixels is a system icon, which is asked for at the
+/// physical size the kind icon is drawn at ([`crate::media::icon_source_px`]), rather than a
+/// thumbnail, which is decoded at a bigger one. Icons are squares, so it is the longest side that
+/// has to fit: a portrait photo's width alone does (63 by 128 for a 419 by 858 picture, #1265).
+pub(super) fn is_system_icon_image(width: i32, height: i32, icon_size: Pixels, scale: f32) -> bool {
+    let limit = crate::media::icon_source_px(f32::from(icon_size), scale);
+    match (u32::try_from(width), u32::try_from(height)) {
+        (Ok(w), Ok(h)) => w.max(h) <= limit,
+        _ => false,
+    }
 }
 
 fn plain_visual(
@@ -323,7 +459,8 @@ fn plain_visual(
         // System icons are squares asked for at the size they are drawn at (the icon size on a
         // display scaled by `scale`) and keep icon size; thumbnails are decoded bigger and fill
         // the image area.
-        let size = if is_system_icon_image(image.size(0).width.0, icon_size, scale) {
+        let frame = image.size(0);
+        let size = if is_system_icon_image(frame.width.0, frame.height.0, icon_size, scale) {
             icon_size
         } else {
             image_size
@@ -522,38 +659,6 @@ pub(crate) fn date_cell(text: SharedString, width: Pixels) -> gpui::Div {
         .child(text)
 }
 
-/// Cloud file state after the name, like Explorer: a cloud for online-only; inside sync roots a
-/// check for local files, a filled one for "Always keep on this device", arrows while syncing and
-/// a warning for files that aren't synced. Hover names the state. Reads attributes and
-/// placeholder info only, never contents.
-pub(super) fn cloud_badge(
-    ix: usize,
-    entry: &Entry,
-    in_cloud: bool,
-    sync: Option<fylix_core::entry::CloudSync>,
-) -> Option<impl IntoElement> {
-    use fylix_core::entry::CloudStatus as S;
-    let (icon, color, tip) = match entry.cloud_status(in_cloud, sync)? {
-        S::OnlineOnly => (Icon::Cloud, theme::text_subtle(), t!("cloud.online_only")),
-        S::Local => (Icon::CloudLocal, theme::synced(), t!("cloud.local")),
-        S::Pinned => (Icon::CloudPinned, theme::synced(), t!("cloud.pinned")),
-        S::Syncing => (Icon::CloudSyncing, theme::syncing(), t!("cloud.syncing")),
-        S::NotSynced => (Icon::CloudError, theme::danger(), t!("cloud.not_synced")),
-    };
-    Some(
-        div()
-            .id(("cloud-badge", ix))
-            .flex_none()
-            .tooltip(crate::workspace::tooltip(tip.into_owned()))
-            .child(
-                svg()
-                    .path(icon.path())
-                    .size(theme::icon())
-                    .text_color(color),
-            ),
-    )
-}
-
 #[cfg(test)]
 mod icon_image_tests {
     use super::is_system_icon_image;
@@ -562,13 +667,24 @@ mod icon_image_tests {
     #[test]
     fn system_icons_are_told_from_thumbnails_by_the_size_they_were_asked_at() {
         // A 64 px tile icon at 150% is a 96 px picture; the thumbnail beside it is 192.
-        assert!(is_system_icon_image(96, px(64.), 1.5));
-        assert!(!is_system_icon_image(192, px(64.), 1.5));
+        assert!(is_system_icon_image(96, 96, px(64.), 1.5));
+        assert!(!is_system_icon_image(192, 192, px(64.), 1.5));
         // At 100% the same icon is 64 px.
-        assert!(is_system_icon_image(64, px(64.), 1.));
-        assert!(!is_system_icon_image(96, px(64.), 1.));
+        assert!(is_system_icon_image(64, 64, px(64.), 1.));
+        assert!(!is_system_icon_image(96, 96, px(64.), 1.));
         // The largest icon frame is the limit.
-        assert!(is_system_icon_image(256, px(160.), 2.));
-        assert!(!is_system_icon_image(-1, px(64.), 1.));
+        assert!(is_system_icon_image(256, 256, px(160.), 2.));
+        assert!(!is_system_icon_image(-1, -1, px(64.), 1.));
+    }
+
+    #[test]
+    fn a_portrait_thumbnail_is_no_system_icon() {
+        // A 419 by 858 photo decoded to fit a 128 px box is 63 by 128: narrower than the 80 px
+        // an icon is asked for at 125%, but taller than it (#1265).
+        assert!(!is_system_icon_image(63, 128, px(64.), 1.25));
+        // A landscape one was never taken for an icon.
+        assert!(!is_system_icon_image(128, 63, px(64.), 1.25));
+        // A real icon, a square, still is.
+        assert!(is_system_icon_image(80, 80, px(64.), 1.25));
     }
 }

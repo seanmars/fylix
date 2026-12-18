@@ -4,6 +4,8 @@
 //! - Indexes local fixed drives (no network or removable drives), stored at
 //!   `%LOCALAPPDATA%\Fylix\index.bin`.
 //! - The walk runs on a background thread at lowest I/O priority (`THREAD_MODE_BACKGROUND_BEGIN`).
+//!   A hard disk is walked by one thread, depth first, one partition after the other
+//!   ([`root_drives`], #1329).
 //! - Core logic is in `fylix_core::index_service`; this module handles toggling, status and
 //!   dispatching queries.
 //! - With the optional background service (`fylix-indexd`) installed, NTFS drives update live from
@@ -23,7 +25,7 @@ use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use fylix_core::Fs;
-use fylix_core::index::{IndexHit, ItemSink};
+use fylix_core::index::{IndexHit, ItemSink, RootDrive};
 use fylix_core::index_query::{self as iq, NameMatch};
 use fylix_core::index_service::{IndexOptions, IndexService, IndexStatus};
 use fylix_core::journal::Journal;
@@ -275,12 +277,18 @@ impl GlobalSearch {
         } else {
             Vec::new()
         };
-        // Build-folder skipping or excluded drives/folders changed: start over, the index scope is
-        // different.
-        if skip != self.skip_build_dirs
-            || scope.0 != self.skipped_drives
-            || scope.1 != self.excluded
+        let same_drives = skip == self.skip_build_dirs && scope.0 == self.skipped_drives;
+        if same_drives
+            && scope.1 != self.excluded
+            && let Some(service) = &self.service
         {
+            // Only the folders left out: the index keeps answering while it is built
+            // without them.
+            self.excluded = scope.1;
+            service.set_excluded(self.excluded.clone());
+        } else if !same_drives || scope.1 != self.excluded {
+            // Build-folder skipping or excluded drives changed: start over, the index scope is
+            // different.
             self.skip_build_dirs = skip;
             (self.skipped_drives, self.excluded) = scope;
             self.net.clear();
@@ -332,8 +340,17 @@ impl GlobalSearch {
             };
             let roots = without_skipped(roots, &skipped_drives);
             log::info!("global search index roots: {roots:?}");
+            // Only real drives are asked about their disks; the fake ones in tests have none.
+            let drives = if real {
+                root_drives(&roots, crate::platform::sys::drive_seeks, |root| {
+                    shell.drive_key(root)
+                })
+            } else {
+                Vec::new()
+            };
             let options = local_index_options(
                 roots,
+                drives,
                 cache,
                 installed.then(|| {
                     Arc::new(crate::platform::sys::SearchServiceJournal::new()) as Arc<dyn Journal>
@@ -442,6 +459,9 @@ impl GlobalSearch {
             let cache = cache_dir.map(|dir| dir.join(net_cache_name(&root, target.as_deref())));
             let options = IndexOptions {
                 roots: vec![root],
+                // A share: what is behind it is the server's, and each listing waits on the
+                // network more than on its disks.
+                drives: Vec::new(),
                 cache,
                 // Each listing waits on the server: several at once, but few enough that the NAS
                 // still answers everyone else.
@@ -724,16 +744,51 @@ impl GlobalSearch {
             service.rebuild();
         }
     }
+
+    /// Drives came, went or were unlocked: one the index had to be built without may be readable
+    /// now. Looks in the background.
+    pub(crate) fn drives_changed(&self) {
+        if let Some(service) = &self.service {
+            service.drives_changed();
+        }
+    }
 }
 
-/// The installed service's version if it isn't this Fylix's (`installed`: what its program says;
-/// `None` when that can't be read, e.g. the file is gone, which an update repairs too).
+/// The oldest service program that still does everything this Fylix needs from it. The service
+/// is a copy of `fylix.exe` made at install, replaced only by an update that asks for
+/// administrator approval, and the pipe protocol keeps working across versions (a new request an
+/// old service doesn't know just makes Fylix fall back, see `fylix_indexd::proto`). So a Fylix
+/// update must not ask for that approval each time: raise this only in a release that changes
+/// what the service does for the index (journal reading, MFT listing), never for other changes.
+/// 0.6.0: cloud placeholder folders are listed from the MFT.
+const MIN_SERVICE_VERSION: (u64, u64, u64) = (0, 6, 0);
+
+/// `major.minor.patch` of a version text (`0.5.1`, `0.5.1-rc.1`, `0.5.1-nightly.20261201`); the
+/// suffix is ignored: a pre-release of a version has what that version's changes brought.
+fn version_core(text: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = text.trim().split('-').next()?.split('.');
+    let mut next = || parts.next()?.parse::<u64>().ok();
+    Some((next()?, next()?, next()?))
+}
+
+/// Whether an installed service program of this version serves this Fylix: the same version, or
+/// one from [`MIN_SERVICE_VERSION`] on.
+fn service_adequate(installed: &str, this_fylix: &str, minimum: (u64, u64, u64)) -> bool {
+    if installed == this_fylix {
+        return true;
+    }
+    version_core(installed).is_some_and(|v| v >= minimum)
+}
+
+/// The installed service's version if it is too old for this Fylix (`installed`: what its program
+/// says; `None` when that can't be read, e.g. the file is gone, which an update repairs too).
 fn service_outdated(installed: Option<String>) -> Option<String> {
     match installed {
-        Some(v) if v == crate::build_info::VERSION => None,
+        Some(v) if service_adequate(&v, crate::build_info::VERSION, MIN_SERVICE_VERSION) => None,
         Some(v) => {
             log::info!(
-                "search service is version {v}, Fylix is {}: Settings › Search offers to update it",
+                "search service is version {v}, too old for Fylix {}: Settings › Search offers to \
+                 update it",
                 crate::build_info::VERSION
             );
             Some(v)
@@ -769,17 +824,20 @@ impl Drop for CancelOnDrop {
 /// benchmark builds exactly what the app builds.
 pub(crate) fn local_index_options(
     roots: Vec<PathBuf>,
+    drives: Vec<RootDrive>,
     cache: Option<PathBuf>,
     journal: Option<Arc<dyn Journal>>,
     can_build: Arc<dyn Fn() -> bool + Send + Sync>,
     skip_build_dirs: bool,
     excluded: Vec<PathBuf>,
 ) -> IndexOptions {
-    // Half the cores (max 8) so indexing doesn't saturate small machines.
+    // Half the cores (max 8) so indexing doesn't saturate small machines. Drives with a seek
+    // penalty get one thread each instead (`drives`, #1329).
     let threads =
         (std::thread::available_parallelism().map_or(4, std::num::NonZero::get) / 2).clamp(1, 8);
     IndexOptions {
         roots,
+        drives,
         cache,
         threads,
         thread_init: Arc::new(crate::platform::sys::lower_io_priority),
@@ -794,6 +852,27 @@ pub(crate) fn local_index_options(
         max_items: None,
         incremental: false,
     }
+}
+
+/// The drive each of `roots` is on, for how a walk lists it (#1329): a drive that `seeks` says
+/// is a hard disk is walked by one thread of its own, and the partitions of one physical disk
+/// (`disk`: [`Shell::drive_key`]) one after the other; the others share the walk's threads.
+/// Asks each drive once (no disk access, microseconds); background thread.
+pub(crate) fn root_drives(
+    roots: &[PathBuf],
+    seeks: impl Fn(&std::path::Path) -> bool,
+    disk: impl Fn(&std::path::Path) -> String,
+) -> Vec<RootDrive> {
+    roots
+        .iter()
+        .map(|root| {
+            if seeks(root) {
+                RootDrive::Seeking(disk(root))
+            } else {
+                RootDrive::Parallel
+            }
+        })
+        .collect()
 }
 
 /// Drops the drives the user excluded in settings.
@@ -825,7 +904,9 @@ fn reachable(root: &std::path::Path) -> bool {
     else {
         return true;
     };
-    !matches!(probe.reach(&server), Reach::Down | Reach::NoSuchHost)
+    // A server the probe misjudged (#1161) is searched as Windows reaches it.
+    !fylix_core::net::probe_trusted(&server)
+        || !matches!(probe.reach(&server), Reach::Down | Reach::NoSuchHost)
 }
 
 /// Cache file name of a network location's index. A mapped drive's name also covers the share it
@@ -1104,7 +1185,50 @@ mod tests {
         );
         assert_eq!(service_outdated(None), Some("?".to_owned()));
     }
+
+    /// A Fylix update doesn't ask to update the service while the installed one is new enough.
+    #[test]
+    fn a_service_new_enough_is_not_outdated_after_a_fylix_update() {
+        let min = (0, 5, 1);
+        assert!(service_adequate("0.5.1", "0.5.3", min));
+        assert!(service_adequate("0.5.2", "0.6.0", min));
+        assert!(service_adequate("0.5.1-rc.1", "0.5.2", min));
+        assert!(service_adequate("0.6.0-nightly.20261201", "0.5.2", min));
+        assert!(service_adequate("0.5.0", "0.5.0", min), "same version");
+        assert!(!service_adequate("0.5.0", "0.5.1", min));
+        assert!(!service_adequate("0.4.10", "0.5.1", min));
+        assert!(!service_adequate("garbage", "0.5.1", min));
+        assert!(!service_adequate("", "0.5.1", min));
+    }
     use std::path::Path;
+
+    /// #1329: hard disks are named by their physical disk, so two partitions of one disk walk
+    /// one after the other; a drive without a seek penalty isn't asked which disk it is on.
+    #[test]
+    fn hard_disks_are_named_by_their_physical_disk() {
+        let roots: Vec<PathBuf> = [r"C:\", r"D:\", r"E:\", r"F:\"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let seeks = |root: &Path| !root.starts_with(r"C:\");
+        let disk = |root: &Path| {
+            assert!(!root.starts_with(r"C:\"), "the SSD isn't asked");
+            if root.starts_with(r"F:\") {
+                "disk2".to_owned()
+            } else {
+                "disk1".to_owned()
+            }
+        };
+        assert_eq!(
+            root_drives(&roots, seeks, disk),
+            [
+                RootDrive::Parallel,
+                RootDrive::Seeking("disk1".into()),
+                RootDrive::Seeking("disk1".into()),
+                RootDrive::Seeking("disk2".into()),
+            ]
+        );
+    }
 
     /// A drive letter mapped to another share gets another cache (its old index is another
     /// share's); a `\\server\share` location keeps the name it always had.

@@ -31,6 +31,175 @@ pub(crate) use crate::platform::types::{
     ShellMenuEntry, Undo, VolumeInfo, WindowRef, tidy_separators,
 };
 
+/// A moment on the local wall clock, as each system's [`Shell::format_time_short`] reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WallClock {
+    pub(crate) year: i64,
+    pub(crate) month: u32,
+    pub(crate) day: u32,
+    pub(crate) hour: u32,
+    pub(crate) minute: u32,
+}
+
+/// The part of a moment [`short_time_text`] asks the system to spell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RegionalPart {
+    /// The time of day.
+    Time,
+    /// The full date.
+    Date,
+    /// The date without its year.
+    MonthDay,
+}
+
+/// [`Shell::format_time_short`] for `then`, seen at `now`: the time only today and yesterday, the
+/// month and day this year, the full date before. `regional` gives the system's own spelling of
+/// a part of `then` where it has one (Windows' regional format, #467); without, 24-hour time and
+/// Fylix's dates.
+pub(crate) fn short_time_text(
+    then: WallClock,
+    now: WallClock,
+    regional: impl FnOnce(RegionalPart) -> Option<String>,
+) -> String {
+    let day_number = |t: WallClock| {
+        fylix_core::time::days_from_civil(t.year, i64::from(t.month), i64::from(t.day))
+    };
+    let (m, d) = (then.month.to_string(), then.day.to_string());
+    let days = day_number(now) - day_number(then);
+    if days != 0 && days != 1 && then.year == now.year {
+        let own = t!("time.this_year", month = m, day = d).into_owned();
+        // Words say which number is the month. Numbers alone go in the region's order, as the
+        // full dates above and below them do: the language of the interface may have the other
+        // one (#1494).
+        if own.contains(char::is_alphabetic) {
+            return own;
+        }
+        let Some(text) = regional(RegionalPart::MonthDay) else {
+            return own;
+        };
+        // "04.12." but "04.12" in the languages that end it without the dot.
+        return if own.contains('.') && !own.ends_with('.') {
+            text.trim_end_matches('.').to_owned()
+        } else {
+            text
+        };
+    }
+    match days {
+        0 | 1 => {
+            let clock = regional(RegionalPart::Time)
+                .unwrap_or_else(|| format!("{:02}:{:02}", then.hour, then.minute));
+            if days == 0 {
+                t!("time.today", time = clock).into_owned()
+            } else {
+                t!("time.yesterday", time = clock).into_owned()
+            }
+        }
+        _ => regional(RegionalPart::Date)
+            .unwrap_or_else(|| t!("time.date", year = then.year, month = m, day = d).into_owned()),
+    }
+}
+
+/// The month and day of a Windows short date pattern, without the year: `dd.MM.` of `dd.MM.yyyy`,
+/// `MM-dd` of `yyyy-MM-dd`. `None` when the pattern has no day or month number or name, or has
+/// the year between them.
+#[cfg(any(windows, test))]
+pub(crate) fn month_day_pattern(pattern: &str) -> Option<&str> {
+    let (mut day, mut month, mut years) = (None, None, Vec::new());
+    let mut quoted = false;
+    let mut chars = pattern.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if c == '\'' {
+            quoted = !quoted;
+            continue;
+        }
+        if quoted {
+            continue;
+        }
+        let mut end = start + c.len_utf8();
+        while let Some((at, next)) = chars.next_if(|&(_, next)| next == c) {
+            end = at + next.len_utf8();
+        }
+        match c {
+            // Three or more are the weekday.
+            'd' if end - start <= 2 => day = Some(start..end),
+            'M' => month = Some(start..end),
+            'y' | 'g' => years.push(start),
+            _ => {}
+        }
+    }
+    let (day, month) = (day?, month?);
+    let (start, mut end) = (day.start.min(month.start), day.end.max(month.end));
+    if years.iter().any(|year| (start..end).contains(year)) {
+        return None;
+    }
+    if pattern[end..].starts_with('.') {
+        end += 1;
+    }
+    Some(&pattern[start..end])
+}
+
+#[cfg(test)]
+mod short_time_tests {
+    use super::*;
+
+    const fn at(year: i64, month: u32, day: u32) -> WallClock {
+        WallClock {
+            year,
+            month,
+            day,
+            hour: 9,
+            minute: 5,
+        }
+    }
+
+    #[test]
+    fn a_short_date_pattern_loses_its_year() {
+        for (pattern, want) in [
+            ("dd.MM.yyyy", Some("dd.MM.")),
+            ("d. M. yyyy", Some("d. M.")),
+            ("M/d/yyyy", Some("M/d")),
+            ("dd/MM/yyyy", Some("dd/MM")),
+            ("yyyy-MM-dd", Some("MM-dd")),
+            ("yyyy. MM. dd.", Some("MM. dd.")),
+            ("ddd dd-MMM-yy", Some("dd-MMM")),
+            ("d 'de' MMMM 'de' yyyy", Some("d 'de' MMMM")),
+            ("dd/yyyy/MM", None),
+            ("MM/yyyy", None),
+            ("", None),
+        ] {
+            assert_eq!(month_day_pattern(pattern), want, "{pattern}");
+        }
+    }
+
+    /// Dates of this year are in the region's order, as those of other years are: an English
+    /// interface in the Czech Republic had 12/4 among dates like 09.05.2024 (#1494).
+    #[test]
+    fn this_years_dates_follow_the_region() {
+        let now = at(2026, 12, 13);
+        let czech = |part| {
+            Some(
+                match part {
+                    RegionalPart::Time => "9:05",
+                    RegionalPart::Date => "09.05.2024",
+                    RegionalPart::MonthDay => "04.12.",
+                }
+                .to_owned(),
+            )
+        };
+        rust_i18n::set_locale("en");
+        assert_eq!(short_time_text(at(2026, 12, 4), now, czech), "04.12.");
+        assert_eq!(short_time_text(at(2024, 5, 9), now, czech), "09.05.2024");
+        assert_eq!(short_time_text(now, now, czech), "Today 9:05");
+        assert_eq!(short_time_text(at(2026, 12, 4), now, |_| None), "12/4");
+        // German ends it with the dot, as the region does; Chinese names the month and the day.
+        rust_i18n::set_locale("de");
+        assert_eq!(short_time_text(at(2026, 12, 4), now, czech), "04.12.");
+        rust_i18n::set_locale("zh-TW");
+        assert_eq!(short_time_text(at(2026, 12, 4), now, czech), "12 月 4 日");
+        rust_i18n::set_locale("en");
+    }
+}
+
 /// The system window GPUI draws `window` in, where the platform has one.
 pub(crate) fn window_ref(window: &gpui::Window) -> Option<WindowRef> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -120,6 +289,8 @@ pub(crate) fn eject_error_text(error: &EjectError) -> String {
         EjectError::Busy => t!("eject.busy").into_owned(),
         EjectError::BusyBy { name } => t!("eject.busy_by", name = name).into_owned(),
         EjectError::Shell(reason) => reason.clone(),
+        // Not shown: the sidebar says nothing for it (`eject_drive_by`).
+        EjectError::StillThere => String::new(),
     }
 }
 
@@ -145,6 +316,9 @@ pub(crate) enum ShellError {
     /// Launching was denied, usually by antivirus or policy blocking other programs.
     #[error("{}", t!("error.open_blocked", error = .0.message()))]
     OpenBlocked(#[source] OsError),
+    /// The file's type opens with Fylix itself, so opening it would only come back here (#913).
+    #[error("{}", t!("error.opens_with_fylix"))]
+    OpensWithArke,
     /// Not available on this shell (default trait implementations).
     #[error("{}", t!("undo.unsupported"))]
     Unsupported,
@@ -177,6 +351,12 @@ pub(crate) enum ShellError {
     #[error("{}", t!("undo.missing", name = .name))]
     Missing {
         /// The item's name (or recorded location).
+        name: String,
+    },
+    /// What an extraction made, to be undone, has changed since: none of it is removed.
+    #[error("{}", t!("undo.extract_changed", name = .name))]
+    ChangedSince {
+        /// The folder it made.
         name: String,
     },
     /// Another program holds the clipboard.
@@ -273,6 +453,8 @@ pub(crate) fn failure_text(failure: &ItemFailure) -> String {
         FailReason::BadName => t!("fail.bad_name", name = name),
         FailReason::BadNameInside => t!("fail.bad_name_inside", name = name),
         FailReason::DiskFull => t!("fail.disk_full", name = name),
+        FailReason::StillBusy => t!("fail.still_busy", name = name),
+        FailReason::TooBigForDrive => t!("fail.too_big_for_drive", name = name),
         FailReason::Offline => t!("fail.offline", name = name),
         FailReason::NameTaken => t!("fail.name_taken", name = name),
         FailReason::PropertiesLost => t!("fail.properties_lost", name = name),
@@ -471,6 +653,8 @@ fn failures_summary_text(summary: &FailureSummary) -> String {
         FailReason::NoRecycleBin | FailReason::TooBigForBin => t!("fail.why_no_bin").into_owned(),
         FailReason::BadName | FailReason::BadNameInside => t!("fail.why_bad_name").into_owned(),
         FailReason::DiskFull => t!("fail.why_disk_full").into_owned(),
+        FailReason::StillBusy => t!("fail.why_still_busy").into_owned(),
+        FailReason::TooBigForDrive => t!("fail.why_too_big_for_drive").into_owned(),
         FailReason::Offline => t!("fail.why_offline").into_owned(),
         FailReason::NameTaken => t!("fail.why_name_taken").into_owned(),
         FailReason::PropertiesLost => t!("fail.why_properties_lost").into_owned(),
@@ -697,10 +881,30 @@ pub(crate) enum DragOutEnd {
     Returned,
 }
 
+/// How asking a virtual machine's tools to bring over the files the clipboard lists ended (#678).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BroughtOver {
+    /// They are here now, for Fylix to copy.
+    Here(Vec<PathBuf>),
+    /// The shell copied them itself after all.
+    Copied,
+    /// The user cancelled while they were coming; the tools finish in their own folder.
+    Cancelled,
+}
+
 /// `FILE_ATTRIBUTE_READONLY`.
 pub(crate) const ATTR_READONLY: u32 = 0x1;
 /// `FILE_ATTRIBUTE_HIDDEN`.
 pub(crate) const ATTR_HIDDEN: u32 = 0x2;
+
+/// The one item a verb can be run on by its path alone ([`Shell::run_path_verb`]): a selection of
+/// several items has no such way, as the verb must see them together.
+fn direct_verb_target(paths: &[PathBuf]) -> Option<&Path> {
+    match paths {
+        [one] => Some(one.as_path()),
+        _ => None,
+    }
+}
 
 /// Runs the item with `verb` ("properties", ...) from the classic Windows menu of `paths`. The
 /// menu process reads the menu, finds the item (including in submenus) and runs it, so third-party
@@ -728,6 +932,10 @@ pub(crate) fn run_menu_verb(
     shell.invoke_shell_menu(menu.session, id, (0, 0), owner)?;
     Ok(true)
 }
+
+/// The verb of "Share" in the Windows menu. It only works in the process whose window the menu is
+/// in, so it isn't run in the menu host ([`Shell::share`]).
+pub(crate) const SHARE_VERB: &str = "Windows.ModernShare";
 
 pub(crate) trait Shell: Send + Sync + 'static {
     /// Last access time and space on disk of an item. Reads attributes only: a cloud file that is
@@ -777,7 +985,27 @@ pub(crate) trait Shell: Send + Sync + 'static {
         paths: &[PathBuf],
         owner: Option<WindowRef>,
     ) -> Result<(), ShellError> {
-        run_menu_verb(self, paths, "properties", owner).map(|_| ())
+        let from_menu = run_menu_verb(self, paths, "properties", owner);
+        if matches!(from_menu, Ok(true)) {
+            return Ok(());
+        }
+        // The item's menu had no Properties item or could not be read (a folder some extension
+        // breaks the menu of): the shell is asked for the verb by the path instead, which reads
+        // no menu.
+        let Some(path) = direct_verb_target(paths) else {
+            return from_menu.map(|_| ());
+        };
+        match self.run_path_verb(path, "properties") {
+            Err(ShellError::Unsupported) => from_menu.map(|_| ()),
+            other => other,
+        }
+    }
+    /// Runs the shell's canonical `verb` on `path` by the path alone, with no context menu read
+    /// (`ShellExecuteEx`), in the menu host where third-party code stays. Returns once the verb
+    /// was started. Background thread.
+    fn run_path_verb(&self, path: &Path, verb: &str) -> Result<(), ShellError> {
+        let _ = (path, verb);
+        Err(ShellError::Unsupported)
     }
     /// Known folders and drive letters. Background thread; must not probe network drives.
     fn load_places(&self) -> Vec<Place>;
@@ -805,10 +1033,22 @@ pub(crate) trait Shell: Send + Sync + 'static {
             .filter_map(|path| Some((path.clone(), self.open(path, sort).err()?)))
             .collect()
     }
+    /// Whether the system opens `path`, a file, with this Fylix: its type's default program is
+    /// Fylix's own exe (#913). Handing such a file to [`Self::open`] only starts Fylix with it again,
+    /// so it is never handed over. Background thread.
+    fn opens_with_fylix(&self, path: &Path) -> bool {
+        let _ = path;
+        false
+    }
     /// Expands environment variables such as `%USERPROFILE%` and a leading `~`. Pure.
     fn expand_env(&self, input: &str) -> String;
     /// Local time for display. Pure.
     fn format_time(&self, time: SystemTime) -> String;
+    /// Local time with the long date, for the details of one item (the preview pane, Properties).
+    /// Pure.
+    fn format_time_long(&self, time: SystemTime) -> String {
+        self.format_time(time)
+    }
     /// Short time for list columns: time only for today and yesterday, month and day this year, full date otherwise. Pure.
     fn format_time_short(&self, time: SystemTime) -> String {
         self.format_time(time)
@@ -894,6 +1134,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// inside Fylix's bounds (#128). UI thread, no file system access.
     fn covered_at_cursor(&self, owner: Option<WindowRef>) -> bool {
         let _ = owner;
+        false
+    }
+    /// Whether Esc is down or was pressed since this was last asked, whoever got the key: Windows
+    /// takes Ctrl+Esc for Start, so the window never sees the Esc that cancels a Ctrl drag.
+    /// UI thread, no file system access.
+    fn escape_pressed(&self) -> bool {
         false
     }
     /// The top-level window under the cursor and where the cursor is in its client area
@@ -1046,6 +1292,14 @@ pub(crate) trait Shell: Send + Sync + 'static {
         Ok(None)
     }
 
+    /// The small picture a phone has of one of its photos or videos (#1009), undecoded. Background
+    /// thread; the phone does one thing at a time, so it may take a while. `Ok(None)`: it has
+    /// none, or `path` isn't on a phone.
+    fn device_thumbnail(&self, path: &Path) -> Result<Option<Vec<u8>>, ShellError> {
+        let _ = path;
+        Ok(None)
+    }
+
     /// A video's or audio file's details (frame size, length, bitrate), from the system's
     /// property handlers in a separate process, like [`Shell::video_thumbnail`]. Background
     /// thread. `Ok(None)`: nothing known. `Err`: the process can't start.
@@ -1105,6 +1359,18 @@ pub(crate) trait Shell: Send + Sync + 'static {
         client_point: (i32, i32),
         owner: Option<WindowRef>,
     ) -> Result<(), ShellError>;
+    /// Opens the system's share panel over `owner` for `files`, called `title` there, as
+    /// [`SHARE_VERB`] in the Windows menu does for a window of File Explorer's. Returns at once.
+    /// UI thread.
+    fn share(
+        &self,
+        files: Vec<PathBuf>,
+        title: &str,
+        owner: Option<WindowRef>,
+    ) -> Result<(), ShellError> {
+        let _ = (files, title, owner);
+        Err(ShellError::Unsupported)
+    }
     /// Releases the menu object when the menu closes without a choice. Fire and forget; UI thread safe.
     fn release_shell_menu(&self, session: u64);
     /// Fills and reads a submenu of menu `session` that was empty when the menu was read
@@ -1263,6 +1529,13 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = (path, owner);
         Err(ShellError::Unsupported)
     }
+    /// Windows' "How do you want to open .xxx files from now on?" chooser, as File Explorer's
+    /// Properties "Change..." shows it: the pick becomes the default app of the file type, and
+    /// nothing is opened. Background thread.
+    fn set_default_app(&self, path: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
+        let _ = (path, owner);
+        Err(ShellError::Unsupported)
+    }
     fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
         let _ = dir;
         Err(ShellError::Unsupported)
@@ -1314,7 +1587,8 @@ pub(crate) trait Shell: Send + Sync + 'static {
     }
     /// Connects to a share (log in, or map a drive letter). On failure returns a user-facing reason. Background thread.
     /// The password is only used for this call and never persisted to the registry ("Reconnect at sign-in" is not set).
-    fn net_connect(&self, request: &NetConnect) -> Result<(), ShellError> {
+    /// `Ok(Some(code))`: connected, but the credentials could not be remembered (Windows' error).
+    fn net_connect(&self, request: &NetConnect) -> Result<Option<u32>, ShellError> {
         let _ = request;
         Err(ShellError::Unsupported)
     }
@@ -1405,11 +1679,15 @@ pub(crate) trait Shell: Send + Sync + 'static {
         (plain, Vec::new())
     }
     /// Of `items` in `dir` (inside a sync root; the flag is whether the item is a folder), the
-    /// ones the shell shows with sync arrows because they are uploading or hold something
-    /// uploading: a folder's own Cloud Files state says in sync meanwhile, and a file the sync
-    /// client hasn't taken over has none (#619). One property read per item; one that can't be
-    /// read is left out. Background thread.
-    fn cloud_pending_items(&self, dir: &Path, items: &[(Arc<str>, bool)]) -> Vec<Arc<str>> {
+    /// ones whose state their attributes don't tell: uploading or holding something uploading (a
+    /// folder's own Cloud Files state says in sync meanwhile, and a file the sync client hasn't
+    /// taken over has none, #619), and folders holding something online-only. One property read
+    /// per item; one that can't be read is left out. Background thread.
+    fn cloud_item_states(
+        &self,
+        dir: &Path,
+        items: &[(Arc<str>, bool)],
+    ) -> Vec<(Arc<str>, fylix_core::entry::CloudSync)> {
         let _ = (dir, items);
         Vec::new()
     }
@@ -1466,4 +1744,21 @@ pub(crate) fn shortcut_path_named(
         n += 1;
     }
     path
+}
+
+#[cfg(test)]
+mod direct_verb_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_single_item_is_run_by_its_path() {
+        let one = [PathBuf::from(r"C:\Users\someone")];
+        assert_eq!(
+            direct_verb_target(&one),
+            Some(Path::new(r"C:\Users\someone"))
+        );
+        assert_eq!(direct_verb_target(&[]), None);
+        let two = [PathBuf::from(r"C:\a"), PathBuf::from(r"C:\b")];
+        assert_eq!(direct_verb_target(&two), None);
+    }
 }

@@ -94,6 +94,14 @@ sidebar.tabs:
   es: Pestañas
   pt-BR: Guias
   ja: タブ
+sidebar.tab_pinned:
+  en: Pinned
+  zh-TW: 已釘選
+  zh-CN: 已固定
+  de: Angeheftet
+  es: Anclada
+  pt-BR: Fixada
+  ja: ピン留め済み
 sidebar.new_tab:
   en: New tab
   zh-TW: 新分頁
@@ -2308,6 +2316,38 @@ update.restart_after_ops:
   es: Se reinicia al terminar las tareas de archivos
   pt-BR: Reinicia quando as tarefas de arquivos terminarem
   ja: ファイル操作の完了後に再起動します
+update.found_downloading:
+  en: "Found %{version}, downloading in the background %{percent}%"
+  zh-TW: 找到 %{version}，背景下載中 %{percent}%
+  zh-CN: 找到 %{version}，正在后台下载 %{percent}%
+  de: "%{version} gefunden, wird im Hintergrund heruntergeladen: %{percent} %"
+  es: "Se encontró %{version}; descargando en segundo plano: %{percent} %"
+  pt-BR: "%{version} encontrada; baixando em segundo plano: %{percent}%"
+  ja: "%{version} が見つかりました。バックグラウンドでダウンロード中: %{percent}%"
+update.found_downloading_start:
+  en: "Found %{version}, downloading in the background"
+  zh-TW: 找到 %{version}，背景下載中
+  zh-CN: 找到 %{version}，正在后台下载
+  de: "%{version} gefunden, wird im Hintergrund heruntergeladen"
+  es: "Se encontró %{version}; descargando en segundo plano"
+  pt-BR: "%{version} encontrada; baixando em segundo plano"
+  ja: "%{version} が見つかりました。バックグラウンドでダウンロード中"
+update.last_checked:
+  en: "Last checked: %{when}"
+  zh-TW: 上次檢查：%{when}
+  zh-CN: 上次检查：%{when}
+  de: "Zuletzt geprüft: %{when}"
+  es: "Última comprobación: %{when}"
+  pt-BR: "Última verificação: %{when}"
+  ja: "前回の確認: %{when}"
+update.ahead_of_stable:
+  en: "This test version is newer than the stable release; Fylix switches to the stable channel when %{version} is released"
+  zh-TW: 這個測試版比正式版新；%{version} 正式版推出時，Fylix 會自動換到正式版通道
+  zh-CN: 此测试版比正式版新；%{version} 正式版发布时，Fylix 会自动切换到正式版通道
+  de: "Diese Testversion ist neuer als die stabile Version; Fylix wechselt zum stabilen Kanal, sobald %{version} erscheint"
+  es: "Esta versión de prueba es más reciente que la estable; Fylix cambia al canal estable cuando se publique %{version}"
+  pt-BR: "Esta versão de teste é mais nova que a estável; o Fylix muda para o canal estável quando a %{version} for lançada"
+  ja: "このテスト版は安定版より新しいです。%{version} が公開されると、Fylix は安定版チャンネルに切り替わります"
 update.failed:
   en: "Couldn't update: %{error}"
   zh-TW: 無法更新：%{error}
@@ -3349,13 +3389,21 @@ settings.search_ranking:
   pt-BR: Resultados
   ja: 結果
 settings.search_default:
-  en: Ctrl+F searches
-  zh-TW: Ctrl+F 搜尋範圍
-  zh-CN: Ctrl+F 搜索范围
-  de: Strg+F durchsucht
-  es: Ctrl+F busca en
-  pt-BR: Ctrl+F pesquisa em
-  ja: Ctrl+F の検索範囲
+  en: Default search scope
+  zh-TW: 搜尋框預設範圍
+  zh-CN: 搜索框默认范围
+  de: Standard-Suchbereich
+  es: Ámbito de búsqueda predeterminado
+  pt-BR: Escopo de pesquisa padrão
+  ja: 既定の検索範囲
+settings.search_default_desc:
+  en: Where an empty search box starts, whether you press Ctrl+F or click into it
+  zh-TW: 空的搜尋框從哪個範圍開始，不論按 Ctrl+F 或用滑鼠點進去
+  zh-CN: 空的搜索框从哪个范围开始，无论按 Ctrl+F 还是用鼠标点进去
+  de: Womit ein leeres Suchfeld beginnt, ob per Strg+F oder per Klick
+  es: Dónde empieza un cuadro de búsqueda vacío, con Ctrl+F o al hacer clic
+  pt-BR: Onde uma caixa de pesquisa vazia começa, com Ctrl+F ou ao clicar nela
+  ja: 空の検索ボックスがどの範囲で始まるか。Ctrl+F でもクリックでも同じです
 settings.search_history:
   en: "Put what you open first"
   zh-TW: "常用的排前面"
@@ -3509,21 +3557,21 @@ settings.dates:
   pt-BR: Formato de data
   ja: 日付の形式
 settings.dates_short:
-  en: "Short (Today 07:49)"
-  zh-TW: "簡短（今天 07:49）"
-  zh-CN: "简短（今天 07:49）"
-  de: Kurz (Heute 07:49)
-  es: Corto (Hoy 07:49)
-  pt-BR: Curto (Hoje 07:49)
-  ja: 短い（今日 07:49）
+  en: "Short (%{example})"
+  zh-TW: "簡短（%{example}）"
+  zh-CN: "简短（%{example}）"
+  de: "Kurz (%{example})"
+  es: "Corto (%{example})"
+  pt-BR: "Curto (%{example})"
+  ja: "短い（%{example}）"
 settings.dates_full:
-  en: "Full (2026/11/11 07:49)"
-  zh-TW: "完整（2026/11/11 07:49）"
-  zh-CN: "完整（2026/11/11 07:49）"
-  de: Vollständig (11.11.2026 07:49)
-  es: Completo (11/11/2026 07:49)
-  pt-BR: Completo (11/11/2026 07:49)
-  ja: 完全（2026/11/11 07:49）
+  en: "Full (%{example})"
+  zh-TW: "完整（%{example}）"
+  zh-CN: "完整（%{example}）"
+  de: "Vollständig (%{example})"
+  es: "Completo (%{example})"
+  pt-BR: "Completo (%{example})"
+  ja: "完全（%{example}）"
 settings.size_units:
   en: "File size units"
   zh-TW: "檔案大小單位"
@@ -3580,6 +3628,14 @@ settings.keep_running:
   es: Seguir en ejecución al cerrar las ventanas
   pt-BR: Continuar em execução após fechar as janelas
   ja: ウィンドウを閉じても実行を続ける
+settings.keep_running_takeover:
+  en: "Turning this off also stops opening folders in Fylix"
+  zh-TW: "關閉後，也會停止用 Fylix 開啟資料夾"
+  zh-CN: "关闭后，也会停止用 Fylix 打开文件夹"
+  de: "Ohne diese Option werden Ordner auch nicht mehr in Fylix geöffnet"
+  es: "Si lo desactiva, las carpetas también dejarán de abrirse en Fylix"
+  pt-BR: "Ao desativar, as pastas também deixam de abrir no Fylix"
+  ja: "オフにすると、フォルダーを Fylix で開く機能もオフになります"
 settings.keep_running_desc:
   en: "Opens faster next time"
   zh-TW: "下次開啟更快"
@@ -5106,6 +5162,14 @@ menu.open_file_location:
   es: Abrir ubicación del archivo
   pt-BR: Abrir local do arquivo
   ja: ファイルの場所を開く
+menu.open_file_location_new_tab:
+  en: Open file location in new tab
+  zh-TW: 在新分頁開啟檔案位置
+  zh-CN: 在新标签页中打开文件所在的位置
+  de: Dateispeicherort in neuer Registerkarte öffnen
+  es: Abrir ubicación del archivo en pestaña nueva
+  pt-BR: Abrir local do arquivo em nova guia
+  ja: ファイルの場所を新しいタブで開く
 menu.go_to_link_target:
   en: Go to link target
   zh-TW: 前往連結目標
@@ -5410,6 +5474,14 @@ net.letter_used:
   es: Esa letra de unidad ya está en uso
   pt-BR: Essa letra de unidade já está em uso
   ja: そのドライブ文字は既に使われています
+net.not_remembered:
+  en: "Connected, but Windows did not save the credentials (error %{code})"
+  zh-TW: "已連線，但 Windows 沒有儲存認證（錯誤 %{code}）"
+  zh-CN: "已连接，但 Windows 没有保存凭据（错误 %{code}）"
+  de: "Verbunden, aber Windows hat die Anmeldedaten nicht gespeichert (Fehler %{code})"
+  es: "Conectado, pero Windows no guardó las credenciales (error %{code})"
+  pt-BR: "Conectado, mas o Windows não salvou as credenciais (erro %{code})"
+  ja: "接続しましたが、Windows が資格情報を保存しませんでした (エラー %{code})"
 net.disconnect_failed:
   en: "Couldn't disconnect %{name}: %{error}"
   zh-TW: "無法中斷 %{name} 的連線：%{error}"
@@ -5892,6 +5964,22 @@ fail.disk_full:
   es: No hay espacio suficiente para “%{name}”
   pt-BR: Espaço insuficiente para “%{name}”
   ja: "「%{name}」の空き領域が足りません"
+fail.too_big_for_drive:
+  en: "“%{name}” is too large for this drive: FAT32 can't hold files over 4 GB"
+  zh-TW: "「%{name}」太大，無法放進這個磁碟機：FAT32 無法存放超過 4 GB 的檔案"
+  zh-CN: "“%{name}”太大，无法放入此驱动器：FAT32 无法存放超过 4 GB 的文件"
+  de: "„%{name}“ ist zu groß für dieses Laufwerk: FAT32 kann keine Dateien über 4 GB speichern"
+  es: "“%{name}” es demasiado grande para esta unidad: FAT32 no admite archivos de más de 4 GB"
+  pt-BR: "“%{name}” é grande demais para esta unidade: o FAT32 não aceita arquivos com mais de 4 GB"
+  ja: "「%{name}」は大きすぎてこのドライブに保存できません。FAT32 には 4 GB を超えるファイルを保存できません"
+fail.still_busy:
+  en: "“%{name}” is still in use; try again in a moment"
+  zh-TW: "「%{name}」仍在使用中，請稍後再試一次"
+  zh-CN: "“%{name}”仍在使用中，请稍后再试一次"
+  de: „%{name}“ ist noch in Gebrauch; versuchen Sie es gleich noch einmal
+  es: "“%{name}” sigue en uso; vuelva a intentarlo en un momento"
+  pt-BR: "“%{name}” ainda está em uso; tente novamente em instantes"
+  ja: "「%{name}」はまだ使用中です。しばらくしてからもう一度お試しください"
 fail.offline:
   en: "Can't reach the network location of “%{name}”"
   zh-TW: "無法連線到「%{name}」所在的網路位置"
@@ -6028,6 +6116,22 @@ fail.why_disk_full:
   es: no hay espacio suficiente
   pt-BR: espaço insuficiente
   ja: 空き領域が足りません
+fail.why_too_big_for_drive:
+  en: FAT32 can't hold files over 4 GB
+  zh-TW: FAT32 無法存放超過 4 GB 的檔案
+  zh-CN: FAT32 无法存放超过 4 GB 的文件
+  de: FAT32 kann keine Dateien über 4 GB speichern
+  es: FAT32 no admite archivos de más de 4 GB
+  pt-BR: o FAT32 não aceita arquivos com mais de 4 GB
+  ja: FAT32 には 4 GB を超えるファイルを保存できません
+fail.why_still_busy:
+  en: still in use, try again in a moment
+  zh-TW: 仍在使用中，請稍後再試
+  zh-CN: 仍在使用中，请稍后再试
+  de: noch in Gebrauch, gleich noch einmal versuchen
+  es: sigue en uso, vuelva a intentarlo en un momento
+  pt-BR: ainda em uso, tente novamente em instantes
+  ja: まだ使用中です。しばらくしてからお試しください
 fail.why_name_taken:
   en: an item with the same name appeared there meanwhile
   zh-TW: 期間那裡出現了同名的項目
@@ -6068,6 +6172,14 @@ fail.why_other:
   es: un error inesperado
   pt-BR: um erro inesperado
   ja: 予期しないエラー
+fail.into_itself:
+  en: The destination is inside it
+  zh-TW: 目的地在它裡面
+  zh-CN: 目标位置在它里面
+  de: Das Ziel liegt darin
+  es: El destino está dentro de él
+  pt-BR: O destino está dentro dele
+  ja: 宛先がその中にあります
 fail.sentence_gap:
   en: ". "
   zh-TW: "。"
@@ -6324,6 +6436,14 @@ error.open_failed:
   es: "No se pudo abrir %{name}: %{error}"
   pt-BR: "Não foi possível abrir %{name}: %{error}"
   ja: "%{name} を開けませんでした：%{error}"
+error.links_not_copied:
+  en: "Links to folders aren't copied, so the original was kept"
+  zh-TW: 資料夾連結不會一起複製，所以保留了原本的項目
+  zh-CN: 文件夹链接不会一起复制，所以保留了原来的项目
+  de: Verknüpfungen zu Ordnern werden nicht kopiert, daher wurde das Original beibehalten
+  es: Los vínculos a carpetas no se copian, por lo que se conservó el original
+  pt-BR: Links para pastas não são copiados, por isso o original foi mantido
+  ja: フォルダーへのリンクはコピーされないため、元の項目を残しました
 error.share_list:
   en: "A server's shares can't be changed here"
   zh-TW: 無法在這裡變更伺服器的共用資料夾
@@ -6340,6 +6460,15 @@ error.open_blocked:
   es: "%{error} (el antivirus o la directiva de la empresa pueden estar bloqueándolo)"
   pt-BR: "%{error} (antivírus ou política da empresa pode estar bloqueando)"
   ja: "%{error}（ウイルス対策ソフトまたは会社のポリシーによりブロックされている可能性があります）"
+# A file whose type Windows opens with Fylix itself (#913): opening it would only start Fylix again.
+error.opens_with_fylix:
+  en: "Windows opens this type of file with Fylix. Choose another app under Open with"
+  zh-TW: "Windows 設定用 Fylix 開啟這類檔案。請在「開啟檔案的方式」選擇其他應用程式"
+  zh-CN: "Windows 设置为用 Fylix 打开这类文件。请在“打开方式”中选择其他应用"
+  de: "Windows öffnet diesen Dateityp mit Fylix. Wählen Sie unter „Öffnen mit“ eine andere App"
+  es: "Windows abre este tipo de archivo con Fylix. Elija otra aplicación en Abrir con"
+  pt-BR: "O Windows abre este tipo de arquivo com o Fylix. Escolha outro aplicativo em Abrir com"
+  ja: "Windows はこの種類のファイルを Fylix で開くよう設定されています。[プログラムから開く] で別のアプリを選んでください"
 error.reveal_failed:
   en: "Couldn't open File Explorer: %{error}"
   zh-TW: 無法開啟檔案總管：%{error}
@@ -6372,6 +6501,14 @@ extract.failed:
   es: "No se pudo extraer %{name}: %{error}"
   pt-BR: "Não foi possível extrair %{name}: %{error}"
   ja: "%{name} を展開できませんでした：%{error}"
+extract.windows10_format:
+  en: "Windows 10 doesn't support %{format} files"
+  zh-TW: "Windows 10 不支援 %{format} 格式"
+  zh-CN: "Windows 10 不支持 %{format} 格式"
+  de: "Windows 10 unterstützt keine %{format}-Dateien"
+  es: "Windows 10 no admite archivos %{format}"
+  pt-BR: "O Windows 10 não oferece suporte a arquivos %{format}"
+  ja: "Windows 10 は %{format} ファイルに対応していません"
 extract.cancelled_one:
   en: "Extraction cancelled (1 file extracted)"
   zh-TW: "已取消解壓縮（已解出 %{count} 個檔案）"
@@ -6497,7 +6634,7 @@ ops.new_folder_name:
 ops.new_text_file_name:
   en: New Text Document
   zh-TW: 新增文字文件
-  zh-CN: 新建 文本文档
+  zh-CN: 新建文本文档
   de: Neues Textdokument
   es: Nuevo documento de texto
   pt-BR: Novo Documento de Texto
@@ -6534,6 +6671,24 @@ menu.undo_op:
   es: Deshacer %{op}
   pt-BR: Desfazer %{op}
   ja: "%{op}を元に戻す"
+# Ctrl+Z after something that can't be undone (an extraction among other files, an item restored
+# over another): nothing older is undone in its place.
+undo.blocked:
+  en: "The last operation can't be undone, so nothing was undone"
+  zh-TW: "上一個操作無法復原，所以沒有復原任何操作"
+  zh-CN: "上一个操作无法撤销，因此没有撤销任何操作"
+  de: "Der letzte Vorgang kann nicht rückgängig gemacht werden, daher wurde nichts geändert"
+  es: "La última operación no se puede deshacer, así que no se deshizo nada"
+  pt-BR: "A última operação não pode ser desfeita, então nada foi desfeito"
+  ja: "最後の操作は元に戻せないため、何も元に戻していません"
+undo.extract_changed:
+  en: "%{name} has changed since it was extracted, so it was left alone"
+  zh-TW: "「%{name}」在解壓縮之後有變動，所以保持原樣"
+  zh-CN: "“%{name}”在解压之后有变动，因此保持原样"
+  de: "%{name} wurde seit dem Extrahieren geändert und daher nicht angetastet"
+  es: "%{name} ha cambiado desde que se extrajo, así que se dejó como está"
+  pt-BR: "%{name} mudou desde que foi extraído, então foi deixado como está"
+  ja: "%{name} は展開後に変更されたため、そのままにしました"
 undo.nothing:
   en: "Nothing to undo"
   zh-TW: "沒有可以復原的操作"
@@ -8425,6 +8580,14 @@ recycle.confirm_restore_all_other:
   es: "%{count} elementos volverán a donde estaban."
   pt-BR: "%{count} itens voltarão para onde estavam."
   ja: "%{count} 個の項目が元の場所に戻ります。"
+title.admin:
+  en: "Running as administrator: folders opened by other programs each get their own window. Start Fylix normally to avoid this."
+  zh-TW: "正以系統管理員身分執行：其他程式打開的資料夾會各開一個視窗。以一般方式啟動 Fylix 就不會這樣。"
+  zh-CN: "正以管理员身份运行：其他程序打开的文件夹会各开一个窗口。以普通方式启动 Fylix 就不会这样。"
+  de: "Läuft als Administrator: Ordner, die andere Programme öffnen, erhalten je ein eigenes Fenster. Fylix normal starten, um das zu vermeiden."
+  es: "Se ejecuta como administrador: cada carpeta que abran otros programas tendrá su propia ventana. Inicie Fylix normalmente para evitarlo."
+  pt-BR: "Executando como administrador: cada pasta aberta por outros programas terá sua própria janela. Inicie o Fylix normalmente para evitar isso."
+  ja: "管理者として実行中: 他のプログラムが開くフォルダーはそれぞれ別のウィンドウになります。通常どおり Fylix を起動すれば防げます。"
 ops.center_title:
   en: "File operations"
   zh-TW: "檔案操作"
@@ -8481,6 +8644,14 @@ ops.recycle_many:
   es: Mover “%{name}” y otros a la Papelera de reciclaje (%{count} elementos)
   pt-BR: Mover “%{name}” e outros para a Lixeira (%{count} itens)
   ja: "「%{name}」ほかをごみ箱に移動（%{count} 個の項目）"
+ops.state_finishing:
+  en: "Finishing…"
+  zh-TW: "正在完成…"
+  zh-CN: "正在完成…"
+  de: Wird abgeschlossen…
+  es: Finalizando…
+  pt-BR: Finalizando…
+  ja: 完了処理中…
 ops.state_percent:
   en: "%{percent}% done"
   zh-TW: 已完成 %{percent}%
@@ -8513,6 +8684,38 @@ ops.state_preparing_items_other:
   es: Preparando %{count} elementos…
   pt-BR: Preparando %{count} itens…
   ja: "%{count} 個の項目を準備中…"
+ops.pause:
+  en: "Pause"
+  zh-TW: "暫停"
+  zh-CN: "暂停"
+  de: Anhalten
+  es: Pausar
+  pt-BR: Pausar
+  ja: 一時停止
+ops.resume:
+  en: "Resume"
+  zh-TW: "繼續"
+  zh-CN: "继续"
+  de: Fortsetzen
+  es: Reanudar
+  pt-BR: Retomar
+  ja: 再開
+ops.state_paused:
+  en: "Paused"
+  zh-TW: "已暫停"
+  zh-CN: "已暂停"
+  de: Angehalten
+  es: En pausa
+  pt-BR: Pausado
+  ja: 一時停止中
+ops.state_received:
+  en: "%{size} received"
+  zh-TW: 已收到 %{size}
+  zh-CN: 已收到 %{size}
+  de: "%{size} empfangen"
+  es: "%{size} recibidos"
+  pt-BR: "%{size} recebidos"
+  ja: "%{size} 受信済み"
 ops.state_stopping:
   en: "Stopping…"
   zh-TW: "正在停止…"
@@ -8567,7 +8770,7 @@ ops.eta:
   zh-CN: "剩余约 %{time}"
   de: noch etwa %{time}
   es: quedan aprox. %{time}
-  pt-BR: faltam cerca de %{time}
+  pt-BR: faltam aprox. %{time}
   ja: 残り約 %{time}
 ops.separator:
   en: " · "
@@ -9124,13 +9327,13 @@ settings.queue_same_drive:
   pt-BR: Uma tarefa por vez em cada unidade
   ja: ドライブごとに 1 つずつ実行
 settings.queue_same_drive_desc:
-  en: "Copies and moves on the same drive wait their turn instead of running at once"
-  zh-TW: "同一個磁碟上的複製和移動會依序進行，不會同時搶著跑"
-  zh-CN: "同一个磁盘上的复制和移动会依次进行，不会同时抢着跑"
-  de: Kopieren und Verschieben auf demselben Laufwerk warten, bis sie an der Reihe sind, statt gleichzeitig zu laufen
-  es: Las copias y los movimientos en la misma unidad esperan su turno en lugar de ejecutarse a la vez
-  pt-BR: Cópias e movimentações na mesma unidade esperam a vez em vez de rodar ao mesmo tempo
-  ja: 同じドライブ上のコピーと移動は、同時に実行せず順番を待ちます
+  en: "Large copies and moves on the same drive wait their turn instead of running at once"
+  zh-TW: "同一個磁碟上的大量複製和移動會依序進行，不會同時搶著跑"
+  zh-CN: "同一个磁盘上的大量复制和移动会依次进行，不会同时抢着跑"
+  de: Große Kopier- und Verschiebevorgänge auf demselben Laufwerk warten, bis sie an der Reihe sind, statt gleichzeitig zu laufen
+  es: Las copias y los movimientos grandes en la misma unidad esperan su turno en lugar de ejecutarse a la vez
+  pt-BR: Cópias e movimentações grandes na mesma unidade esperam a vez em vez de rodar ao mesmo tempo
+  ja: 同じドライブ上の大きなコピーと移動は、同時に実行せず順番を待ちます
 settings.verify_copies:
   en: "Verify after copy"
   zh-TW: "複製後驗證"
@@ -9637,6 +9840,14 @@ a11y.more_folders:
   es: Niveles ocultos
   pt-BR: Níveis ocultos
   ja: 省略された階層
+a11y.position:
+  en: "%{position} of %{count}"
+  zh-TW: "第 %{position} 個，共 %{count} 個"
+  zh-CN: "第 %{position} 个，共 %{count} 个"
+  de: "%{position} von %{count}"
+  es: "%{position} de %{count}"
+  pt-BR: "%{position} de %{count}"
+  ja: "%{count} 個中 %{position} 番目"
 a11y.clear_filter:
   en: Clear
   zh-TW: 清除
@@ -10509,6 +10720,14 @@ report.include_log:
   es: Incluir el registro reciente
   pt-BR: Incluir o log recente
   ja: 最近のログを含める
+report.paste_hint:
+  en: "The GitHub form gets only the most useful log lines. The complete report is on the clipboard: press Ctrl+V in the form's Log box to replace them. If it is too long, drag the saved file in."
+  zh-TW: "GitHub 表單只會填入最有用的記錄。完整內容在剪貼簿裡：在表單的 Log 欄按 Ctrl+V 取代；太長的話，把存好的檔案拖進去。"
+  zh-CN: "GitHub 表单里只会填入最有用的日志。完整内容在剪贴板里：在表单的 Log 框按 Ctrl+V 替换；太长的话，把保存的文件拖进去。"
+  de: "Das GitHub-Formular erhält nur die nützlichsten Protokollzeilen. Der vollständige Bericht liegt in der Zwischenablage: Drücken Sie Strg+V im Feld „Log“, um sie zu ersetzen. Ist er zu lang, ziehen Sie die gespeicherte Datei hinein."
+  es: "El formulario de GitHub recibe solo las líneas de registro más útiles. El informe completo está en el portapapeles: pulse Ctrl+V en el cuadro Log para sustituirlas. Si es demasiado largo, arrastre el archivo guardado."
+  pt-BR: "O formulário do GitHub recebe apenas as linhas de log mais úteis. O relatório completo está na área de transferência: pressione Ctrl+V na caixa Log para substituí-las. Se for longo demais, arraste o arquivo salvo para lá."
+  ja: "GitHub のフォームには、特に役立つログの行だけが入ります。完全なレポートはクリップボードにあります。フォームの Log 欄で Ctrl+V を押すと置き換えられます。長すぎる場合は、保存したファイルをドラッグしてください。"
 report.preview_loading:
   en: "Preparing the report…"
   zh-TW: "正在準備回報內容…"
@@ -10525,22 +10744,6 @@ report.refresh:
   es: Actualizar
   pt-BR: Atualizar
   ja: 最新の情報に更新
-report.email:
-  en: "Problems can also be sent to %{address}"
-  zh-TW: "也可以把問題寄到 %{address}"
-  zh-CN: "也可以把问题发送到 %{address}"
-  de: "Probleme können auch an %{address} gesendet werden"
-  es: "También puede enviar los problemas a %{address}"
-  pt-BR: "Também é possível enviar problemas para %{address}"
-  ja: "問題は %{address} に送ることもできます"
-report.email_copied:
-  en: "Address copied"
-  zh-TW: "已複製地址"
-  zh-CN: "已复制地址"
-  de: Adresse kopiert
-  es: Dirección copiada
-  pt-BR: Endereço copiado
-  ja: アドレスをコピーしました
 
 # ─── Command palette (Ctrl+Shift+P) and Settings > Keyboard shortcuts
 palette.hint_run:
@@ -11804,6 +12007,39 @@ access.settings:
   es: "O"
   pt-BR: "C"
   ja: "S"
+# The Recycle Bin's menu (#844): Delete permanently takes the key a folder's Delete has.
+access.restore:
+  en: "E"
+  zh-TW: "E"
+  zh-CN: "E"
+  de: "W"
+  es: "E"
+  pt-BR: "E"
+  ja: "E"
+access.open_from:
+  en: "O"
+  zh-TW: "O"
+  zh-CN: "O"
+  de: "U"
+  es: "A"
+  pt-BR: "A"
+  ja: "O"
+access.purge:
+  en: "D"
+  zh-TW: "D"
+  zh-CN: "D"
+  de: "L"
+  es: "L"
+  pt-BR: "X"
+  ja: "D"
+conflict.said_all:
+  en: "Set to %{choice}: %{count}. Press %{go} to start"
+  zh-TW: "%{count} 項已設為「%{choice}」，按「%{go}」開始"
+  zh-CN: "%{count} 项已设为“%{choice}”，按“%{go}”开始"
+  de: "Auf „%{choice}“ gesetzt: %{count}. Zum Starten „%{go}“ drücken"
+  es: "Elegido «%{choice}»: %{count}. Pulse «%{go}» para empezar"
+  pt-BR: "Definido como “%{choice}”: %{count}. Pressione “%{go}” para começar"
+  ja: "%{count} 項目を「%{choice}」に設定しました。「%{go}」を押すと始まります"
 conflict.title:
   en: "Some names are already taken"
   zh-TW: "有些名稱已被使用"

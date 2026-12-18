@@ -62,6 +62,34 @@ fn tabs_open_switch_and_close(cx: &mut TestAppContext) {
     ws.update(cx, |ws, cx| assert_eq!(tab_paths(ws, cx).len(), 3));
 }
 
+/// Ctrl+Enter with several folders selected opens each in a tab of its own, after this one,
+/// the first in front; the files selected with them don't open.
+#[gpui::test]
+fn ctrl_enter_opens_every_selected_folder(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![dir("one"), dir("two"), file("x.txt", 1)]);
+    fs.insert_many(r"C:\t\one", 1);
+    fs.insert_many(r"C:\t\two", 2);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\t"));
+
+    cx.simulate_keystrokes("ctrl-a");
+    cx.dispatch_action(OpenInNewTab);
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            tab_paths(ws, cx),
+            [
+                Some(PathBuf::from(r"C:\t")),
+                Some(PathBuf::from(r"C:\t\one")),
+                Some(PathBuf::from(r"C:\t\two")),
+            ]
+        );
+        assert_eq!(ws.active, 1, "the first folder's tab in front");
+    });
+}
+
 #[gpui::test]
 fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -122,6 +150,55 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
         );
         assert_eq!(tab_paths(ws, cx).len(), 2, "no extra tab should open");
     });
+}
+
+/// A pane whose folder Fylix deletes from the other side of a split goes up to the nearest folder
+/// still there, as File Explorer does, instead of keeping a list that can't change any more.
+#[gpui::test]
+fn a_pane_whose_folder_is_deleted_goes_up(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![dir("a"), file("x.txt", 1)]);
+    fs.insert_dir(r"C:\t\a", vec![dir("b")]);
+    fs.insert_many(r"C:\t\a\b", 1);
+    let (ws, cx) = setup_workspace(cx, Arc::clone(&fs), r"C:\t");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\t"));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.split(0, PathBuf::from(r"C:\t\a\b"), window, cx);
+    });
+    cx.run_until_parked();
+    let second = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
+    wait_until(cx, &second, "the other side", loaded(r"C:\t\a\b"));
+
+    // The left side deletes "a", which holds the folder the right side shows.
+    fs.remove_dir(Path::new(r"C:\t\a"));
+    first.update(cx, |_, cx| {
+        cx.emit(ExplorerEvent::PathsGone(vec![PathBuf::from(r"C:\t\a")]));
+    });
+    wait_until(cx, &second, "up to C:\\t", loaded(r"C:\t"));
+    ws.update(cx, |ws, _| {
+        assert_eq!(ws.pane_views().len(), 2, "still split");
+    });
+    assert_eq!(
+        second.update(cx, |v, _| v.error.clone()),
+        None,
+        "no error left"
+    );
+}
+
+/// The folder shown is deleted by another program: its watcher says so, the list is read again,
+/// and the pane goes up to the nearest folder still there.
+#[gpui::test]
+fn a_folder_deleted_by_another_program_is_left(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![dir("a")]);
+    fs.insert_dir(r"C:\t\a", vec![dir("b")]);
+    fs.insert_many(r"C:\t\a\b", 1);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), r"C:\t\a\b");
+    wait_until(cx, &view, "load", loaded(r"C:\t\a\b"));
+    fs.remove_dir(Path::new(r"C:\t\a"));
+    fs.emit(Path::new(r"C:\t\a\b"), &fylix_core::fs::WatchEvent::Rescan);
+    wait_until(cx, &view, "up to C:\\t", loaded(r"C:\t"));
 }
 
 #[gpui::test]

@@ -222,6 +222,46 @@ fn excluded_folders_are_not_indexed_and_invalidate_the_cache() {
     drop(svc);
 }
 
+/// Leaving a folder out while the index is in use: it keeps answering until the one without the
+/// folder is built, the busiest folders are still known, and the folder can come back.
+#[test]
+fn exclusions_change_while_the_index_answers() {
+    let (_, cache, _tmp) = temp_cache("live-excluded");
+    let fs = FakeFs::new();
+    let dir = |name: &str| Entry::new(name, EntryKind::Dir, 0, None, 0);
+    let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+    fs.insert_dir(r"C:\", vec![dir("Games"), dir("Work")]);
+    fs.insert_dir(r"C:\Games", vec![file("level-report.dat")]);
+    fs.insert_dir(r"C:\Work", vec![file("q3-report.docx")]);
+    let allowed = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let can_build = Arc::clone(&allowed);
+    let options = IndexOptions {
+        can_build: Arc::new(move || can_build.load(Ordering::Relaxed)),
+        refresh_after: Duration::from_hours(1),
+        ..opts(Some(cache))
+    };
+    let svc = IndexService::start(fs, options, || {});
+    wait("index built", || ready(&svc));
+    assert_eq!(found(&svc, "report").len(), 2);
+    let built = svc.rebuilds();
+
+    allowed.store(false, Ordering::Relaxed);
+    svc.set_excluded(vec![PathBuf::from(r"C:\Games")]);
+    wait("the rebuild is put off", || svc.status().waiting);
+    assert_eq!(found(&svc, "report").len(), 2, "the old index answers");
+    allowed.store(true, Ordering::Relaxed);
+    wait("left out", || {
+        found(&svc, "report") == [r"C:\Work\q3-report.docx"]
+    });
+    assert_eq!(svc.rebuilds(), built + 1);
+    wait("settled", || ready(&svc));
+    svc.set_excluded(vec![PathBuf::from(r"c:\games\")]);
+    assert_eq!(svc.rebuilds(), built + 1, "the same folder: nothing to do");
+
+    svc.set_excluded(Vec::new());
+    wait("back again", || found(&svc, "report").len() == 2);
+}
+
 #[test]
 fn exclusion_rules_compare_paths_loosely() {
     let rules = BuildRules {
@@ -324,6 +364,40 @@ fn a_rebuild_asked_for_during_one_follows_it() {
     svc.rebuild();
     wait("both rebuilds ran", || svc.rebuilds() == before + 2);
     wait("done", || ready(&svc));
+}
+
+/// #1242: a rebuild that reaches its memory budget is let go: the index it was to replace keeps
+/// serving, and it is tried again later.
+#[test]
+fn a_rebuild_past_its_memory_budget_keeps_the_index() {
+    let me = Path::new(r"C:\Users\me");
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        me,
+        (0..50_000)
+            .map(|i| Entry::new(format!("f{i}.txt").as_str(), EntryKind::File, 1, None, 0))
+            .collect(),
+    );
+    let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, opts(None), || {});
+    wait("first build", || ready(&svc));
+    let items = svc.shared.index.read().as_ref().map(|i| i.len());
+    fs.add_file(me, "new.txt", 1);
+    // SAFETY: nextest runs each test in a process of its own, and this one reads the variable
+    // only on the rebuild it starts next.
+    unsafe { std::env::set_var("FYLIX_INDEX_BUDGET_MB", "1") };
+    svc.rebuild();
+    wait("let go and scheduled again", || {
+        !svc.shared.building.load(Ordering::Acquire) && svc.shared.scheduled.lock().is_some()
+    });
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("FYLIX_INDEX_BUDGET_MB") };
+    assert_eq!(svc.last_rebuild(), Some(Rebuild::Requested));
+    assert_eq!(
+        svc.shared.index.read().as_ref().map(|i| i.len()),
+        items,
+        "the index it was to replace serves on"
+    );
+    assert_eq!(found(&svc, "f49999.txt"), [r"C:\Users\me\f49999.txt"]);
 }
 
 /// Every rebuild carries its reason (it goes into the log line): first build, too many

@@ -13,6 +13,7 @@ use gpui::Context;
 use parking_lot::Mutex;
 use rust_i18n::t;
 
+use crate::explorer::extract_undo::{self, ExtractUndo};
 use crate::explorer::{AppEvent, Explorer, ExplorerEvent, spawn_thread};
 use crate::shell::OpProgress;
 
@@ -95,6 +96,18 @@ const fn can_not_read(e: &archive::ArchiveError) -> bool {
     )
 }
 
+/// On Windows 10, a format only Windows 11 reads (RAR, 7z, tar.xz...): said as it is, rather than
+/// "may be damaged" (#858). The Open button next to it hands the file to the program Windows has
+/// for it.
+fn windows10_format(e: &archive::ArchiveError, windows_11: bool) -> Option<String> {
+    match e {
+        archive::ArchiveError::SystemUnsupported { format, .. } if !windows_11 => {
+            Some(t!("extract.windows10_format", format = format).into_owned())
+        }
+        _ => None,
+    }
+}
+
 /// The extraction stopped for a password: none was given, or it was wrong.
 const fn needs_password(e: &archive::ArchiveError) -> bool {
     matches!(
@@ -160,6 +173,10 @@ impl Explorer {
             "extract",
             move |shell, progress, ops| {
                 let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
+                let made = folder
+                    .as_ref()
+                    .and_then(|_| extract_undo::new_folder(&dest));
+                let local_time = |t: std::time::SystemTime| shell.local_parts(t);
                 let result = archive::extract(
                     &archive_path,
                     &dest,
@@ -168,11 +185,20 @@ impl Explorer {
                         cancel: &ops.cancel,
                         progress,
                         decode_legacy: &decode,
+                        local_time: &local_time,
                         password: password.as_deref(),
                         workers: archive_workers(shell, &archive_path, &parent),
                     },
                 );
                 drop(password);
+                // An archive that is one folder doesn't get a second one around it (#450): its
+                // contents go straight into the new folder. Several items stay as they are.
+                if folder.is_some()
+                    && result.as_ref().is_ok_and(|s| !s.cancelled)
+                    && let Err(e) = archive::flatten_single_folder(&dest)
+                {
+                    log::warn!("extract: could not flatten {}: {e}", dest.display());
+                }
                 // Stopped before writing anything (a password to ask for, a method Fylix can't
                 // read): the new folder goes. Only while it is empty, so nothing extracted is lost.
                 if folder.is_some() && result.is_err() {
@@ -182,6 +208,7 @@ impl Explorer {
                     job,
                     result,
                     folder,
+                    undo: ExtractUndo::of(made),
                 }
             },
             cx,
@@ -302,6 +329,9 @@ impl Explorer {
             let counters = Arc::clone(&ops);
             let progress = move |p: ExtractProgress| {
                 report(&counters, p);
+                // Reported on the threads doing the work, between entries and pieces of one: a
+                // paused job waits here.
+                counters.wait_if_paused();
                 let mut last = last.lock();
                 if last.elapsed() >= Duration::from_millis(100) {
                     *last = Instant::now();
@@ -313,7 +343,7 @@ impl Explorer {
                 }
             };
             let done = work(shell.as_ref(), &progress, ops.as_ref());
-            let _ = tx.send(done);
+            crate::finish_first::deliver(&tx, done);
         });
         cx.notify();
     }
@@ -377,13 +407,14 @@ impl Explorer {
                     self.notice.text = Some(msg);
                 }
                 // Ctrl+Z moves the new archive to the recycle bin.
-                crate::explorer::ops::UndoHistory::push(
+                let undo = crate::explorer::ops::UndoHistory::push(
                     cx,
                     "op.compress",
                     crate::shell::Undo::Remove(vec![dest.clone()]),
                     None,
                     true,
                 );
+                crate::op_center::OpCenter::set_undo(cx, id, undo);
                 if dest.parent() == self.current_path() {
                     self.selection.select_name(Arc::from(name.as_str()));
                     self.scroll_to_cursor = Some(gpui::ScrollStrategy::Nearest);
@@ -415,6 +446,7 @@ impl Explorer {
         id: u64,
         result: Result<ExtractSummary, archive::ArchiveError>,
         folder: Option<String>,
+        undo: ExtractUndo,
         cx: &mut Context<Self>,
     ) {
         let job = self.take_extract_job(id);
@@ -447,13 +479,18 @@ impl Explorer {
                 }
                 let state = outcome(result.as_ref().map(|s| s.cancelled));
                 crate::op_center::OpCenter::finish(cx, job.job, "op.extract", &state);
+                let files = job.ops.done.load(Ordering::Relaxed);
+                self.record_extraction(job.job, undo, files, cx);
                 job.name
             }
             None => String::new(),
         };
         match result {
             Err(e) => {
-                self.error = Some(t!("extract.failed", name = name, error = e).into_owned());
+                // `supports_mica`: Windows 11, build 22000 or later.
+                let error = windows10_format(&e, crate::platform::sys::supports_mica())
+                    .unwrap_or_else(|| e.to_string());
+                self.error = Some(t!("extract.failed", name = name, error = error).into_owned());
                 // Compressed in a way Fylix can't read: the app Windows has for it may (#341).
                 if can_not_read(&e) {
                     self.error_action = archive.map(crate::explorer::ErrorAction::OpenDefault);
@@ -509,7 +546,7 @@ impl Explorer {
     /// Cancels the job the banner shows: the first in line, the one running.
     pub(crate) fn cancel_extract(&mut self) {
         if let Some(job) = self.archives.jobs.first() {
-            job.ops.cancel.store(true, Ordering::Relaxed);
+            job.ops.request_cancel();
         }
     }
 }
@@ -590,6 +627,34 @@ mod compress_name_tests {
         let targets = items(&[r"C:\Work\Report\a.txt", r"C:\Work\Report\sub\b.txt"]);
         assert_eq!(
             zip_stem_for_selection(Path::new(r"C:\Work\Report"), &targets),
+            None
+        );
+    }
+}
+
+#[cfg(test)]
+mod windows10_tests {
+    use super::{archive, windows10_format};
+    use rust_i18n::t;
+
+    /// #858: on Windows 10 a format it has no reader for is said as such, not as a maybe-damaged
+    /// file; on Windows 11 the reader's own message stays, and other errors are left alone.
+    #[test]
+    fn windows_10_says_the_format_is_not_supported() {
+        let unsupported = archive::ArchiveError::SystemUnsupported {
+            format: "RAR",
+            source: archive::SystemReaderError {
+                code: 1,
+                message: "Unrecognized archive format".into(),
+            },
+        };
+        assert_eq!(
+            windows10_format(&unsupported, false).as_deref(),
+            Some(&*t!("extract.windows10_format", format = "RAR"))
+        );
+        assert_eq!(windows10_format(&unsupported, true), None);
+        assert_eq!(
+            windows10_format(&archive::ArchiveError::WrongPassword, false),
             None
         );
     }

@@ -149,18 +149,28 @@ impl Workspace {
     }
 
     /// A remote folder changed (servers send no change notifications): every pane showing it
-    /// relists.
-    pub(crate) fn reload_remote(&self, path: &Path, cx: &mut Context<Self>) {
+    /// relists, but `except`: the pane that told us, which has relisted itself.
+    pub(crate) fn reload_remote(
+        &self,
+        path: &Path,
+        except: Option<&Entity<Explorer>>,
+        cx: &mut Context<Self>,
+    ) {
         let views: Vec<_> = self
             .tabs
             .iter()
             .flat_map(|t| t.panes.iter().map(|p| p.view.clone()))
+            .filter(|view| except != Some(view))
             .collect();
         for view in views {
             view.update(cx, |v, cx| v.reload_if_showing(path, cx));
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one short arm for each event a pane sends the window"
+    )]
     pub(super) fn on_explorer_event(
         &mut self,
         source: &Entity<Explorer>,
@@ -181,6 +191,9 @@ impl Workspace {
                     self.active_view()
                         .update(cx, |e, cx| e.select_in_folder(path, select.clone(), cx));
                 }
+            }
+            ExplorerEvent::OpenLocations { folders } => {
+                self.open_locations(source, tab_ix, folders, window, cx);
             }
             ExplorerEvent::LockedNewItem { dir, kind } => {
                 self.open_child_tab(tab_ix, dir.clone(), true, window, cx);
@@ -240,13 +253,21 @@ impl Workspace {
                 cx,
             ),
             ExplorerEvent::ToggleSync => self.toggle_sync(tab_ix, cx),
-            ExplorerEvent::RenamePlace(path) => self.start_place_rename(path, window, cx),
+            ExplorerEvent::RenamePlace(path) => self.rename_shown_place(path, window, cx),
             ExplorerEvent::FolderMenu { path, position } => {
                 self.show_folder_menu(path, *position, cx);
             }
             ExplorerEvent::ToggleCompare => self.toggle_compare(tab_ix, cx),
             ExplorerEvent::SelectDifferences => self.select_differences(tab_ix, cx),
-            ExplorerEvent::RemoteChanged(path) => self.reload_remote(path, cx),
+            ExplorerEvent::RemoteChanged(path) => self.reload_remote(path, Some(source), cx),
+            ExplorerEvent::FoldersChanged { dir, gone, new } => {
+                self.tree_names_changed(dir, gone, new, cx);
+            }
+            ExplorerEvent::PathsGone(paths) => {
+                self.tree_folders_changed(paths, &[], cx);
+                self.relist_gone_folders(paths, cx);
+            }
+            ExplorerEvent::FolderRescanned(dir) => self.tree_folder_rescanned(dir, cx),
             ExplorerEvent::WindowMenu(position) => self.open_window_menu(*position, window, cx),
             ExplorerEvent::HistoryMenu { back, position } => {
                 self.open_history_menu(source, *back, *position, cx);

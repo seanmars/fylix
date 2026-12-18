@@ -53,6 +53,7 @@ impl Explorer {
                     cx.notify();
                 }
             }
+            AppEvent::FolderGone { gone, to } => self.leave_gone_folder(&gone, to, cx),
             AppEvent::OpenFailed { path, error } => {
                 let name = path.file_name().unwrap_or(path.as_os_str());
                 self.error = Some(
@@ -66,6 +67,15 @@ impl Explorer {
                 cx.notify();
             }
             AppEvent::OpenFolder(path) => self.navigate(path, NavKind::New, cx),
+            AppEvent::ShortcutTarget { target, token } => {
+                // Not when another folder was opened while a slow server answered.
+                if self.retry_token == token {
+                    if !self.shortcut_targets.contains(&target) {
+                        self.shortcut_targets.push(target.clone());
+                    }
+                    self.navigate(target, NavKind::New, cx);
+                }
+            }
             AppEvent::RevealPath(path) => match (path.parent(), path.file_name()) {
                 (Some(parent), Some(name)) => self.navigate_selecting(
                     parent.to_path_buf(),
@@ -84,8 +94,8 @@ impl Explorer {
             AppEvent::CloudItems {
                 dir,
                 checked,
-                pending,
-            } => self.handle_cloud_items(&dir, &checked, &pending, cx),
+                found,
+            } => self.handle_cloud_items(&dir, &checked, &found, cx),
             AppEvent::CloudRechecked {
                 dir,
                 generation,
@@ -122,6 +132,10 @@ impl Explorer {
                 self.notice.text = Some(msg);
                 cx.notify();
             }
+            AppEvent::Made { verb, items } => {
+                let undo = crate::shell::Undo::Remove(items);
+                super::ops::UndoHistory::push(cx, verb, undo, None, true);
+            }
             AppEvent::Notice(Err(msg)) => {
                 self.error = Some(msg);
                 cx.notify();
@@ -144,8 +158,9 @@ impl Explorer {
                 job,
                 result,
                 folder,
+                undo,
             } => {
-                self.handle_extract_done(job, result, folder, cx);
+                self.handle_extract_done(job, result, folder, undo, cx);
             }
             AppEvent::ArchiveJobDropped(job) => self.handle_archive_job_dropped(job, cx),
             event @ (AppEvent::Preview { .. }
@@ -249,6 +264,7 @@ impl Explorer {
             }
             IoEvent::NeedsRescan { generation } if generation == current => {
                 self.folder_contents_changed(cx);
+                self.announce_rescan(cx);
                 self.reload(cx);
             }
             // Stale results are dropped.
@@ -274,6 +290,7 @@ impl Explorer {
             merge.backlog.push(delta);
             return;
         }
+        self.announce_folders(&delta, cx);
         // With folders expanded, rows above the screen may come and go: keep the view.
         let anchor = self.scroll_anchor(None);
         let Some(model) = self.model.as_mut().filter(|m| m.generation == generation) else {
@@ -285,6 +302,7 @@ impl Explorer {
         }
         let removed = delta.removed.clone();
         if model.apply_delta(delta) == DeltaOutcome::NeedsRescan {
+            self.announce_rescan(cx);
             self.reload(cx);
             return;
         }
@@ -293,6 +311,37 @@ impl Explorer {
         self.after_content_change(cx);
         self.reselect_returned(back);
         self.restore_scroll_anchor(anchor);
+    }
+
+    /// Tells the window which entries `delta` took out of the folder shown and which folders it
+    /// brought, so the sidebar's tree follows (#914). Only names are collected: the window looks
+    /// at them only if its tree lists this folder.
+    fn announce_folders(&self, delta: &fylix_core::Delta, cx: &mut Context<Self>) {
+        let Some(dir) = self.current_path() else {
+            return;
+        };
+        let new: Vec<Arc<str>> = delta
+            .upserts
+            .iter()
+            .filter(|e| e.is_dir_like() && !e.is_hidden())
+            .map(|e| Arc::clone(&e.name))
+            .collect();
+        if delta.removed.is_empty() && new.is_empty() {
+            return;
+        }
+        cx.emit(ExplorerEvent::FoldersChanged {
+            dir: dir.to_path_buf(),
+            gone: delta.removed.clone(),
+            new,
+        });
+    }
+
+    /// The watcher lost changes and the folder shown is listed again: so is its node in the
+    /// sidebar's tree (#914).
+    fn announce_rescan(&self, cx: &mut Context<Self>) {
+        if let Some(dir) = self.current_path() {
+            cx.emit(ExplorerEvent::FolderRescanned(dir.to_path_buf()));
+        }
     }
 
     /// The selected item named in `delta`'s upserts after it was deleted a moment ago (Word saves
@@ -448,8 +497,59 @@ impl Explorer {
         // Server unreachable: reopen automatically when it comes back (e.g. VPN connects).
         if offline {
             self.schedule_auto_retry(path, cx);
+        } else if kind == FailKind::Other && !restore && self.current_path() == Some(path.as_path())
+        {
+            // Listing the folder shown again failed: it may have been deleted.
+            self.ask_if_gone(path);
         }
         cx.notify();
+    }
+
+    /// The folder shown couldn't be listed again: if it no longer exists (deleted, or moved away,
+    /// here or by another program), the nearest folder above it that does is found in the
+    /// background and answered with [`AppEvent::FolderGone`]. A folder that is still there (no
+    /// access any more, a drive that stopped answering) is left as it is.
+    fn ask_if_gone(&self, path: PathBuf) {
+        let fs = Arc::clone(&self.services.fs);
+        let tx = self.events_tx.clone();
+        spawn_thread("folder-gone", move || {
+            // A folder being deleted reads as "access denied" until the last handle on it (a
+            // watcher's, a program's) is closed: give that a moment before deciding it stays.
+            let mut missing = false;
+            for _ in 0..10 {
+                match fs.stat(&path) {
+                    Ok(_) => return,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        missing = true;
+                        break;
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                }
+            }
+            if !missing {
+                return;
+            }
+            let to = path
+                .ancestors()
+                .skip(1)
+                .find(|p| fs.stat(p).is_ok_and(|e| e.is_dir_like()))
+                .map(Path::to_path_buf);
+            if let Some(to) = to {
+                let _ = tx.send(AppEvent::FolderGone { gone: path, to });
+            }
+        });
+    }
+
+    /// The folder shown was deleted (or moved away): go to `to`, the nearest folder above it that
+    /// is still there, as File Explorer does, instead of staying on a list that can't change any
+    /// more (split panes included: each pane does this on its own).
+    fn leave_gone_folder(&mut self, gone: &Path, to: PathBuf, cx: &mut Context<Self>) {
+        if self.current_path() != Some(gone) || self.pending.is_some() {
+            return;
+        }
+        self.error = None;
+        self.error_action = None;
+        self.navigate(to, NavKind::New, cx);
     }
 
     /// The location opened was a file (a full path typed or pasted in the path bar, a command line
@@ -503,9 +603,10 @@ impl Explorer {
         let lnk = path.join("target.lnk");
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
+        let token = self.retry_token;
         spawn_thread("folder-shortcut", move || {
             if let Some((target, _)) = shell.shortcut_target(&lnk) {
-                let _ = tx.send(AppEvent::OpenFolder(target));
+                let _ = tx.send(AppEvent::ShortcutTarget { target, token });
             } else if let Err(error) = shell.open(&lnk, None) {
                 let _ = tx.send(AppEvent::OpenFailed { path: lnk, error });
             }
@@ -526,6 +627,8 @@ impl Explorer {
     fn commit_navigation(&mut self, pending: PendingNav, path: &Path, sorted_by: SortSpec) -> bool {
         self.failed = None;
         let previous = self.model.as_ref().map(|m| m.path.clone());
+        // A page over the pane (Home) is what is left, not the folder under it.
+        let from_page = self.page.is_some();
         // Where the pane was: the page over it, else the folder.
         let from = self.here();
         let to = Location::Folder(path.to_path_buf());
@@ -543,12 +646,13 @@ impl Explorer {
             }
         }
         if pending.kind != NavKind::Refresh {
-            // Going up selects the folder we came from; "Open file location" selects the given
-            // item.
+            // Going up selects the folder we came from (not from a page, Home: the folder under
+            // it was not entered from); "Open file location" selects the given item.
             let mut keep = pending.select;
             if keep.is_empty()
                 && let Some(came_from) = previous
                     .as_deref()
+                    .filter(|_| !from_page)
                     .and_then(|prev| child_toward(path, prev))
             {
                 keep.push(came_from);

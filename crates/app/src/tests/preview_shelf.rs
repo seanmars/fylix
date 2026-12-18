@@ -256,6 +256,98 @@ fn cloud_folders_are_announced_and_rechecked(cx: &mut TestAppContext) {
     assert_eq!(*shell.folder_visits.lock(), [announced, (slot, None)]);
 }
 
+/// A folder whose files are online-only looks like any folder by its attributes: it shows the
+/// cloud, as the sync client says, not the check of a folder that is all here. The sync client is
+/// asked once per folder drawn, as before.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_folder_of_online_only_files_shows_the_cloud(cx: &mut TestAppContext) {
+    use fylix_core::entry::CloudStatus;
+    let fs = FakeFs::new();
+    let folder = |name: &str| Entry::new(name, EntryKind::Dir, 0, None, 0x410);
+    fs.insert_dir(
+        Path::new(r"C:\Cloud"),
+        vec![folder("here"), folder("online")],
+    );
+    let shell = Arc::new(FakeShell::default());
+    *shell.cloud.lock() = crate::shell::CloudScan {
+        sync_root: true,
+        ..Default::default()
+    };
+    *shell.holding_online_only.lock() = vec![Arc::from("online")];
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\Cloud");
+    wait_until(cx, &view, "load", loaded(r"C:\Cloud"));
+    let status = |v: &Explorer, name: &str| {
+        let sync = v.cloud.sync_of(name);
+        folder(name).cloud_status(true, sync)
+    };
+    wait_until(cx, &view, "the cloud", |v| {
+        status(v, "online") == Some(CloudStatus::OnlineOnly)
+    });
+    view.update(cx, |v, _| {
+        assert_eq!(status(v, "here"), Some(CloudStatus::Local));
+    });
+    let asked = shell.provider_reads.lock().concat();
+    assert_eq!(asked.iter().filter(|n| &***n == "online").count(), 1);
+}
+
+/// #1059: a hint that changed nothing reads again only the items still uploading, not every drawn
+/// item (each read asks the sync client, which may answer with another hint); a file written is
+/// read again.
+#[gpui::test]
+fn a_hint_that_changes_nothing_reads_only_the_uploads_again(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let cloud = Path::new(r"C:\Cloud");
+    fs.insert_dir(cloud, vec![file("a.txt", 1), file("up.bin", 2)]);
+    let shell = Arc::new(FakeShell::default());
+    *shell.cloud.lock() = crate::shell::CloudScan {
+        sync_root: true,
+        ..Default::default()
+    };
+    *shell.uploading.lock() = vec![Arc::from("up.bin")];
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\Cloud");
+    wait_until(cx, &view, "load", loaded(r"C:\Cloud"));
+    wait_shell_in(cx, "announced", || !shell.folder_visits.lock().is_empty());
+    let read_a = |shell: &FakeShell, from: usize| {
+        shell.provider_reads.lock()[from..]
+            .iter()
+            .flatten()
+            .any(|n| &**n == "a.txt")
+    };
+    wait_shell_in(cx, "first reads", || read_a(&shell, 0));
+    cx.run_until_parked();
+
+    let before = (shell.provider_reads.lock().len(), fs.read_dir_calls());
+    let changed = shell.visit_changed.lock().take().expect("the visit's hint");
+    for _ in 0..3 {
+        changed();
+        wait_shell_in(cx, "the recheck", || {
+            shell.provider_reads.lock().len() > before.0 && fs.read_dir_calls() > before.1
+        });
+        cx.run_until_parked();
+    }
+    assert!(
+        !read_a(&shell, before.0),
+        "{:?}",
+        shell.provider_reads.lock()
+    );
+
+    // A file written (saved, so its upload starts) is read again.
+    let before = shell.provider_reads.lock().len();
+    fs.add_entry(cloud, file("a.txt", 5));
+    fs.emit_changed(cloud, &["a.txt"]);
+    // The drawn rows ask for the reads.
+    for _ in 0..200 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        if read_a(&shell, before) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("not read again: {:?}", shell.provider_reads.lock());
+}
+
 /// A recheck that finds the sync client's items while the list changes under it (a watcher
 /// delta for another item) doesn't drop them: it runs once more against the new list and
 /// reloads, so they show without F5 (#319).

@@ -360,7 +360,7 @@ impl Explorer {
     /// The open flyout's choices, in order; none while neither is open.
     pub(super) fn flyout_choices(&self) -> Vec<Choice> {
         if self.sort_options.is_open() {
-            super::sortopts::sort_choices(self.sort)
+            super::sortopts::sort_choices(self.sort, &self.sort_columns())
         } else if self.view_options.is_open() {
             self.view_choices()
         } else {

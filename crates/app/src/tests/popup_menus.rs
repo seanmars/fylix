@@ -185,6 +185,51 @@ fn the_menu_closes_when_the_window_goes_to_the_background_or_moves(cx: &mut Test
     assert!(popups(cx).is_empty());
 }
 
+/// #1707: a window that belongs to Fylix's, as a context menu extension makes one, can take the
+/// activation for a moment while the menu fills in. The menu stays if Fylix's window is in front
+/// again right after; if the other window stays, the menu goes.
+#[gpui::test]
+fn a_window_of_its_own_flashing_by_leaves_the_menu_open(cx: &mut TestAppContext) {
+    use crate::popup::InFront;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    let opened = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        open_menu_at(&view, cx, point(px(300.), px(200.)));
+        assert_eq!(popups(cx).len(), 1);
+    };
+    let later = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+        view.update(cx, |v, _| v.context_menu.open.is_some())
+    };
+
+    for first in [InFront::Belongs, InFront::This] {
+        opened(cx);
+        crate::popup::set_test_in_front(first);
+        cx.deactivate_window();
+        crate::popup::set_test_in_front(InFront::This);
+        assert!(later(cx), "gone, though Fylix is in front ({first:?})");
+        cx.simulate_keystrokes("escape");
+    }
+
+    opened(cx);
+    crate::popup::set_test_in_front(InFront::Belongs);
+    cx.deactivate_window();
+    assert!(!later(cx), "it stayed in front: a dialog, say");
+
+    // Nor is a menu opened meanwhile closed for what happened to the one before it.
+    opened(cx);
+    crate::popup::set_test_in_front(InFront::Belongs);
+    cx.deactivate_window();
+    cx.simulate_keystrokes("escape");
+    opened(cx);
+    assert!(later(cx), "the next menu was closed");
+}
+
 /// Near the bottom right corner of a small window the menu isn't squeezed into it: it opens at the
 /// pointer and reaches past the window, kept inside the monitor's work area.
 #[gpui::test]
@@ -432,6 +477,59 @@ fn a_settings_dropdown_opened_with_the_mouse_shows_no_keyboard_cursor(cx: &mut T
         (1, true),
         "arrow keys start from the current choice"
     );
+}
+
+/// The font list, which is longer than the other dropdowns' lists, has the scrollbar of the other
+/// long lists (#1136): a press on its track below the thumb pages down.
+#[gpui::test]
+fn the_font_list_has_a_scrollbar(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let scale = cx.update(|window, _| window.scale_factor());
+    crate::popup::set_test_monitors(vec![Monitor {
+        bounds: ScreenRect::new(0, 0, 8000, 6000),
+        work: ScreenRect::new(0, 0, 8000, 6000),
+        scale,
+    }]);
+    // Tall enough that the whole Appearance page is in view.
+    cx.simulate_resize(size(px(1200.), px(3000.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.appearance"));
+    let panel = ws
+        .read_with(cx, |ws, _| ws.settings_panel_for_test())
+        .expect("Settings is open");
+    let names: Vec<String> = (0..120).map(|i| format!("Font {i:03}")).collect();
+    panel.update(cx, |p, cx| {
+        p.set_fonts_for_test(&names);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let button = cx.debug_bounds("font").expect("the font dropdown is drawn");
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    let scrolled = |cx: &mut VisualTestContext| {
+        read_settings(&ws, cx, |p, _| p.list_scroll_for_test()).expect("Settings is open")
+    };
+    let (top, max) = scrolled(cx);
+    assert_eq!(top, px(0.), "starts at the top");
+    assert!(max > px(0.), "120 fonts don't fit: {max:?}");
+
+    // A press on the track along the list's right side, below the thumb, pages down.
+    let popup = popups(cx).pop().expect("the list has a window");
+    let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+    popup_cx.run_until_parked();
+    let list = popup_cx
+        .debug_bounds("font-list")
+        .expect("the list is drawn in its window");
+    let at = point(list.right() - px(3.), list.bottom() - px(8.));
+    popup_cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    popup_cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    popup_cx.run_until_parked();
+    cx.run_until_parked();
+    let (top, _) = scrolled(cx);
+    assert!(top > px(0.), "paged down, to {top:?}");
 }
 
 /// The › menu in the path bar opens under the bar at the › pressed, and above the bar when there

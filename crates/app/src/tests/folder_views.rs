@@ -543,3 +543,36 @@ fn default_icon_size_reaches_unchanged_tabs_with_memory_off(cx: &mut TestAppCont
     assert_eq!(icon_size(&view, cx), IconSize::EXTRA_LARGE);
     assert_eq!(remembered_count(cx), 0);
 }
+
+/// Search results are drawn as the rows of their folders: an online-only hit shows its cloud
+/// state at the end of the Name column, as Details does.
+#[gpui::test]
+fn a_search_hit_shows_its_cloud_state(cx: &mut TestAppContext) {
+    const REPARSE: u32 = 0x400;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\cl",
+        vec![
+            Entry::new(
+                "report.txt",
+                EntryKind::File,
+                1,
+                None,
+                REPARSE | RECALL_ON_DATA_ACCESS,
+            ),
+            file("notes.txt", 1),
+        ],
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\cl");
+    wait_until(cx, &view, "load", loaded(r"C:\cl"));
+    cx.dispatch_action(FocusSearch);
+    cx.simulate_input("report");
+    wait_until(cx, &view, "search results", |v| final_hits(v).len() == 1);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("cloud-badge-0").is_some(),
+        "the online-only hit says so"
+    );
+}

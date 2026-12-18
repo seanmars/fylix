@@ -54,6 +54,8 @@ pub(crate) struct PreviewProps {
     pub(crate) search_mode: bool,
     /// What a folder's contents leave out and how they are ordered: the list's own.
     pub(crate) show_hidden: bool,
+    /// The version of the hiding rules the list was made by (dot names, protected files).
+    pub(crate) hidden_rules: u32,
     pub(crate) sort: fylix_core::SortSpec,
     /// The cursor's place in the list and the list's length, for Quick Look's bottom bar.
     pub(crate) position: (Option<usize>, usize),
@@ -105,6 +107,9 @@ pub(crate) struct PreviewPane {
     pub(crate) previewer: Previewer,
     /// Dates as the details show them (see `details.rs`), kept for the minute they were made in.
     dates: std::cell::RefCell<DateTexts>,
+    /// The item Quick Look opened on, while it is open: once the arrows move it to another one,
+    /// screen readers are told that one's details too, not only its name (#795).
+    pub(super) look_first: std::cell::RefCell<Option<PathBuf>>,
     /// Redraws when the display preferences it draws from change: the boundary's place, dates
     /// and size units.
     _redraw: Vec<gpui::Subscription>,
@@ -125,14 +130,30 @@ impl PreviewPane {
             preview: None,
             previewer: Previewer::new(),
             dates: std::cell::RefCell::default(),
+            look_first: std::cell::RefCell::default(),
             _redraw: crate::redraw::follow(crate::redraw::Stores::PREFS, cx),
         }
     }
 
     /// The pane's state the preview draws from changed, or may have: redraws only if it did.
     pub(in crate::explorer) fn set_props(&mut self, props: PreviewProps, cx: &mut Context<Self>) {
+        // Quick Look closed: the next time it opens, it opens on another first item.
+        if !props.look_open {
+            self.look_first.get_mut().take();
+        }
         if self.props != props {
+            let hides = |p: &PreviewProps| (p.show_hidden, p.hidden_rules);
+            let hiding_changed = hides(&self.props) != hides(&props);
             self.props = props;
+            // A folder's contents are listed again, as the list itself is.
+            let folder = self
+                .preview
+                .as_ref()
+                .filter(|p| hiding_changed && p.entry.is_dir_like())
+                .map(|p| (p.path.clone(), p.entry.clone()));
+            if let Some((path, entry)) = folder {
+                self.start_preview(path, entry, self.pdf_target(), cx);
+            }
             cx.notify();
         }
     }
@@ -217,9 +238,11 @@ pub(crate) struct Previewer {
     pub(super) pdf_cache: PdfCache,
     /// The previewed video's or audio file's details, and the read they came from.
     pub(super) media: Option<(u64, fylix_core::media_info::MediaDetails)>,
-    /// The video Quick Look plays (#37), and the sound the next one starts with.
+    /// The video Quick Look plays (#37), its sound, and the change to the sound about to be
+    /// written to the settings.
     pub(super) video: Option<super::video::VideoView>,
     pub(super) sound: super::video::Sound,
+    pub(super) sound_save: Option<gpui::Task<()>>,
     /// The video's fullscreen: asked for, and carried out on the window.
     pub(super) full: super::video::FullScreen,
     /// Height the pane's frame got at the last layout (less than asked for in a short window), so
@@ -239,6 +262,9 @@ pub(crate) struct Previewer {
     pub(crate) look_scroll: gpui::ScrollHandle,
     pub(super) look_scrollbar: ScrollbarDrag,
     pub(super) look_hscrollbar: ScrollbarDrag,
+    /// The picture shown before the item now loading: Quick Look keeps drawing it while the next
+    /// one loads, rather than a blank stage between them (#1184). Until anything else is shown.
+    pub(super) leaving: Option<Preview>,
 }
 
 impl Previewer {
@@ -251,6 +277,7 @@ impl Previewer {
             media: None,
             video: None,
             sound: super::video::Sound::default(),
+            sound_save: None,
             full: super::video::FullScreen::default(),
             frame_h: Rc::default(),
             split: Rc::default(),
@@ -261,6 +288,7 @@ impl Previewer {
             look_scroll: gpui::ScrollHandle::new(),
             look_scrollbar: ScrollbarDrag::default(),
             look_hscrollbar: ScrollbarDrag::default(),
+            leaving: None,
         }
     }
 
@@ -310,6 +338,20 @@ pub(super) const PDF_FRAME_RATIO: f32 = 1.3;
 pub(super) fn pane_frame_min_h() -> gpui::Pixels {
     crate::theme::scaled_px(96.)
 }
+/// The tallest frame the layout gives: `screen_h` with the details folded away (the frame takes
+/// the column), else the height the user dragged the boundary to, else the `auto` one.
+pub(super) fn frame_cap_h(
+    auto: gpui::Pixels,
+    screen_h: gpui::Pixels,
+    info_hidden: bool,
+    dragged: Option<gpui::Pixels>,
+) -> gpui::Pixels {
+    if info_hidden {
+        screen_h
+    } else {
+        dragged.unwrap_or(auto)
+    }
+}
 /// The frame height for a picture of `content` pixels (`None`: not a picture): `frame_h`, or less
 /// when the picture fitted to `frame_w` is shorter, but never below the smallest frame.
 pub(super) fn hugged_frame_h(
@@ -335,6 +377,18 @@ impl PreviewPane {
     /// Height of the pane's frame for a PDF: page-shaped, but leaving room for the details below.
     pub(super) fn pdf_frame_h(&self, width: Pixels) -> Pixels {
         (width * PDF_FRAME_RATIO).min(self.props.screen.0.height * 0.55)
+    }
+
+    /// The tallest the frame gets for a PDF at `width`, as the layout will give it: the dragged
+    /// height or the automatic one (Fylix's details can't be folded away). The page is rendered
+    /// for this box, so a taller frame never stretches a smaller picture (#1397).
+    pub(super) fn pdf_frame_cap_h(&self, width: Pixels) -> Pixels {
+        frame_cap_h(
+            self.pdf_frame_h(width),
+            self.props.screen.0.height,
+            false,
+            self.dragged_frame_h(),
+        )
     }
 
     /// Pixel size of what the body draws as one picture (images, SVG, video thumbnails, a
@@ -688,10 +742,10 @@ impl PreviewPane {
             ));
         }
         if let Some(t) = preview.entry.created {
-            rows.push((t!("col.created").to_string(), shell.format_time(t)));
+            rows.push((t!("col.created").to_string(), shell.format_time_long(t)));
         }
         if let Some(t) = preview.entry.modified {
-            rows.push((t!("col.modified").to_string(), shell.format_time(t)));
+            rows.push((t!("col.modified").to_string(), shell.format_time_long(t)));
         }
         if let PreviewBody::Pdf(view) = &preview.body {
             rows.push((
@@ -917,7 +971,7 @@ impl PreviewPane {
                     .items_center()
                     .gap(theme::s_8())
                     .rounded(theme::r_8())
-                    .when(entry.is_hidden(), |d| d.text_color(theme::text_subtle()))
+                    .when(entry.dimmed(), |d| d.text_color(theme::text_subtle()))
                     .child(kind_icon(file_kind(entry), theme::icon() * scale))
                     .child(
                         div()
@@ -1298,13 +1352,12 @@ impl PreviewPane {
         };
         // The height the user dragged the boundary to replaces the automatic one.
         let dragged = self.dragged_frame_h();
+        // Never less than the least height: a window tool can roll the window up to its title
+        // bar, and a part of that is less (#1625).
+        let cap = dragged.unwrap_or(auto_h).max(pane_frame_min_h());
         // A picture with a known shape doesn't get a frame taller than it is at this width, so
         // the boundary handle sits right under it.
-        let frame_h = hugged_frame_h(
-            dragged.unwrap_or(auto_h),
-            frame_w,
-            Self::content_size(&preview.body),
-        );
+        let frame_h = hugged_frame_h(cap, frame_w, Self::content_size(&preview.body));
         // The frame takes up to `frame_h` and gives height back in a short window, so the name and
         // details below it stay on screen. PDF pages fit the height it got (measured at the last
         // layout; drawn once more when that changes).

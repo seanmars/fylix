@@ -30,6 +30,7 @@ mod dialogs;
 mod drag_watch;
 mod events;
 mod follow_rename;
+mod grain;
 mod home_page;
 mod look;
 pub(crate) mod menuprefs;
@@ -64,7 +65,7 @@ mod uninstall_page;
 pub(crate) mod update_page;
 mod welcome;
 pub(crate) mod whats_new_page;
-pub(crate) use follow_rename::follow_rename_everywhere;
+pub(crate) use follow_rename::{Renames, follow_own_renames, follow_rename_everywhere};
 pub(crate) use look::{apply_theme, chosen_accent};
 pub(crate) use report_page::{ReportDraft, ReportNote};
 // Tests read the Settings page's own state.
@@ -150,6 +151,10 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f6", sidebar_keys::FocusPrevRegion, ctx),
     ]);
     sidebar_keys::bind_keys(cx);
+    // Settings › Context menu's rows: Shift+Alt with the arrows moves a pinned command, as a
+    // drag does, and Delete removes a row (#836).
+    crate::key_reorder::bind_keys(cx, menuprefs::ROW_CONTEXT, false);
+    menuprefs::bind_keys(cx);
     // The folder keys also work on the pages that cover a tab (Home, Settings, the Recycle Bin,
     // What's new), which step aside for the folder under them (#77).
     for page in ["HomePage", "SettingsPage", "RecycleBin", "WhatsNewPage"] {
@@ -176,6 +181,9 @@ struct Pane {
     /// and the mark's place in order ([`requests::next_early_mark`]), until this side moves
     /// elsewhere or a File Explorer window that came anyway used it ([`Workspace::merge_early`]).
     early: Option<(PathBuf, u64)>,
+    /// The side a pinned tab got by being split: the pin is for the folder the tab had, which the
+    /// other side keeps, so this one goes anywhere (#1366). See [`Tab::keeps`].
+    free: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -203,6 +211,19 @@ impl Tab {
 
     const fn is_split(&self) -> bool {
         self.panes.len() > 1
+    }
+
+    /// Whether pane `ix` stays on its folder: those of a pinned tab, but for the side it got by
+    /// being split since. With the other side closed, that one is the pinned tab.
+    fn keeps(&self, ix: usize) -> bool {
+        self.pinned && !(self.is_split() && self.panes.get(ix).is_some_and(|pane| pane.free))
+    }
+
+    /// Pinned (or put together) as it is now: every side keeps its folder.
+    fn hold_all(&mut self) {
+        for pane in &mut self.panes {
+            pane.free = false;
+        }
     }
 
     /// A tab with one pane.
@@ -374,6 +395,8 @@ pub(crate) struct Workspace {
     pages: pages::Pages,
     /// What this window does once settings load.
     startup: Startup,
+    /// Opened at the default place, before the settings were read: they say where it goes.
+    opened_before_settings: bool,
     /// Where the title row above the panes was laid out (the active pane draws it).
     title_layout: crate::explorer::TitleLayout,
     /// Mouse buttons pressed in this window, to end presses whose release went elsewhere.
@@ -563,6 +586,8 @@ impl Workspace {
             this.sync_look(window, cx);
             this.start_from_settings(&store, window, cx);
             this.sync_nav_buttons(cx);
+            this.tree_rehide(cx);
+            this.check_pinned_leaves(cx);
             cx.notify();
         });
         let redraw = crate::redraw::follow(
@@ -602,6 +627,7 @@ impl Workspace {
             } else {
                 Startup::Done
             },
+            opened_before_settings: bench.is_none() && !store.read(cx).loaded,
             dividers: Dividers::default(),
             title_layout: crate::explorer::TitleLayout::default(),
             held_buttons: crate::press_guard::HeldButtons::default(),
@@ -640,6 +666,9 @@ impl Workspace {
                 this.start_from_settings(&store, window, cx);
             });
         }
+        // The folders pinned to the sidebar's list are checked for subfolders (#1585), once the
+        // settings are there.
+        cx.defer_in(window, |this, _, cx| this.check_pinned_leaves(cx));
         // The first switch to another tab is a step back to this one.
         this.note_active(cx);
         this
@@ -717,6 +746,7 @@ impl Workspace {
             view,
             last: None,
             early: None,
+            free: false,
             _subscriptions: [events, observe],
         }
     }

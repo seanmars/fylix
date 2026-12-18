@@ -1,6 +1,6 @@
 //! Undoing an operation: moving items back where they were, or recycling the items it created.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fylix_core::wide;
@@ -15,11 +15,12 @@ use super::engine::{finish, run};
 use super::perform::with_failures;
 use super::recorder::Recorder;
 use super::recycle_bin::forget_recycled;
-use super::{Com, Guard, HIDE_PROGRESS, TopItems, failures, message, shell_item};
+use super::{Com, Guard, HIDE_PROGRESS, TopItems, WINDOWS_ASKS, failures, message, shell_item};
 use crate::error::PlatformError;
 use crate::types::WindowRef;
 use crate::types::{FileOp, ItemFailure, OpOutcome, PutBack, Undo};
-use crate::windows::long_path;
+use crate::windows::fast_recycle::{self, Fit};
+use crate::windows::{long_path, shell_notify};
 
 /// Undoes an operation: moves items back, or recycles newly created ones.
 pub fn undo(
@@ -75,30 +76,46 @@ fn undo_with(
     silent: bool,
     sink: Option<&IFileOperationProgressSink>,
 ) -> Result<OpOutcome, PlatformError> {
+    // Fylix's own folder watches inside the items would keep them where they are (#1131).
+    let touched = undo.touched();
+    let _watches = fylix_core::watches::hold(touched.iter().map(PathBuf::as_path));
     match undo {
         // Created items already gone count as undone.
-        Undo::Remove(paths) => run(
-            &FileOp::Delete {
-                paths: paths.clone(),
-                recycle: true,
-            },
-            owner,
-            silent,
-            sink,
-            &mut Vec::new(),
-            // An undo isn't offered for undo itself: without the sink only its progress is lost.
-            &mut false,
-            None,
-            false,
-        ),
+        Undo::Remove(paths) => {
+            // More than the Recycle Bin holds: Windows asks about it, as for its own undo.
+            let mut limits = fast_recycle::Limits::default();
+            let fits = paths
+                .iter()
+                .all(|path| matches!(limits.take(path, None, 0), Fit::Bin(_)));
+            WINDOWS_ASKS.set(!fits);
+            let result = run(
+                &FileOp::Delete {
+                    paths: paths.clone(),
+                    recycle: true,
+                },
+                owner,
+                silent,
+                sink,
+                &mut Vec::new(),
+                // An undo isn't offered for undo itself: without the sink only its progress is
+                // lost.
+                &mut false,
+                None,
+                false,
+            );
+            WINDOWS_ASKS.set(false);
+            result
+        }
         Undo::PutBack(items) => {
             let _com = Com::init()?;
             // SAFETY: COM is initialized on this thread.
             let fo: IFileOperation = unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL) }?;
             let mut queued = 0usize;
             let mut refused = Vec::new();
+            // Told to the shell after the loop, or if it stops early on an error.
+            let mut direct = shell_notify::Pending::default();
             for item in items {
-                if put_back_directly(item, &mut refused) {
+                if put_back_directly(item, &mut refused, &mut direct) {
                     continue;
                 }
                 queued += 1;
@@ -115,11 +132,7 @@ fn undo_with(
                 })?;
                 // A move that merged a folder into one of the same name moved its items one by
                 // one and removed the folder they were in: it comes back for them.
-                let parent = fylix_core::path::verbatim(&item.parent);
-                if std::fs::symlink_metadata(&parent)
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-                    && let Err(error) = std::fs::create_dir_all(&parent)
-                {
+                if let Err(error) = shell_notify::make_folders(&item.parent) {
                     log::warn!("undo: {} can't be made: {error}", item.parent.display());
                 }
                 let name = wide(&item.name);
@@ -133,6 +146,8 @@ fn undo_with(
                     )
                 }?;
             }
+            // What went back here is done: the engine tells the shell about the rest itself.
+            drop(direct);
             if queued == 0 {
                 forget_recycled(items.iter().map(|item| item.now.as_str()));
                 return with_failures(Ok(OpOutcome::Done), refused);
@@ -172,8 +187,12 @@ fn undo_with(
 /// would work by 8.3 names. Returns whether it was handled here; one that goes back to another
 /// volume is left to the engine, which copies. A name taken now is refused, never replaced, as the
 /// sink refuses it for the engine ([`guard`](super::guard)); that and any other failure go to
-/// `failed`.
-fn put_back_directly(item: &PutBack, failed: &mut Vec<ItemFailure>) -> bool {
+/// `failed`, and what was put back to `moved`, for the shell.
+fn put_back_directly(
+    item: &PutBack,
+    failed: &mut Vec<ItemFailure>,
+    moved: &mut shell_notify::Pending,
+) -> bool {
     use fylix_core::failure::{FailReason, from_hresult};
     use fylix_core::path::over_max_path;
     let now = Path::new(&item.now);
@@ -183,14 +202,14 @@ fn put_back_directly(item: &PutBack, failed: &mut Vec<ItemFailure>) -> bool {
     }
     // A move that merged a folder into one of the same name removed the folder its items were
     // in: it comes back for them.
-    let parent = fylix_core::path::verbatim(&item.parent);
-    if std::fs::symlink_metadata(&parent).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        && let Err(error) = std::fs::create_dir_all(&parent)
-    {
+    if let Err(error) = shell_notify::make_folders(&item.parent) {
         log::warn!("undo: {} can't be made: {error}", item.parent.display());
     }
     match long_path::rename(now, &target) {
-        Ok(()) => true,
+        Ok(change) => {
+            moved.push(change);
+            true
+        }
         Err(error)
             if error.code() == windows::Win32::Foundation::ERROR_NOT_SAME_DEVICE.to_hresult() =>
         {

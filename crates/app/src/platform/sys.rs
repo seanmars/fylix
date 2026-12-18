@@ -144,19 +144,29 @@ pub(crate) use super::windows::{drop_for_shell, is_shell_drop};
 // The menu host's side of a drop for the shell: dropping the marshaled data object on the folder
 #[cfg(windows)]
 pub(crate) use super::windows::shell_drop::drop_on_folder as drop_marshaled_on_folder;
+// The menu host's side of a paste the copy engine couldn't make (#678): the clipboard dropped on
+// the folder, for a virtual machine's tools to bring the files over
+#[cfg(windows)]
+pub(crate) use super::windows::shell_drop::bring_over_clipboard;
 // The menu host's side of ejecting an optical drive: the shell's `eject` verb on the drive
 #[cfg(windows)]
-pub(crate) use super::windows::eject::eject_with_shell_verb;
+pub(crate) use super::windows::eject::run_shell_verb;
 // The virtual files of the drop being handled (`None`: nothing to read), and setting a thread up
 // to read and write them, or the clipboard's
 #[cfg(not(windows))]
 pub(crate) use super::unported::sys::take_virtual_drop;
 #[cfg(not(windows))]
-pub(crate) use super::unported::sys::{clipboard_thread, drop_thread};
+pub(crate) use super::unported::sys::{
+    ask_for_clipboard_files, bring_over_files, clipboard_thread, drop_thread,
+    paste_clipboard_object,
+};
 #[cfg(windows)]
 pub(crate) use super::windows::take_virtual_drop;
 #[cfg(windows)]
-pub(crate) use super::windows::{clipboard_thread, drop_thread};
+pub(crate) use super::windows::{
+    ask_for_clipboard_files, bring_over_files, clipboard_thread, drop_thread,
+    paste_clipboard_object,
+};
 // Drags from other programs: what a drop where the cursor is would do, shown on the cursor (while
 // a drag move is handled), and whether the drag's source allows an effect (true with no such drag)
 #[cfg(not(windows))]
@@ -202,6 +212,12 @@ pub(crate) use super::unported::sys::cloud_files_available;
 #[cfg(windows)]
 pub(crate) use super::windows::cloud::available as cloud_files_available;
 
+// The room left on the drive holding a folder (extracting stops before it fills a drive)
+#[cfg(not(windows))]
+pub(crate) use super::unported::sys::free_space;
+#[cfg(windows)]
+pub(crate) use super::windows::free_space;
+
 // Tests: a temp folder whose path is longer than `MAX_PATH`, and the profile folder's label.
 #[cfg(all(windows, test))]
 pub(crate) use super::windows::{long_tempdir, profile_label};
@@ -225,18 +241,22 @@ pub(crate) use super::windows::run_helper;
 // programs don't have (Windows: as administrator alone, or with the RedirectionGuard an installer
 // passed on) starts again through the desktop shell; `RELAUNCHED_ARG` marks that copy.
 #[cfg(not(windows))]
-pub(crate) use super::unported::sys::{ElevationPlan, elevation_plan, start_unelevated};
+pub(crate) use super::unported::sys::{
+    ElevationPlan, desktop_user_light_theme, elevation_plan, start_unelevated,
+};
 #[cfg(not(windows))]
 pub(crate) use super::unported::sys::{
-    RELAUNCHED_ARG, remembered_redirection_policy, restart_unguarded,
+    FROM_SETUP_ARG, RELAUNCHED_ARG, remembered_redirection_policy, restart_outside_setup,
+    restart_unguarded,
 };
 #[cfg(windows)]
 pub(crate) use super::windows::elevation::{
-    Plan as ElevationPlan, plan as elevation_plan, start_unelevated,
+    Plan as ElevationPlan, desktop_user_light_theme, plan as elevation_plan, start_unelevated,
 };
 #[cfg(windows)]
 pub(crate) use super::windows::redirection_guard::{
-    RELAUNCHED_ARG, remembered_policy as remembered_redirection_policy, restart_unguarded,
+    FROM_SETUP_ARG, RELAUNCHED_ARG, remembered_policy as remembered_redirection_policy,
+    restart_outside_setup, restart_unguarded,
 };
 
 // Fylix's processes: priority and memory while waiting in the background, and starting helpers
@@ -249,9 +269,10 @@ pub(crate) use super::unported::sys::{
 #[cfg(windows)]
 pub(crate) use super::windows::process::{
     allow_foreground, as_background_helper, attach_parent_console, cap_working_set, end_with_fylix,
-    has_visible_window, lift_working_set_cap, memory_use, on_crash, process_running,
-    set_background_priority, set_memory_priority_low, set_thread_background_priority,
-    trim_working_set, wait_for_process, without_any_console, without_console,
+    has_visible_window, keep_stdio_private, lift_working_set_cap, memory_use, on_crash,
+    process_running, set_background_priority, set_memory_priority_low,
+    set_thread_background_priority, trim_working_set, wait_for_process, without_any_console,
+    without_console,
 };
 #[cfg(all(windows, test))]
 pub(crate) use super::windows::process::{in_helper_job, process_alive};
@@ -259,7 +280,7 @@ pub(crate) use super::windows::process::{in_helper_job, process_alive};
 // Thumbnails made in this process (`thumb_host.rs` runs these in its helper process): a video's,
 // as the system's file manager shows it, and a PDF page. Test builds fake what the host makes.
 #[cfg(all(windows, not(test)))]
-pub(crate) use super::windows::icons::video_thumbnail as make_video_thumbnail;
+pub(crate) use super::windows::icons::video_thumbnail_why as make_video_thumbnail;
 #[cfg(all(windows, not(test)))]
 pub(crate) use super::windows::pdf::render_page as render_pdf_page;
 // A video's or audio file's details (frame size, length, bitrate) from the system's property
@@ -315,6 +336,10 @@ pub(crate) use super::windows::update_jump_list;
 
 // What the system calls a file type, and the icon it registered for it
 #[cfg(not(windows))]
-pub(crate) use super::unported::sys::{registered_default_icon, registered_type_name};
+pub(crate) use super::unported::sys::{
+    has_thumbnail_handler, registered_default_icon, registered_type_name,
+};
 #[cfg(windows)]
-pub(crate) use super::windows::dragimage::{registered_default_icon, registered_type_name};
+pub(crate) use super::windows::dragimage::{
+    has_thumbnail_handler, registered_default_icon, registered_type_name,
+};

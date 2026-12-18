@@ -1,0 +1,23 @@
+A wheel message's own MK_CONTROL counts as Ctrl, so a touchpad pinch sent as Ctrl+wheel zooms.
+
+diff --git a/src/events.rs b/src/events.rs
+index 6242dd5201f7820510fff1dbeae18e3abb9a5e8d..a33998ea7c93c6fbc0f95bc20be2031bb3dced72 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -775,7 +775,15 @@ impl WindowsWindowInner {
+         wparam: WPARAM,
+         lparam: LPARAM,
+     ) -> Option<isize> {
+-        let modifiers = current_modifiers();
++        let mut modifiers = current_modifiers();
++        // Arke: a pinch on a touchpad that Direct Manipulation didn't take reaches the window as
++        // a wheel message with `MK_CONTROL` in its key state and no real Ctrl key down, so the
++        // thread's key state (`current_modifiers`) says no Ctrl and the app scrolled instead of
++        // zooming. Believe the message's own key state too (as Windows does for Ctrl+wheel).
++        // Redo this when gpui-pre-windows is upgraded, until upstream has it.
++        if u32::from(wparam.loword()) & MK_CONTROL.0 != 0 {
++            modifiers.control = true;
++        }
+ 
+         let Some(mut func) = self.state.callbacks.input.take() else {
+             return Some(1);

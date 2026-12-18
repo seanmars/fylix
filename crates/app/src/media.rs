@@ -7,10 +7,21 @@
 //!   seeing it again costs a 0.1–0.2 ms decode instead of reading the original.
 //! - Design files (PSD, PSB, AI) get the thumbnail they carry, on the same threads
 //!   (`fylix_core::design`, #365); one without falls back to its type's icon.
+//! - Office documents and types with a thumbnail provider registered in Windows (found out per
+//!   extension in the background, [`start_handler_probe`]) get Windows' thumbnail, made in the
+//!   thumbnail host like a video's frame (#777); one Windows makes none for keeps its icon.
+//! - An image or PDF Fylix can't make a thumbnail of itself (an unusual TIFF, one too big to
+//!   decode, an encrypted PDF) gets Windows' the same way (#751, #824).
+//! - Photos and videos on a phone get the small picture the phone has of them, one at a time
+//!   (#1009); the files themselves aren't read.
 //! - System icons: 1 background thread (COM STA), only for `.exe`, `.lnk`, `.ico`, and folders'
-//!   custom icons from their `desktop.ini` (#274).
+//!   custom icons from their `desktop.ini` (#274); the same read tells Windows' own folders
+//!   (Desktop, Downloads...) apart, which get Fylix's icons for them (#915).
 //! - Both only on local fixed drives (cached per drive letter; the check itself runs in the
 //!   background).
+//! - A big JPEG's thumbnail is often the preview its EXIF block carries, read with the file's
+//!   first 128 KB alone (`fylix_core::thumbs::picture_thumbnail`). On a spinning disk the thumbnail
+//!   threads read one file at a time ([`DiskTurns`]), still decoding side by side.
 //! - The visible tab calls [`MediaStore::want`] every frame with visible items first; requests
 //!   scrolled away are dropped before work starts (`fylix_core::loader`).
 //! - Decoded images have a small budget: least recently used ones are freed and removed from the GPU
@@ -28,20 +39,26 @@ use std::time::{Duration, Instant, SystemTime};
 
 use fylix_core::Entry;
 use fylix_core::filetype::{
-    FileKind, MAX_THUMBNAIL_SOURCE, can_audio_thumbnail, can_design_thumbnail,
-    can_office_thumbnail, can_pdf_thumbnail, can_thumbnail, can_video_thumbnail, design_file,
-    maybe_transport_stream, sniffed_kind, wants_system_icon, wants_type_icon,
+    FileKind, can_audio_thumbnail, can_design_thumbnail, can_device_thumbnail,
+    can_handler_thumbnail, can_office_thumbnail, can_oversized_thumbnail, can_pdf_thumbnail,
+    can_raw_thumbnail, can_shell_archive_thumbnail, can_shell_image_thumbnail, can_thumbnail,
+    can_video_thumbnail, design_file, maybe_transport_stream, sniffed_kind, wants_system_icon,
+    wants_type_icon, wants_url_icon,
 };
 use fylix_core::loader::Loader;
 use fylix_core::thumb_cache::{ThumbCache, ThumbKey};
-use fylix_core::thumbs::{SOURCE_SIZES, THUMBNAIL_SIZE, Thumbnail, decode_thumbnail};
+use fylix_core::thumbs::{
+    SOURCE_SIZES, THUMBNAIL_SIZE, Thumbnail, decode_thumbnail, picture_thumbnail,
+};
 use gpui::{
     App, AppContext, Context, Entity, EntityId, Global, RenderImage, Subscription, Task, WindowId,
 };
 use parking_lot::Mutex;
 
+use crate::disk_turns::DiskTurns;
 use crate::explorer::Services;
 use crate::media_budget::{Decoded, Pins};
+use crate::shell::KnownFolder;
 
 /// System icon pixel size (the grid shows them at 64 px, the list at 16).
 pub(crate) const SYSTEM_ICON_SIZE: u32 = 64;
@@ -84,14 +101,19 @@ pub(crate) enum MediaKind {
     /// A PDF's first page, rendered by Windows in process (the same renderer as the preview).
     Pdf,
     /// A folder's custom icon, named by its `desktop.ini` (#274), at `px` (up to the 256 px of
-    /// an `.ico`'s largest frame, which then fills a large tile like a thumbnail).
+    /// an `.ico`'s largest frame), drawn at the icon size like a plain folder.
     FolderIcon,
+    /// The small picture a phone has of one of its photos or videos (#1009).
+    Device,
 }
 
 impl MediaKind {
     /// A picture of the content (shown like a photo), not an icon.
     pub(crate) const fn is_picture(self) -> bool {
-        matches!(self, Self::Thumbnail | Self::Video | Self::Pdf)
+        matches!(
+            self,
+            Self::Thumbnail | Self::Video | Self::Pdf | Self::Device
+        )
     }
 }
 
@@ -122,8 +144,64 @@ static PROBE: OnceLock<flume::Sender<String>> = OnceLock::new();
 /// A file as listed: path, modified time and size (an edited file is another one).
 type FileVersion = (PathBuf, Option<SystemTime>, u64);
 
-/// Design files found to carry no thumbnail (or one that doesn't decode) this run: they get their
-/// type's icon instead, and aren't read again until they change.
+/// Per extension: whether Windows has a thumbnail provider registered for it, as far as the
+/// background lookup ([`start_handler_probe`]) has found out; `false` until it answers.
+#[derive(Default)]
+struct ThumbnailHandlers {
+    known: HashMap<String, bool>,
+    asked: HashSet<String>,
+}
+
+static THUMBNAIL_HANDLERS: LazyLock<Mutex<ThumbnailHandlers>> = LazyLock::new(Mutex::default);
+static HANDLER_PROBE: OnceLock<flume::Sender<String>> = OnceLock::new();
+
+/// Whether a thumbnail provider is registered for `ext`. The registry is read on the probe's
+/// thread, never here (UI thread): until it has answered, the answer is no and the file keeps its
+/// type icon.
+fn has_thumbnail_handler(ext: &str) -> bool {
+    let mut state = THUMBNAIL_HANDLERS.lock();
+    if let Some(&known) = state.known.get(ext) {
+        return known;
+    }
+    if let Some(probe) = HANDLER_PROBE.get()
+        && state.asked.insert(ext.to_owned())
+    {
+        let _ = probe.send(ext.to_owned());
+    }
+    drop(state);
+    false
+}
+
+/// Starts the thread that finds out for each extension asked about whether Windows has a
+/// thumbnail provider for it (`source`; the registry is never read on the UI thread). `changed`
+/// runs after an answer arrived, so views ask for the thumbnails.
+pub(crate) fn start_handler_probe(
+    source: impl Fn(&str) -> bool + Send + 'static,
+    changed: impl Fn() + Send + 'static,
+) {
+    let (tx, rx) = flume::unbounded::<String>();
+    if HANDLER_PROBE.set(tx).is_err() {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("thumb-handler-probe".into())
+        .spawn(move || {
+            while let Ok(ext) = rx.recv() {
+                let has = source(&ext);
+                THUMBNAIL_HANDLERS.lock().known.insert(ext, has);
+                if has {
+                    changed();
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        log::warn!("thumbnail handler probe thread: {e}");
+    }
+}
+
+/// Files found to have no thumbnail (design files, and types that have a thumbnail provider
+/// registered but made none for this file) this run: they get their type's icon instead, and
+/// aren't read again until they change.
 static NO_PREVIEW: LazyLock<Mutex<HashSet<FileVersion>>> = LazyLock::new(Mutex::default);
 /// Forgotten past this many, so a long session over many folders doesn't grow it for good.
 const NO_PREVIEW_MAX: usize = 4096;
@@ -135,15 +213,29 @@ fn has_no_preview(path: &Path, entry: &Entry) -> bool {
 }
 
 fn remember_no_preview(key: &MediaKey) {
-    let mut known = NO_PREVIEW.lock();
-    if known.len() >= NO_PREVIEW_MAX {
-        known.clear();
-    }
-    known.insert((key.path.clone(), key.modified, key.size));
+    remember(&mut NO_PREVIEW.lock(), key);
 }
 
-/// Largest side a folder's custom icon is asked at: an `.ico`'s largest frame.
-const FOLDER_ICON_MAX: u32 = 256;
+fn remember(files: &mut HashSet<FileVersion>, key: &MediaKey) {
+    if files.len() >= NO_PREVIEW_MAX {
+        files.clear();
+    }
+    files.insert((key.path.clone(), key.modified, key.size));
+}
+
+/// Images and PDFs Fylix couldn't make a thumbnail of this run: Windows is asked instead (#751),
+/// by the loader that waits for the thumbnail host, so the others' threads don't.
+static ASK_WINDOWS: LazyLock<Mutex<HashSet<FileVersion>>> = LazyLock::new(Mutex::default);
+
+fn asks_windows(path: &Path, entry: &Entry) -> bool {
+    let files = ASK_WINDOWS.lock();
+    // Nearly always empty: asked for every picture in every frame, so the path isn't copied then.
+    !files.is_empty() && files.contains(&(path.to_path_buf(), entry.modified, entry.size))
+}
+
+/// Side a phone's picture is kept at, whatever size it is drawn at: they are small, and another
+/// icon size shouldn't ask the phone again.
+const DEVICE_PX: u32 = 384;
 
 fn icon_is_per_file(ext: &str) -> bool {
     let mut state = PER_FILE_ICONS.lock();
@@ -201,7 +293,7 @@ impl MediaKey {
     /// Key for the file at `path` (whose listing entry is `entry`).
     pub(crate) fn at(path: PathBuf, entry: &Entry, thumbnail_px: Option<u32>) -> Option<Self> {
         if entry.is_dir_like() {
-            return Self::folder_icon(path, entry, thumbnail_px);
+            return Self::folder_icon(path, entry);
         }
         // A design file's own thumbnail (#365), until it turns out to have none: then its type's
         // icon, below. Without thumbnails (Details) that icon at once.
@@ -214,6 +306,36 @@ impl MediaKey {
                 modified: entry.modified,
                 size: entry.size,
                 kind: MediaKind::Thumbnail,
+                px,
+            });
+        }
+        // A camera raw file's own preview (#333), until it turns out to carry none this can show:
+        // then its type's icon, below.
+        if let Some(px) = thumbnail_px
+            && can_raw_thumbnail(entry)
+            && !has_no_preview(&path, entry)
+        {
+            return Some(Self {
+                path,
+                modified: entry.modified,
+                size: entry.size,
+                kind: MediaKind::Thumbnail,
+                px,
+            });
+        }
+        // A type the theme has no icon for but Windows has a thumbnail provider for (a macro
+        // document, a Visio drawing, a font): the thumbnail Windows makes in the thumbnail host,
+        // until it turns out to have none for this file: then the type's icon, below.
+        if let Some(px) = thumbnail_px
+            && (can_handler_thumbnail(entry) || can_shell_archive_thumbnail(entry))
+            && !has_no_preview(&path, entry)
+            && has_thumbnail_handler(entry.extension())
+        {
+            return Some(Self {
+                path,
+                modified: entry.modified,
+                size: entry.size,
+                kind: MediaKind::Video,
                 px,
             });
         }
@@ -234,16 +356,26 @@ impl MediaKey {
         if let Some(key) = Self::type_icon(entry) {
             return Some(key);
         }
-        let (kind, px) = if wants_system_icon(entry) {
+        // An Internet shortcut may name an icon of its own (#1286): read from the file by the
+        // icon loader, which leaves the type's icon when it names none.
+        // An icon file shows the picture in it where thumbnails are (#1377), else its icon.
+        let icon_file_thumbnail = thumbnail_px.is_some() && entry.extension() == "ico";
+        let (kind, px) = if (wants_system_icon(entry) && !icon_file_thumbnail)
+            || wants_url_icon(entry)
+        {
             (MediaKind::SystemIcon, 0)
         } else if can_video_thumbnail(entry)
             || can_audio_thumbnail(entry)
             || maybe_transport_stream(entry)
             || can_office_thumbnail(entry)
+            || can_oversized_thumbnail(entry)
+            || can_shell_image_thumbnail(entry)
+            || ((can_thumbnail(entry) || can_pdf_thumbnail(entry)) && asks_windows(&path, entry))
         {
             // Made by Windows in the thumbnail host. A `.ts` file is a video only if its first
             // bytes say so, which the loader reads (D703): TypeScript keeps its icon. An Office
-            // document without a thumbnail from Windows keeps its icon too.
+            // document without a thumbnail from Windows keeps its icon too, and so does a HEIC
+            // picture when no provider for it is installed (#1392).
             (MediaKind::Video, thumbnail_px?)
         } else if can_pdf_thumbnail(entry) {
             (MediaKind::Pdf, thumbnail_px?)
@@ -262,21 +394,42 @@ impl MediaKey {
         })
     }
 
+    /// Key for an item whose file isn't read for a thumbnail ([`crate::explorer::Explorer`]'s
+    /// `media_ok` said no): on a phone the picture the phone has of a photo or video, with
+    /// `thumbnails`, until it turns out to have none; else the type's icon.
+    pub(crate) fn unread(dir: &Path, entry: &Entry, thumbnails: bool) -> Option<Self> {
+        if thumbnails
+            && can_device_thumbnail(entry)
+            && fylix_core::remote::RemoteUrl::from_path(dir).is_some_and(|url| url.scheme.is_mtp())
+        {
+            let path = dir.join(&*entry.name);
+            if !has_no_preview(&path, entry) {
+                return Some(Self {
+                    path,
+                    modified: entry.modified,
+                    size: entry.size,
+                    kind: MediaKind::Device,
+                    px: DEVICE_PX,
+                });
+            }
+        }
+        Self::type_icon(entry)
+    }
+
     /// Key for a folder's custom icon: only folders Windows would read a `desktop.ini` for (the
     /// read-only or system attribute, `localized::may_have_name`), so most folders ask nothing; a
     /// folder whose `desktop.ini` names no icon keeps the theme's. With thumbnails (the icons
-    /// view) it is asked at the thumbnail size, so it fills the tile as Explorer's extra large
-    /// icons do; otherwise at the list icon's size ([`Self::with_icon_px`]).
-    fn folder_icon(path: PathBuf, entry: &Entry, thumbnail_px: Option<u32>) -> Option<Self> {
-        (crate::localized::may_have_name(entry.attributes) && !entry.is_cloud_placeholder()).then(
-            || Self {
+    /// view) it is still asked at the icon's size ([`Self::with_icon_px`]), not the thumbnail's: it
+    /// is drawn in the same box as the plain folders beside it.
+    fn folder_icon(path: PathBuf, entry: &Entry) -> Option<Self> {
+        (crate::localized::may_have_name(entry.attributes) && !entry.is_cloud_placeholder())
+            .then_some(Self {
                 path,
                 modified: entry.modified,
                 size: 0,
                 kind: MediaKind::FolderIcon,
-                px: thumbnail_px.map_or(0, |px| px.min(FOLDER_ICON_MAX)),
-            },
-        )
+                px: 0,
+            })
     }
 
     /// Key for the custom icon of the folder at `path`, as a favorite shows it (`px`: the
@@ -309,7 +462,7 @@ impl MediaKey {
     /// A system icon key that wants its icon at `px` physical pixels (see [`icon_source_px`]), so
     /// it is drawn 1:1 instead of being shrunk by the GPU. Other kinds are returned as they are.
     pub(crate) fn with_icon_px(mut self, px: u32) -> Self {
-        // A folder icon asked at the thumbnail size keeps it.
+        // A favorite's folder icon already has its size.
         if self.kind == MediaKind::SystemIcon
             || (self.kind == MediaKind::FolderIcon && self.px == 0)
         {
@@ -335,6 +488,9 @@ impl MediaKey {
 
 enum MediaEvent {
     Loaded(MediaKey, Option<Thumbnail>),
+    /// A folder's `desktop.ini` says it is one of Windows' own folders (#915): it has no picture,
+    /// and the list draws Fylix's icon for that folder.
+    Known(MediaKey, KnownFolder),
     /// The thumbnail host couldn't be asked: nothing is kept, so the item is asked again the next
     /// time it's wanted (by then the host may start).
     Unavailable(MediaKey),
@@ -355,6 +511,7 @@ pub(crate) struct MediaStore {
     icons: Loader<MediaKey>,
     videos: Loader<MediaKey>,
     pdfs: Loader<MediaKey>,
+    devices: Loader<MediaKey>,
     /// Compressed thumbnails were decoded on the UI thread this frame (eviction is due after it).
     decoded_in_frame: bool,
     /// The loaders are told what is wanted at the end of the next frame even if it didn't change
@@ -362,18 +519,51 @@ pub(crate) struct MediaStore {
     resend: bool,
     local_disk: HashMap<PathBuf, bool>,
     local_pending: HashSet<PathBuf>,
+    /// Folders whose `desktop.ini` says they are one of Windows' own (#915), by path, as the
+    /// latest read of it found. Only folders Windows made hold such a file, six per profile, so
+    /// it stays small; it goes with the decoded images ([`Self::drop_decoded`]).
+    known: HashMap<PathBuf, KnownFolder>,
     tx: flume::Sender<MediaEvent>,
     _task: Task<()>,
     _window_closed: Subscription,
 }
 
-/// Drive root (`C:\`); `None` for UNC or relative paths (never thumbnailed).
-fn drive_root(path: &Path) -> Option<PathBuf> {
+/// Drive root (`C:\`, the letter in capitals, so `c:\` and `\\?\C:\` share one probe); `None` for
+/// UNC or relative paths (never thumbnailed unless they are a network location, [`is_unc`]).
+pub(crate) fn drive_root(path: &Path) -> Option<PathBuf> {
     match path.components().next()? {
-        Component::Prefix(p) if matches!(p.kind(), std::path::Prefix::Disk(_)) => Some(
-            PathBuf::from(format!("{}\\", p.as_os_str().to_string_lossy())),
-        ),
+        Component::Prefix(p) => match p.kind() {
+            std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) => Some(
+                PathBuf::from(format!("{}:\\", char::from(letter.to_ascii_uppercase()))),
+            ),
+            _ => None,
+        },
         _ => None,
+    }
+}
+
+/// Whether the disk of the volume at `root` seeks, for [`DiskTurns`]. Tests read side by side:
+/// their files are in memory.
+fn drive_seeks(root: &Path) -> bool {
+    !cfg!(test) && crate::platform::sys::drive_seeks(root)
+}
+
+/// `\\server\share` or `\\?\UNC\server\share`: always a network location, no probe needed.
+fn is_unc(path: &Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(p))
+            if matches!(p.kind(), std::path::Prefix::UNC(..) | std::path::Prefix::VerbatimUNC(..))
+    )
+}
+
+/// Whether `dir` is on a network location: a UNC path, or a drive letter the probe found not
+/// to be a local disk (a mapped network drive: `GetDriveTypeW` says remote). A drive not probed
+/// yet is not known to be one.
+fn is_network_location(dir: &Path, local_disk: &HashMap<PathBuf, bool>) -> bool {
+    match drive_root(dir) {
+        Some(root) => local_disk.get(&root) == Some(&false),
+        None => is_unc(dir),
     }
 }
 
@@ -393,38 +583,82 @@ pub(crate) fn icon_source_px(logical: f32, scale: f32) -> u32 {
     px.min(MAX_ICON_PX)
 }
 
-/// The custom icon of the folder `dir` at `px`, as its `desktop.ini` names it (#274); `None`
-/// when it names none, the folder isn't one Windows reads a `desktop.ini` for, or the icon is one
-/// Windows itself gave a folder of its own (Documents, Downloads...: those keep Fylix's icons).
-/// Reads the disk: background thread. Nothing is ever written.
-fn folder_icon(
+/// What a folder's `desktop.ini` makes its icon.
+enum FolderLook {
+    /// The icon it names (#274).
+    Icon(Thumbnail),
+    /// It is one of the folders Windows makes (Desktop, Downloads...), by the icon or name
+    /// Windows wrote for it: drawn with Fylix's own icon for that folder (#915).
+    Known(KnownFolder),
+}
+
+/// The look of the folder `dir`, its icon at `px`, as its `desktop.ini` says (#274, #915);
+/// `None` when it says nothing the list shows, the folder isn't one Windows reads a
+/// `desktop.ini` for, or it names an icon Windows gives a folder of its own that Fylix has no icon
+/// for (those keep the plain folder). Reads the disk: background thread. Nothing is ever written.
+fn folder_look(
     fs: &dyn fylix_core::Fs,
     shell: &dyn crate::shell::Shell,
     dir: &Path,
     px: u32,
-) -> Option<Thumbnail> {
+) -> Option<FolderLook> {
     if !fs
         .stat(dir)
         .is_ok_and(|e| crate::localized::may_have_name(e.attributes))
     {
         return None;
     }
-    let spec = crate::localized::read_icon(fs, dir)?;
+    let (spec, name) = crate::localized::read_look(fs, dir)?;
     let expand = |text: &str| shell.expand_env(text);
-    let file = crate::localized::icon_file(dir, &spec.file, expand);
     let windows = PathBuf::from(shell.expand_env("%SystemRoot%"));
+    let Some(spec) = spec else {
+        // No icon named: the name Windows gives one of its folders, if it is one.
+        return name
+            .and_then(|name| crate::localized::known_by_name(&name, expand, &windows))
+            .map(FolderLook::Known);
+    };
+    let file = crate::localized::icon_file(dir, &spec.file, expand);
     if crate::localized::is_windows_default(&file, spec.index, &windows) {
-        return None;
+        return crate::localized::known_by_icon(&file, spec.index).map(FolderLook::Known);
     }
-    shell.icon_resource(&file, spec.index, px).or_else(|| {
-        // Some tools write the file as `@name.ico`.
-        let bare = spec.file.strip_prefix('@')?;
-        shell.icon_resource(
-            &crate::localized::icon_file(dir, bare, expand),
-            spec.index,
-            px,
-        )
-    })
+    shell
+        .icon_resource(&file, spec.index, px)
+        .or_else(|| {
+            // Some tools write the file as `@name.ico`.
+            let bare = spec.file.strip_prefix('@')?;
+            shell.icon_resource(
+                &crate::localized::icon_file(dir, bare, expand),
+                spec.index,
+                px,
+            )
+        })
+        .map(FolderLook::Icon)
+}
+
+/// A `.url` file is a few lines; anything far larger isn't one.
+const MAX_URL_FILE: u64 = 64 * 1024;
+
+/// Whether `path` is an Internet shortcut (`.url`, any case).
+fn is_url_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("url"))
+}
+
+/// The icon the Internet shortcut at `path` names (`IconFile` and `IconIndex`, #1286), `px` wide:
+/// environment variables expanded, a relative file taken from the shortcut's folder, and read as
+/// data as a folder's custom icon is. `None` when it names none or the icon can't be read: the
+/// shortcut keeps its type's icon. Reads the disk: background thread.
+fn url_look(
+    fs: &dyn fylix_core::Fs,
+    shell: &dyn crate::shell::Shell,
+    path: &Path,
+    px: u32,
+) -> Option<Thumbnail> {
+    let bytes = fs.read(path, MAX_URL_FILE).ok()?;
+    let spec = fylix_core::url_shortcut::icon_of(&bytes, &|b| shell.decode_ansi(b))?;
+    let dir = path.parent()?;
+    let file = crate::localized::icon_file(dir, &spec.file, |text| shell.expand_env(text));
+    shell.icon_resource(&file, spec.index, px)
 }
 
 /// Side to ask Windows for a system icon of a key with `px` (0: the fixed size).
@@ -606,6 +840,11 @@ fn recolored(image: &RenderImage) -> Option<Arc<RenderImage>> {
 
 impl MediaStore {
     /// Get the global media cache, creating it on first use.
+    /// The global media cache if it was made already.
+    pub(crate) fn existing(cx: &App) -> Option<Entity<Self>> {
+        cx.try_global::<GlobalMedia>().map(|g| g.0.clone())
+    }
+
     pub(crate) fn global(services: &Services, cx: &mut App) -> Entity<Self> {
         if let Some(g) = cx.try_global::<GlobalMedia>() {
             return g.0.clone();
@@ -619,17 +858,21 @@ impl MediaStore {
     #[expect(clippy::too_many_lines, reason = "one short loader per kind of media")]
     fn new(services: Services, cx: &mut Context<Self>) -> Self {
         let (tx, rx) = flume::unbounded::<MediaEvent>();
+        let turns = Arc::new(DiskTurns::new(drive_seeks));
         let thumbs = {
             let fs = Arc::clone(&services.fs);
+            let turns = Arc::clone(&turns);
             let tx = tx.clone();
             Loader::new("thumbnail", 3, move |key: &MediaKey| {
                 #[cfg(test)]
                 THUMBNAIL_LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let design = key
+                let ext = key
                     .path
                     .extension()
                     .and_then(|ext| ext.to_str())
-                    .and_then(|ext| design_file(&ext.to_ascii_lowercase()));
+                    .map_or_else(String::new, str::to_ascii_lowercase);
+                let design = design_file(&ext);
+                let raw = fylix_core::raw::is_raw_extension(&ext);
                 let thumb = thumb_cache().load(&key.thumb_key(), || match design {
                     // Only the part that holds the picture is read, however big the file is.
                     Some(design) => fylix_core::thumbs::design_thumbnail(
@@ -638,12 +881,31 @@ impl MediaStore {
                         design,
                         key.px.max(1),
                     ),
-                    None => fs
-                        .read(&key.path, MAX_THUMBNAIL_SOURCE)
-                        .ok()
-                        .and_then(|bytes| decode_thumbnail(&bytes, key.px.max(1)).ok()),
+                    // A camera raw file: the preview it carries (#333), the same way.
+                    None if raw => {
+                        fylix_core::thumbs::raw_thumbnail(fs.as_ref(), &key.path, key.px.max(1))
+                    }
+                    // A picture: a big JPEG's EXIF preview when it is big enough, read alone;
+                    // otherwise the whole file. Reads of a spinning disk take turns.
+                    None => {
+                        let turn = turns.turn(&key.path);
+                        let thumb = picture_thumbnail(
+                            fs.as_ref(),
+                            &key.path,
+                            key.px.max(1),
+                            turn.as_deref(),
+                        )
+                        .ok()?
+                        .ok();
+                        if thumb.is_none() {
+                            // Too big to decode here (#824), or a kind of file the decoder doesn't
+                            // know (#751): asked of Windows from now on.
+                            remember(&mut ASK_WINDOWS.lock(), key);
+                        }
+                        thumb
+                    }
                 });
-                if design.is_some() && thumb.is_none() {
+                if (design.is_some() || raw) && thumb.is_none() {
                     remember_no_preview(key);
                 }
                 let _ = tx.send(MediaEvent::Loaded(key.clone(), thumb));
@@ -663,10 +925,23 @@ impl MediaStore {
                     } else {
                         key.px
                     };
-                    folder_icon(fs.as_ref(), shell.as_ref(), &key.path, px)
+                    match folder_look(fs.as_ref(), shell.as_ref(), &key.path, px) {
+                        Some(FolderLook::Known(kind)) => {
+                            let _ = tx.send(MediaEvent::Known(key.clone(), kind));
+                            return;
+                        }
+                        Some(FolderLook::Icon(icon)) => Some(icon),
+                        None => None,
+                    }
                 } else {
                     match key.type_icon_extension() {
                         Some(ext) => shell.type_icon(ext, key.px),
+                        None if is_url_path(&key.path) => url_look(
+                            fs.as_ref(),
+                            shell.as_ref(),
+                            &key.path,
+                            icon_request_px(key.px),
+                        ),
                         None => shell.file_icon(&key.path, icon_request_px(key.px)),
                     }
                 }
@@ -709,6 +984,9 @@ impl MediaStore {
                     }
                     if made.is_none() {
                         failed.lock().insert(thumb_key);
+                        // A type with a registered provider that made none for this file goes
+                        // back to its type icon.
+                        remember_no_preview(key);
                     }
                     made
                 };
@@ -736,6 +1014,30 @@ impl MediaStore {
                     let _ = tx.send(MediaEvent::Unavailable(key.clone()));
                     return;
                 }
+                if thumb.is_none() {
+                    // The renderer can't open it; a PDF program's thumbnail provider may (#751).
+                    remember(&mut ASK_WINDOWS.lock(), key);
+                }
+                let _ = tx.send(MediaEvent::Loaded(key.clone(), thumb));
+            })
+        };
+        let devices = {
+            let shell = Arc::clone(&services.shell);
+            let tx = tx.clone();
+            // One at a time, as a phone answers; what scrolled away is forgotten, so opening
+            // another folder waits for one picture at most.
+            Loader::new("device-thumbnail", 1, move |key: &MediaKey| {
+                let thumb = thumb_cache().load(&key.thumb_key(), || {
+                    let picture = shell
+                        .device_thumbnail(&key.path)
+                        .inspect_err(|e| log::info!("no picture from the device: {e}"))
+                        .ok()?;
+                    let thumb = picture.and_then(|bytes| decode_thumbnail(&bytes, key.px).ok());
+                    if thumb.is_none() {
+                        remember_no_preview(key);
+                    }
+                    thumb
+                });
                 let _ = tx.send(MediaEvent::Loaded(key.clone(), thumb));
             })
         };
@@ -765,10 +1067,12 @@ impl MediaStore {
             icons,
             videos,
             pdfs,
+            devices,
             decoded_in_frame: false,
             resend: false,
             local_disk: HashMap::new(),
             local_pending: HashSet::new(),
+            known: HashMap::new(),
             tx,
             _task: task,
             _window_closed: window_closed,
@@ -785,8 +1089,16 @@ impl MediaStore {
                     MediaKind::SystemIcon | MediaKind::FolderIcon => self.icons.acknowledge(&key),
                     MediaKind::Video => self.videos.acknowledge(&key),
                     MediaKind::Pdf => self.pdfs.acknowledge(&key),
+                    MediaKind::Device => self.devices.acknowledge(&key),
                 }
                 self.insert(key, thumb);
+                self.evict(cx);
+            }
+            MediaEvent::Known(key, kind) => {
+                self.icons.acknowledge(&key);
+                self.known.insert(key.path.clone(), kind);
+                // No picture: not asked again until evicted, like a folder with no custom icon.
+                self.insert(key, None);
                 self.evict(cx);
             }
             MediaEvent::Unavailable(key) => {
@@ -860,8 +1172,15 @@ impl MediaStore {
         for image in self.decoded.drain() {
             drop_image_later(image, cx);
         }
+        self.known.clear();
         self.pins.clear();
         self.decoded_in_frame = false;
+    }
+
+    /// How many items the views want at once (tests).
+    #[cfg(test)]
+    pub(crate) fn wanted_count(&self) -> usize {
+        self.pins.wanted().len()
     }
 
     /// Decoded bytes held (tests).
@@ -877,6 +1196,18 @@ impl MediaStore {
             store.update(cx, |store, cx| store.drop_decoded(cx));
         }
         thumb_cache().release_memory();
+    }
+
+    /// Which of Windows' own folders the folder at `path` is, as its `desktop.ini` says (#915),
+    /// once its custom icon was looked for ([`MediaKind::FolderIcon`]).
+    pub(crate) fn known_folder(&self, path: &Path) -> Option<KnownFolder> {
+        self.known.get(path).copied()
+    }
+
+    /// Whether any folder was found to be one of Windows' own by its `desktop.ini`: until then
+    /// rows don't look ([`Self::known_folder`]).
+    pub(crate) fn knows_folders(&self) -> bool {
+        !self.known.is_empty()
     }
 
     /// Loaded image (`None` if failed or not loaded yet).
@@ -909,6 +1240,37 @@ impl MediaStore {
         })
     }
 
+    /// Windows: drives came or went. What each drive letter seen so far is gets asked again,
+    /// since the letter may be another disk now: a USB disk plugged in where there was none, or
+    /// one still mounting when first asked, had no thumbnails until Fylix restarted (#1380). Each
+    /// keeps what it had until the answer comes, so nothing shown blinks.
+    #[cfg(windows)]
+    pub(crate) fn drives_changed(cx: &mut App) {
+        if let Some(store) = Self::existing(cx) {
+            store.update(cx, |store, _| store.recheck_drives());
+        }
+    }
+
+    #[cfg(windows)]
+    fn recheck_drives(&mut self) {
+        let roots: Vec<PathBuf> = (self.local_disk.keys())
+            .filter(|root| !self.local_pending.contains(*root))
+            .cloned()
+            .collect();
+        if roots.is_empty() {
+            return;
+        }
+        self.local_pending.extend(roots.iter().cloned());
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.tx.clone();
+        crate::platform::spawn_thread("local-disk", move || {
+            for root in roots {
+                let local = shell.is_local_disk(&root);
+                let _ = tx.send(MediaEvent::LocalDisk(root, local));
+            }
+        });
+    }
+
     /// Whether this folder can get thumbnails and system icons. The first time a drive is seen this
     /// returns false, and a redraw follows once the background check finishes (drives are never
     /// probed on the UI thread).
@@ -939,16 +1301,7 @@ impl MediaStore {
     /// thumbnails on network locations" on). Still-probing locations count as not remote (redraws
     /// when done).
     pub(crate) fn known_remote(&mut self, dir: &Path) -> bool {
-        match drive_root(dir) {
-            // Drive letter: probed and not local (mapped network drive)
-            Some(root) => self.local_disk.get(&root) == Some(&false),
-            // \\server\share is always remote
-            None => matches!(
-                dir.components().next(),
-                Some(Component::Prefix(p))
-                    if matches!(p.kind(), std::path::Prefix::UNC(..) | std::path::Prefix::VerbatimUNC(..))
-            ),
-        }
+        is_network_location(dir, &self.local_disk)
     }
 
     /// `view` (an explorer pane) starts drawing in `window`. What it asks for until the frame ends
@@ -1022,8 +1375,8 @@ impl MediaStore {
 
     fn apply_wanted(&mut self) {
         let keys = self.pins.wanted();
-        let (mut thumbs, mut icons, mut videos, mut pdfs) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut thumbs, mut icons, mut videos) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut pdfs, mut devices) = (Vec::new(), Vec::new());
         for key in &keys {
             if self.decoded.contains(key) {
                 continue;
@@ -1033,12 +1386,14 @@ impl MediaStore {
                 MediaKind::SystemIcon | MediaKind::FolderIcon => icons.push(key.clone()),
                 MediaKind::Video => videos.push(key.clone()),
                 MediaKind::Pdf => pdfs.push(key.clone()),
+                MediaKind::Device => devices.push(key.clone()),
             }
         }
         self.thumbs.set_wanted(thumbs);
         self.icons.set_wanted(icons);
         self.videos.set_wanted(videos);
         self.pdfs.set_wanted(pdfs);
+        self.devices.set_wanted(devices);
         // Wanted ones become the most recently used, the first (on screen) last: once no view
         // holds them, they are the last to go.
         for key in keys.iter().rev() {
@@ -1255,5 +1610,129 @@ mod icon_fit_tests {
             key(MediaKind::SystemIcon).with_icon_px(20),
             "each size is its own picture"
         );
+    }
+}
+
+#[cfg(test)]
+mod network_location_tests {
+    use super::{drive_root, is_network_location, is_unc};
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn every_spelling_of_a_drive_shares_one_root() {
+        let root = Some(PathBuf::from(r"Z:\"));
+        assert_eq!(drive_root(Path::new(r"Z:\photos\a.jpg")), root);
+        assert_eq!(drive_root(Path::new(r"z:\photos")), root);
+        assert_eq!(drive_root(Path::new(r"\\?\Z:\photos")), root);
+        assert_eq!(drive_root(Path::new(r"\\server\share\a.jpg")), None);
+        assert_eq!(drive_root(Path::new(r"\\?\UNC\server\share")), None);
+        assert_eq!(drive_root(Path::new(r"relative\a.jpg")), None);
+    }
+
+    #[test]
+    fn unc_paths_are_network_locations_in_both_spellings() {
+        assert!(is_unc(Path::new(r"\\server\share\a.jpg")));
+        assert!(is_unc(Path::new(r"\\192.168.2.4\photos")));
+        assert!(is_unc(Path::new(r"\\?\UNC\server\share\a.jpg")));
+        assert!(!is_unc(Path::new(r"Z:\a.jpg")));
+        assert!(!is_unc(Path::new(r"\\?\Z:\a.jpg")));
+        assert!(!is_unc(Path::new(r"relative\a.jpg")));
+    }
+
+    #[test]
+    fn a_mapped_drive_is_a_network_location_once_probed() {
+        let mut probed: HashMap<PathBuf, bool> = HashMap::new();
+        let mapped = Path::new(r"Z:\photos\a.jpg");
+        // Not probed yet: not known to be one (the probe's answer redraws the view).
+        assert!(!is_network_location(mapped, &probed));
+        probed.insert(PathBuf::from(r"Z:\"), false);
+        assert!(is_network_location(mapped, &probed));
+        assert!(is_network_location(Path::new(r"z:\other"), &probed));
+        assert!(is_network_location(Path::new(r"\\?\Z:\other"), &probed));
+        // A local disk is not, and a UNC path needs no probe.
+        probed.insert(PathBuf::from(r"C:\"), true);
+        assert!(!is_network_location(Path::new(r"C:\pics"), &probed));
+        assert!(is_network_location(
+            Path::new(r"\\nas\photos"),
+            &HashMap::new()
+        ));
+        assert!(is_network_location(
+            Path::new(r"\\?\UNC\nas\photos"),
+            &HashMap::new()
+        ));
+    }
+}
+
+#[cfg(test)]
+mod folder_icon_tests {
+    use super::{MediaKey, MediaKind};
+    use fylix_core::{Entry, EntryKind};
+    use std::path::PathBuf;
+
+    /// A folder's custom icon is asked at the icon size, never at the thumbnail size: in the icons
+    /// view it is drawn in the same box as the plain folders beside it.
+    #[test]
+    fn a_folder_icon_is_asked_at_the_icon_size() {
+        // Read-only: a folder Windows reads a desktop.ini for.
+        let entry = Entry::new("Covers", EntryKind::Dir, 0, None, 0x11);
+        let key = MediaKey::at(PathBuf::from(r"C:\a\Covers"), &entry, Some(384))
+            .expect("a folder with a desktop.ini asks for its icon");
+        assert_eq!(key.kind, MediaKind::FolderIcon);
+        assert_eq!(key.with_icon_px(128).px, 128);
+    }
+}
+
+/// Which loader a picture type goes to: Fylix's own decoders where it has them, Windows' thumbnail
+/// providers (in the thumbnail host) for what it can't decode (#1392, #1339).
+#[cfg(test)]
+mod shell_fallback_tests {
+    use super::{MediaKey, MediaKind};
+    use fylix_core::{Entry, EntryKind};
+    use std::path::Path;
+
+    const ONLINE_ONLY: u32 = 0x40_0000;
+
+    fn route(name: &str, size: u64, attributes: u32, thumbnails: bool) -> Option<MediaKind> {
+        let entry = Entry::new(name, EntryKind::File, size, None, attributes);
+        MediaKey::for_entry(Path::new(r"C:\pics"), &entry, thumbnails).map(|key| key.kind)
+    }
+
+    #[test]
+    fn pictures_fylix_cant_decode_ask_windows() {
+        for name in ["a.heic", "b.HEIF", "c.avif"] {
+            assert_eq!(route(name, 1000, 0, true), Some(MediaKind::Video), "{name}");
+            assert_eq!(route(name, 1000, 0, false), None, "{name}: no thumbnails");
+        }
+    }
+
+    #[test]
+    fn online_only_files_are_never_asked() {
+        for attributes in [ONLINE_ONLY, 0x1000] {
+            assert_eq!(route("a.heic", 1000, attributes, true), None);
+        }
+    }
+
+    #[test]
+    fn what_fylix_decodes_keeps_its_own_path() {
+        for name in ["a.png", "b.jpg", "c.webp"] {
+            assert_eq!(
+                route(name, 1000, 0, true),
+                Some(MediaKind::Thumbnail),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_icon_file_shows_its_picture_only_where_there_are_thumbnails() {
+        assert_eq!(route("a.ico", 1000, 0, true), Some(MediaKind::Thumbnail));
+        assert_eq!(route("a.ico", 1000, 0, false), Some(MediaKind::SystemIcon));
+    }
+
+    #[test]
+    fn an_archive_waits_for_a_registered_provider() {
+        // No lookup has answered yet in a test, so no provider is known.
+        assert_eq!(route("comic.zip", 1000, 0, true), None);
     }
 }

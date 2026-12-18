@@ -90,6 +90,9 @@ pub enum CloudSync {
     /// A plain file the sync client hasn't converted to a placeholder: not synced yet, or held
     /// back by an error (name not allowed, too large, ...).
     NotSynced,
+    /// A folder holding something online-only. Once opened it is a folder like any other by its
+    /// attributes, whatever is in it.
+    OnlineOnly,
 }
 
 /// Cloud state of one item, as shown after its name.
@@ -260,7 +263,22 @@ impl Entry {
         if self.is_hidden() && self.is_system() && !show_protected {
             return true;
         }
-        !show_hidden && (self.is_hidden() || (dot_hidden && self.name.starts_with('.')))
+        !show_hidden && self.counts_as_hidden(&self.name, dot_hidden)
+    }
+
+    /// Whether this entry, named `name`, is one "Show hidden items" is about.
+    fn counts_as_hidden(&self, name: &str, dot_hidden: bool) -> bool {
+        self.is_hidden() || (dot_hidden && name.starts_with('.'))
+    }
+
+    /// Whether this entry is shown only because hidden items are (see [`Self::concealed`]), so it
+    /// is drawn dimmed. Told by its own name: a nested tree row (see [`crate::tree`]) is named by
+    /// its path.
+    pub fn dimmed(&self) -> bool {
+        self.counts_as_hidden(
+            crate::tree::leaf(&self.name),
+            DOT_HIDDEN.load(Ordering::Relaxed),
+        )
     }
 
     /// Has the System attribute.
@@ -310,6 +328,7 @@ impl Entry {
         Some(match sync {
             Some(CloudSync::Syncing) => CloudStatus::Syncing,
             Some(CloudSync::NotSynced) => CloudStatus::NotSynced,
+            Some(CloudSync::OnlineOnly) => CloudStatus::OnlineOnly,
             None if self.is_cloud_pinned() => CloudStatus::Pinned,
             None => CloudStatus::Local,
         })
@@ -393,6 +412,22 @@ fn is_dir_link(_meta: &std::fs::Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With names starting with a dot hidden, such a name is dimmed like a hidden item when
+    /// hidden items are shown, also as a nested tree row named by its path.
+    #[test]
+    fn dot_names_are_dimmed_while_dot_names_hide() {
+        let sep = crate::tree::SEP;
+        let dot = Entry::new(".env", EntryKind::File, 1, None, 0);
+        let nested = Entry::new(format!("a{sep}.env"), EntryKind::File, 1, None, 0);
+        let plain = Entry::new("a.txt", EntryKind::File, 1, None, 0);
+        set_hidden_rules(false, false);
+        assert!(!dot.dimmed() && !nested.dimmed());
+        set_hidden_rules(true, false);
+        assert!(dot.dimmed() && nested.dimmed());
+        assert!(!plain.dimmed());
+        set_hidden_rules(false, false);
+    }
 
     #[test]
     fn extension_is_lowercase_and_skips_dotfiles() {

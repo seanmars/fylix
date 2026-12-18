@@ -29,6 +29,10 @@ impl PreviewPane {
     /// Quick Look: a large card over the dimmed window. Images and PDFs sit edge to edge on a
     /// stage; the title bar names the item and holds its actions; the bottom bar shows the keys
     /// and where the item is in the list. Arrow keys still move the cursor and the card follows.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the card's parts in the order they are drawn, with the status line read out"
+    )]
     pub(in crate::explorer) fn render_quick_look(
         &self,
         window: &Window,
@@ -67,10 +71,21 @@ impl PreviewPane {
         let size = look_card(viewport);
         // What the title bar says (type, size, pages...), read after the name.
         let meta = crate::a11y::active().then(|| self.look_meta(preview));
+        // Moved to another item with the arrows: a screen reader reads the card's new name, but
+        // not its description again, so the details are told as well, as when it opened (#795).
+        let moved = leaving.is_none() && {
+            let mut first = self.look_first.borrow_mut();
+            *first.get_or_insert_with(|| preview.path.clone()) != preview.path
+        };
+        let told = meta.clone().filter(|_| moved);
         let card = div()
             .id("quick-look")
-            .a11y_lazy(gpui::Role::Dialog, || preview.entry.name.to_string())
+            // An application, not a dialog or a document: NVDA stays in focus mode on it, so the
+            // arrows still reach the list (a document or dialog makes it switch to browse mode
+            // and eat them).
+            .a11y_lazy(gpui::Role::Application, || preview.entry.name.to_string())
             .when_some(meta, gpui::StatefulInteractiveElement::aria_description)
+            .a11y_announce(|| told)
             // The keys stay with the list (the arrows move its cursor and the card follows), but
             // a screen reader reads the card while it is open, and the item under the cursor
             // again once it closes (#795).
@@ -733,6 +748,14 @@ impl PreviewPane {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // The next item still loading, briefly: the picture before it stays (#1184), rather than
+        // an empty stage between the two. Past the grace the placeholder shows as before.
+        if let PreviewBody::Loading(since) = preview.body
+            && since.elapsed() < super::LOADING_GRACE
+            && let Some(leaving) = &self.previewer.leaving
+        {
+            return self.quick_look_body(leaving, window, cx);
+        }
         // A video Quick Look plays covers its poster frame once its first frame is in.
         if let Some(player) = self.video_player(preview, cx) {
             return player;
@@ -931,6 +954,7 @@ impl PreviewPane {
         };
         let stage = div()
             .id("ql-image")
+            .debug_selector(|| "ql-image".into())
             .relative()
             .size_full()
             .overflow_hidden()

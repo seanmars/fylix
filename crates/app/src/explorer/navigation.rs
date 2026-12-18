@@ -211,6 +211,7 @@ impl Explorer {
                 sort: self.list_sort(),
                 show_hidden: self.display.show_hidden,
                 watch: true,
+                follow_shortcut: !self.shortcut_targets.iter().any(|t| same_folder(t, &path)),
             },
         );
         self.retry_token += 1;
@@ -377,7 +378,11 @@ impl Explorer {
                     let up = probe
                         .unc(&target)
                         .and_then(|unc| fylix_core::net::server_of(&unc))
-                        .is_some_and(|server| probe.reach(&server) == fylix_core::net::Reach::Up);
+                        .is_some_and(|server| {
+                            // A server the probe misjudged (#1161) is tried again as it is.
+                            !fylix_core::net::probe_trusted(&server)
+                                || probe.reach(&server) == fylix_core::net::Reach::Up
+                        });
                     let _ = tx.send(up);
                 });
                 if rx.recv_async().await.unwrap_or(false) {
@@ -470,15 +475,16 @@ impl Explorer {
         }
     }
 
-    /// The folder `from` was renamed to `to` (here, or in another program): a pane showing it, or
-    /// something under it, follows to the new path, and so do its Back and Forward entries.
+    /// Folders were renamed (here, or in another program): a pane showing one, or something under
+    /// it, follows to the new path, and so do its Back and Forward entries.
     /// A folder that was deleted sends no such notice and keeps today's error page.
-    pub(crate) fn follow_rename(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        self.history.rebase(|folder| rebased_path(folder, from, to));
-        let Some(new) = self
-            .display_path()
-            .and_then(|shown| rebased_path(shown, from, to))
-        else {
+    pub(crate) fn follow_renames(
+        &mut self,
+        renames: &crate::workspace::Renames,
+        cx: &mut Context<Self>,
+    ) {
+        self.history.rebase(|folder| renames.rebased(folder));
+        let Some(new) = self.display_path().and_then(|shown| renames.rebased(shown)) else {
             return;
         };
         // A listing under way goes on to the new path as it was asked for; a folder shown (or
@@ -496,6 +502,19 @@ impl Explorer {
 
     /// The drive this pane was on is gone: opens `home` with nothing of the old folder left, no
     /// way back to it in the history.
+    /// An operation took `gone` away (deleted, or moved elsewhere): if this pane shows one of them
+    /// or a folder inside one, it lists its folder again, which finds it gone and goes up to the
+    /// nearest folder still there (`Self::ask_if_gone`). Its own watcher can't say: on Windows it
+    /// stops with an error when the folder it watches is deleted.
+    pub(crate) fn relist_if_gone(&mut self, gone: &[PathBuf], cx: &mut Context<Self>) {
+        let inside = self
+            .current_path()
+            .is_some_and(|here| gone.iter().any(|g| fylix_core::path::is_within(here, g)));
+        if inside && self.pending.is_none() {
+            self.reload(cx);
+        }
+    }
+
     pub(crate) fn leave_removed_drive(&mut self, home: PathBuf, cx: &mut Context<Self>) {
         self.navigate_unlocked(home, NavKind::New, cx);
         if let Some(pending) = self.pending.as_mut() {
@@ -789,24 +808,6 @@ impl Explorer {
         let show = !self.display.show_hidden;
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.show_hidden = show, cx));
     }
-}
-
-/// `path` after the folder `from` became `to`: `Some` when `path` is `from` or under it. Local
-/// paths only (a server's folders are renamed through the server).
-pub(crate) fn rebased_path(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
-    if fylix_core::remote::is_remote(path) || fylix_core::remote::is_remote(from) {
-        return None;
-    }
-    let ancestor = path.ancestors().find(|a| same_folder(a, from))?;
-    let rest: PathBuf = path
-        .components()
-        .skip(ancestor.components().count())
-        .collect();
-    Some(if rest.as_os_str().is_empty() {
-        to.to_path_buf()
-    } else {
-        to.join(rest)
-    })
 }
 
 /// Tab title for a path: its last component, the share name of a UNC root

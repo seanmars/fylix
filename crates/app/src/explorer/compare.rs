@@ -121,8 +121,8 @@ impl Explorer {
             .flex_none()
             .items_center()
             .gap(theme::s_4())
-            // A pinned tab keeps both folders: synchronized browsing can't move them.
-            .when(!self.locked, |d| {
+            // A pinned tab keeps its folder: synchronized browsing can't move it.
+            .when(self.pane.syncable, |d| {
                 d.child(toggle(
                     "toggle-sync",
                     Icon::Link,

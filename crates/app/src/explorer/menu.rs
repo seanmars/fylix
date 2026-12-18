@@ -210,6 +210,11 @@ pub(crate) enum MenuCommand {
     ChooseApp,
     /// Shortcut: go to its target and select it.
     OpenFileLocation,
+    /// Search result: go to the folder it is in and select it (#487, #695).
+    OpenHitLocation,
+    /// Search results: open the folder of each selected hit in a tab of its own, with the hits
+    /// selected there.
+    OpenHitLocationInNewTab,
     /// Symlink or junction: go to the folder its target is in and select the target.
     GoToLinkTarget,
     /// Column header menu: show or hide a Details column.
@@ -260,7 +265,7 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
     use MenuCommand as C;
     Some(match command {
         C::Open => Icon::Open,
-        C::OpenInNewTab => Icon::TabOpen,
+        C::OpenInNewTab | C::OpenHitLocationInNewTab => Icon::TabOpen,
         C::OpenInNewWindow | C::DropShortcut => Icon::External,
         C::Cut | C::DropMove | C::MoveToPeer => Icon::Cut,
         C::Copy | C::CopyAddress | C::DropCopy | C::CopyToPeer => Icon::Copy,
@@ -287,7 +292,7 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::ImportSettings => Icon::Settings,
         C::SetBackground => Icon::Image,
         C::KeepOnDevice => Icon::Drive,
-        C::OpenFileLocation | C::GoToLinkTarget => Icon::Folder,
+        C::OpenFileLocation | C::OpenHitLocation | C::GoToLinkTarget => Icon::Folder,
         C::ToggleSearchNetwork | C::SearchInFolder => Icon::Search,
         C::FreeUpSpace => Icon::Cloud,
         C::AddToShelf => Icon::Shelf,
@@ -746,6 +751,9 @@ pub(crate) struct Menus {
     /// The menu for a right press on an item, made on the press so the Windows menu is read
     /// while the button is still down; shown on release (#278).
     pub(crate) early: Option<EarlyMenu>,
+    /// While the menu of a place is being made for the sidebar or Home ("More options" there): the
+    /// place, as the menu's target in place of the selection. Set and cleared within one call.
+    pub(crate) place_menu: Option<Vec<(PathBuf, bool)>>,
     /// A dismissed context menu fading out (drawn inert, see `motion::Leaving`).
     pub(crate) closing: Option<crate::motion::Leaving<ContextMenu>>,
 }
@@ -963,6 +971,20 @@ impl ContextMenu {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Test helper: the command of the row labelled `label` under "Show more options".
+    #[cfg(test)]
+    pub(crate) fn more_options_command(&self, label: &str) -> Option<MenuCommand> {
+        let MenuEntry::Submenu { children, .. } =
+            self.shell_slot.and_then(|ix| self.entries.get(ix))?
+        else {
+            return None;
+        };
+        children.iter().find_map(|e| match e {
+            MenuEntry::Item(i) if &*i.label == label => Some(i.command),
+            _ => None,
+        })
     }
 
     /// Test helper: the items of Windows submenu `label` under "Show more options", and whether

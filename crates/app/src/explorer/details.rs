@@ -114,6 +114,18 @@ impl Render for HeaderGhost {
 }
 
 impl Explorer {
+    /// The columns after Name the list shows, left to right: the folder's in Details, those of
+    /// the search results, none in the views that show names alone.
+    pub(super) fn shown_columns(&self) -> Vec<Col> {
+        if self.search.mode {
+            vec![Col::Location, Col::Modified, Col::Size]
+        } else if self.view_mode == ViewMode::Details {
+            self.detail_columns().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// The Details columns after Name that are switched on, left to right. A split pane is half
     /// as wide: Type gives way there only when the columns don't leave Name its minimum, so a
     /// wide screen's panes show it as the setting says and a narrow one's don't (the other
@@ -325,7 +337,7 @@ impl Explorer {
                 .flex()
                 .items_center()
                 .gap(layout::col_gap())
-                .when(self.display.show_checkboxes && !self.search.mode, |d| {
+                .when(self.display.show_checkboxes, |d| {
                     d.child(self.header_checkbox(cx))
                 })
                 .child(div().w(self.name_lead_width()).flex_none())
@@ -382,7 +394,8 @@ impl Explorer {
     }
 
     fn header_cell(&self, col: Col, cx: &mut Context<Self>) -> AnyElement {
-        let sort_column = col.sort_column();
+        // Not a column to sort by where the folder can't be (a server has no created time).
+        let sort_column = col.sort_column().filter(|c| self.sort_offered(*c));
         let key = sort_column.and_then(|c| self.sort.key_of(c));
         let primary = key.is_some_and(|(ix, _)| ix == 0);
         let several = self.sort.key_count() > 1;
@@ -538,7 +551,7 @@ impl Explorer {
     /// chevron at `depth`, and the icon, each with its gap.
     pub(super) fn name_lead(&self, depth: Option<u16>) -> Pixels {
         let mut w = theme::icon() + layout::col_gap();
-        if self.display.show_checkboxes && !self.search.mode {
+        if self.display.show_checkboxes {
             w += theme::icon() + layout::col_gap();
         }
         if let Some(depth) = depth {
@@ -575,47 +588,58 @@ impl Explorer {
             let Some(entry) = view.get(ix) else {
                 break;
             };
-            widths.push(match col {
-                Col::Name => {
-                    let depth = tree.then(|| self.tree_row(ix).depth);
-                    let name = self.shown_name_of(entry);
-                    // Room for a compare badge ("Only here", "Newer"…) after the name.
-                    let badge = self
-                        .compare_mark(&entry.name)
-                        .map_or(px(0.), |_| theme::s_12() + crate::theme::scaled_px(64.));
-                    self.name_lead(depth) + text_w(&name, theme::fs_list()) + badge
-                }
-                Col::Modified | Col::Created => {
-                    let time = if col == Col::Modified {
-                        entry.modified
-                    } else {
-                        entry.created
-                    };
-                    text_w(
-                        &self.date_text(time, crate::prefs::full_dates()),
-                        theme::fs_list_detail(),
-                    )
-                }
-                Col::Size => {
-                    let text =
-                        super::view::cells::size_text(entry, self.folder_size(&entry.name)).0;
-                    text_w(&text, theme::fs_list())
-                }
-                Col::Type => text_w(
-                    &fylix_core::format::type_label(entry),
-                    theme::fs_list_detail(),
-                ),
-                Col::Extension => text_w(&shown_extension(entry), theme::fs_list_detail()),
-                Col::Attributes => text_w(entry.attribute_letters(), theme::fs_list_detail()),
-                Col::LinkTarget => match self.details.link_targets.targets.get(&entry.name) {
-                    Some(LinkState::Known(target)) => text_w(target, theme::fs_list_detail()),
-                    _ => px(0.),
-                },
-                // Only search results have it.
-                Col::Location => px(0.),
+            widths.push(if col == Col::Name {
+                let depth = tree.then(|| self.tree_row(ix).depth);
+                // Room for a compare badge ("Only here", "Newer"…) after the name.
+                let badge = self
+                    .compare_mark(&entry.name)
+                    .map_or(px(0.), |_| theme::s_12() + crate::theme::scaled_px(64.));
+                self.name_lead(depth) + self.cell_text_width(col, entry, text_w) + badge
+            } else {
+                self.cell_text_width(col, entry, text_w)
             });
         }
         Some(widths)
+    }
+
+    /// Width of the text `entry`'s Details cell in `col` shows, measured with `text_w` in the
+    /// cell's font size (the Name column's text alone, without what comes before it).
+    pub(super) fn cell_text_width(
+        &self,
+        col: Col,
+        entry: &Entry,
+        text_w: &dyn Fn(&str, Pixels) -> Pixels,
+    ) -> Pixels {
+        match col {
+            Col::Name => text_w(&self.shown_name_of(entry), theme::fs_list()),
+            Col::Modified | Col::Created => {
+                let time = if col == Col::Modified {
+                    entry.modified
+                } else {
+                    entry.created
+                };
+                text_w(
+                    &self.date_text(time, crate::prefs::full_dates()),
+                    theme::fs_list_detail(),
+                )
+            }
+            Col::Size => {
+                let text = super::view::cells::size_text(entry, self.folder_size(&entry.name)).0;
+                text_w(&text, theme::fs_list())
+            }
+            Col::Type => text_w(
+                &fylix_core::format::type_label(entry),
+                theme::fs_list_detail(),
+            ),
+            Col::Extension => text_w(&shown_extension(entry), theme::fs_list_detail()),
+            Col::Attributes => text_w(entry.attribute_letters(), theme::fs_list_detail()),
+            Col::LinkTarget => match self.details.link_targets.targets.get(&entry.name) {
+                Some(LinkState::Known(target)) => text_w(target, theme::fs_list_detail()),
+                _ => px(0.),
+            },
+            // Only search results have it.
+            Col::Location => px(0.),
+        }
     }
 
     /// Widths of `col`'s cells in the search results on screen, measured with `text_w`.
@@ -638,7 +662,7 @@ impl Explorer {
             };
             let entry = &hit.entry;
             widths.push(match col {
-                Col::Name => self.name_lead(None) + text_w(&entry.name, theme::fs_list()),
+                Col::Name => self.name_lead(None) + self.cell_text_width(col, entry, text_w),
                 Col::Modified => text_w(
                     &self.date_text(entry.modified, true),
                     theme::fs_list_detail(),
@@ -647,8 +671,8 @@ impl Explorer {
                     &super::view::cells::hit_location(base.as_deref(), hit),
                     theme::fs_list_detail(),
                 ),
-                Col::Size if !entry.is_dir_like() => text_w(
-                    &fylix_core::format::format_size(entry.size),
+                Col::Size => text_w(
+                    &super::view::cells::size_text(entry, self.hit_size(hit)).0,
                     theme::fs_list(),
                 ),
                 _ => px(0.),
@@ -660,7 +684,7 @@ impl Explorer {
     /// Indexes of the list rows (group headers included) that are on screen in the list
     /// scrolled by `handle`.
     fn rows_on_screen(&self, handle: &gpui::UniformListScrollHandle) -> std::ops::Range<usize> {
-        let row = self.row_height();
+        let row = self.laid_out_row_height();
         let top = -handle.0.borrow().base_handle.offset().y;
         let height = self.list_bounds.get().size.height;
         // Row counts on screen, never negative.
@@ -785,17 +809,10 @@ impl Explorer {
     }
 
     /// The Link target column's text for `entry`, which a screen reader reads with its row as it
-    /// reads the other columns: the target once read, while the column is shown.
+    /// reads the other columns: the target once read.
     pub(super) fn link_target_text(&self, entry: &Entry) -> Option<SharedString> {
-        if !Col::LinkTarget.shown()
-            || self.view_mode != ViewMode::Details
-            || self.search.mode
-            || !entry.is_link()
-        {
-            return None;
-        }
         match self.details.link_targets.targets.get(&entry.name) {
-            Some(LinkState::Known(target)) => Some(target.clone()),
+            Some(LinkState::Known(target)) if entry.is_link() => Some(target.clone()),
             _ => None,
         }
     }
@@ -930,7 +947,7 @@ pub(super) fn text_width(
 
 /// The extension as written in the name, with its dot (".JPG"); empty for folders and names
 /// without one.
-fn shown_extension(entry: &Entry) -> SharedString {
+pub(super) fn shown_extension(entry: &Entry) -> SharedString {
     if entry.extension().is_empty() {
         return SharedString::default();
     }

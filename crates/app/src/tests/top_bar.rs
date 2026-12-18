@@ -21,6 +21,21 @@ fn settle(cx: &mut VisualTestContext) {
     }
 }
 
+/// The title row has Windows' shield only while Fylix runs as administrator on its own (#955).
+#[gpui::test]
+fn the_title_row_marks_an_administrators_arke(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    settle(cx);
+    assert!(cx.debug_bounds("admin-mark").is_none());
+    cx.update(|_, cx| cx.set_global(crate::explorer::AdminAlone));
+    settle(cx);
+    let mark = cx.debug_bounds("admin-mark").expect("the shield");
+    let row = cx.debug_bounds("title-row").expect("the title row");
+    assert!(mark.left() > row.center().x && mark.right() <= row.right());
+}
+
 /// Whether a screen reader reads the pane row's button `id` as focused: the one the keyboard is
 /// on. The two "⋯" buttons have one name, so the element tells them apart.
 fn keyboard_on(cx: &mut VisualTestContext, id: &str) -> bool {
@@ -1085,6 +1100,55 @@ fn the_drive_stays_whole_while_the_path_folds(cx: &mut TestAppContext) {
     assert!(folded, "the path folded on the way");
 }
 
+/// A folder right under a drive keeps its name in a split pane with the tabs in the title bar,
+/// where the path bar is at its narrowest: "C: › …" said nothing (D#620). The blank end for
+/// clicking gives way first, whatever the width.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
+fn a_folder_under_the_drive_keeps_its_name(cx: &mut TestAppContext) {
+    let (ws, left, cx) = open_deep(cx, 2400.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Horizontal,
+                cx,
+            );
+        });
+    });
+    // C: › other
+    split(&ws, &left, cx);
+    settle(cx);
+    let whole = bounds(cx, "crumb-1").size.width;
+    let mut narrowest = px(f32::MAX);
+    for width in (700..=2400_u16).rev().step_by(20) {
+        cx.simulate_resize(size(px(f32::from(width)), px(650.)));
+        settle(cx);
+        let bar = bounds(cx, "path-bar");
+        // Not even the name alone fits from there on.
+        if bar.size.width < px(80.) {
+            break;
+        }
+        let name = bounds(cx, "crumb-1");
+        // Alone in the bar it has no › before it.
+        let alone = cx.debug_bounds("crumb-0").is_none() && cx.debug_bounds("crumb-more").is_none();
+        let needs = if alone { whole - theme::s_20() } else { whole };
+        assert!(
+            near(name.size.width, needs, 0.5),
+            "{width} px: the name is {name:?} of {needs:?}, in {bar:?}"
+        );
+        assert!(
+            name.right() <= bar.right(),
+            "{width} px: {name:?} in {bar:?}"
+        );
+        assert!(
+            bounds(cx, "path-blank").size.width >= px(8.),
+            "{width} px: somewhere to click stays"
+        );
+        narrowest = narrowest.min(bar.size.width);
+    }
+    assert!(narrowest < px(215.), "as narrow as reported: {narrowest:?}");
+}
+
 /// Resizes the window and draws the way the platform does: a frame at the new size, then one
 /// for each next-frame request, and no other. [`settle`] refreshes on its own, which hid a row
 /// that asked for its second frame while drawing, where the request is dropped (#528).
@@ -1463,6 +1527,31 @@ fn dragging_in_the_search_box_while_typing_selects_text(cx: &mut TestAppContext)
     assert_eq!(cx.window_moves(), 0);
     assert!(searching(cx, &view));
     assert!(!input.read_with(cx, |i, _| i.selection().is_empty()));
+}
+
+/// Settings' search box moves the window when dragged too; once it is being typed in, a drag
+/// there doesn't.
+#[gpui::test]
+fn dragging_settings_search_box_moves_the_window(cx: &mut TestAppContext) {
+    let (_ws, _view, cx) = open_deep(cx, 1600.);
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    settle(cx);
+    cx.set_drag_threshold(size(px(4.), px(4.)));
+    let drag = |cx: &mut VisualTestContext, by: f32| {
+        let at = bounds(cx, "settings-search").center();
+        let to = at + point(px(by), px(0.));
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        settle(cx);
+    };
+    drag(cx, 20.);
+    assert_eq!(cx.window_moves(), 1);
+    drag(cx, 3.);
+    cx.simulate_input("theme");
+    settle(cx);
+    drag(cx, -20.);
+    assert_eq!(cx.window_moves(), 1, "typing, a drag selects text");
 }
 
 /// #806: a split tab whose active side is in the column view previews in that side's own last

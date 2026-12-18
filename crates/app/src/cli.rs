@@ -41,6 +41,32 @@ pub(crate) struct Args {
     /// Started by COM for the folder verbs (`-Embedding`, `platform/windows/folder_com.rs`): like
     /// `--background`, and when another Fylix is resident, pass the calls on to it
     pub(crate) embedding: bool,
+    /// Started by the installer (`--from-setup`, or an update's `--after-update 0`): starts again
+    /// through the desktop shell (#414)
+    pub(crate) from_setup: bool,
+}
+
+/// `fylix --version`: prints the version (and commit) and exits, starting nothing else. What the
+/// installer runs to see that the new program starts (`installer/fylix.iss`, `PutNewIn`).
+pub(crate) const VERSION_ARG: &str = "--version";
+
+/// What [`VERSION_ARG`] does: `fylix 0.5.1 (1a2b3c4d)`.
+pub(crate) fn print_version() -> std::process::ExitCode {
+    // A GUI program has no console of its own: write to the one it was started from.
+    crate::bench_index::console::attach();
+    crate::bench_index::console::stdout(&version_line(
+        crate::build_info::VERSION,
+        crate::build_info::COMMIT,
+    ));
+    std::process::ExitCode::SUCCESS
+}
+
+fn version_line(version: &str, commit: &str) -> String {
+    if commit.is_empty() {
+        format!("fylix {version}\n")
+    } else {
+        format!("fylix {version} ({commit})\n")
+    }
 }
 
 pub(crate) fn parse_args() -> Args {
@@ -72,6 +98,7 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
         new_window: false,
         search: None,
         embedding: false,
+        from_setup: false,
     };
     while let Some(arg) = it.next() {
         match arg.to_str() {
@@ -105,10 +132,13 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
             // Started again without RedirectionGuard (`platform/src/windows/redirection_guard.rs`):
             // nothing to do.
             Some(platform::sys::RELAUNCHED_ARG) => {}
+            Some(platform::sys::FROM_SETUP_ARG) => args.from_setup = true,
             // Just updated: the old process's pid follows (already waited for at the start of
-            // app_main).
+            // app_main); 0 from the installer, which started this copy.
             Some(update::AFTER_UPDATE_ARG) => {
-                let _ = it.next();
+                if it.next().is_some_and(|pid| pid == "0") {
+                    args.from_setup = true;
+                }
                 update::mark_just_updated();
             }
             Some(flag) if platform::takeover::is_server_start_arg(flag) => args.embedding = true,
@@ -127,13 +157,14 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
 
 /// A folder argument as the shell passes it. The registered command is `"fylix.exe" "%1"`, and for a
 /// drive root `%1` ends in a backslash (`"C:\"`), which the command line rules read as an escaped
-/// quote: the argument arrives as `C:"`. The quote is the leftover of that, so it goes and the
-/// backslash comes back.
+/// quote: the argument arrives as `C:"`, with whatever came after it on the line (PowerShell's
+/// `Start-Process` leaves a space there). No path has a quote in it, so it goes with the rest, and
+/// the backslash comes back.
 #[cfg(windows)]
 fn path_arg(arg: &std::ffi::OsStr) -> PathBuf {
     let mut units: Vec<u16> = platform::sys::os_str_to_wide(arg);
-    if units.last() == Some(&u16::from(b'"')) {
-        units.pop();
+    if let Some(quote) = units.iter().position(|&u| u == u16::from(b'"')) {
+        units.truncate(quote);
         if units.last() != Some(&u16::from(b'\\')) {
             units.push(u16::from(b'\\'));
         }
@@ -203,6 +234,8 @@ mod arg_tests {
     fn the_shells_drive_root_argument_gets_its_backslash_back() {
         // `"fylix.exe" "C:\"` arrives as `C:"`.
         assert_eq!(parse(&["C:\""]).path, Some(PathBuf::from(r"C:\")));
+        // From PowerShell's `Start-Process`, which ends the line with a space.
+        assert_eq!(parse(&["C:\" "]).path, Some(PathBuf::from(r"C:\")));
         assert_eq!(
             parse(&[r#"D:\my docs""#]).path,
             Some(PathBuf::from(r"D:\my docs\"))
@@ -214,6 +247,15 @@ mod arg_tests {
         assert_eq!(parse(&[r"C:\"]).path, Some(PathBuf::from(r"C:\")));
     }
 
+    #[test]
+    fn the_version_line_names_the_commit_when_known() {
+        assert_eq!(
+            version_line("0.5.1", "1a2b3c4d"),
+            "fylix 0.5.1 (1a2b3c4d)\n"
+        );
+        assert_eq!(version_line("0.6.0-rc.1", ""), "fylix 0.6.0-rc.1\n");
+    }
+
     /// The copy started again without RedirectionGuard reads its arguments like the first one.
     #[test]
     fn the_relaunch_marker_is_not_a_path() {
@@ -223,6 +265,24 @@ mod arg_tests {
         let args = parse(&[RELAUNCHED_ARG, r"D:\work", "--new-window"]);
         assert_eq!(args.path, Some(PathBuf::from(r"D:\work")));
         assert!(args.new_window);
+    }
+
+    /// #414: an Fylix the installer started knows it, from `--from-setup` or an update's pid 0; one
+    /// the old Fylix started after updating itself (its pid) doesn't.
+    #[test]
+    fn a_start_by_the_installer_is_told() {
+        use crate::platform::sys::FROM_SETUP_ARG;
+        for setup in [
+            &[FROM_SETUP_ARG][..],
+            &["--after-update", "0"],
+            &[FROM_SETUP_ARG, "--background"],
+        ] {
+            let args = parse(setup);
+            assert!(args.from_setup && args.path.is_none(), "{setup:?}");
+        }
+        assert!(!parse(&["--after-update", "4242"]).from_setup);
+        assert!(!parse(&["--background"]).from_setup);
+        assert!(!parse(&[]).from_setup);
     }
 
     #[test]

@@ -441,6 +441,57 @@ fn a_long_name_stays_on_its_tile(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "favorite-row-1"), "not a row");
 }
 
+/// #1045: F2 right after clicking a favorite renames the favorite, as File Explorer renames the
+/// navigation pane's item just clicked; with a file selected in the list, F2 renames the file.
+#[gpui::test]
+fn f2_after_clicking_a_favorite_renames_it(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| st.favorites = Some(vec![p("a"), p("b")]));
+    refresh(cx);
+    let tile = cx.debug_bounds("tile-slot-0").expect("the tile");
+    cx.simulate_click(tile.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    // F2 renames the favorite of the folder shown: the click has to have been followed by the
+    // folder's load, until then the one shown is still the old one.
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    let folder = p("a").to_string_lossy().into_owned();
+    wait_until(cx, &view, "the favorite's folder", loaded(&folder));
+    refresh(cx);
+    cx.simulate_keystrokes("f2");
+    cx.run_until_parked();
+    assert!(
+        ws.update(cx, |ws, cx| ws
+            .sidebar()
+            .read(cx)
+            .favorite_rename_box(&p("a")))
+            .is_some(),
+        "the favorite's name is edited"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // An item selected in the list: F2 renames it, not the favorite.
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\w"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "the folder", loaded(r"C:\w"));
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("f2");
+    cx.run_until_parked();
+    assert!(
+        view.update(cx, |v, _| v.renaming.is_some()),
+        "the file is renamed"
+    );
+    assert!(
+        ws.update(cx, |ws, cx| ws
+            .sidebar()
+            .read(cx)
+            .favorite_rename_box(&p("a")))
+            .is_none()
+    );
+}
+
 /// #259: "Rename" in a favorite's menu gives it a name of its own on its tile or row; the folder
 /// keeps its name everywhere else, an empty name brings the folder's back, and removing the
 /// favorite forgets it.
@@ -510,6 +561,29 @@ fn a_favorite_is_renamed_where_it_shows(cx: &mut TestAppContext) {
     // Taken off the favorites, it forgets its name.
     change(cx, |st| st.unpin(&p("c"), &[]));
     assert!(current(cx).favorite_names.is_empty());
+}
+
+/// #1045: a press in the sidebar's empty space, which takes no keyboard, ends a rename and keeps
+/// what was typed; and the tile's icon doesn't move for the box.
+#[gpui::test]
+fn a_press_in_the_sidebars_empty_space_keeps_the_new_name(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| st.favorites = Some(vec![p("a")]));
+    refresh(cx);
+    let before = bounds(cx, "tile-slot-0");
+    rename_from_menu(cx, "tile-slot-0");
+    assert_eq!(bounds(cx, "tile-slot-0"), before);
+    let input = ws
+        .update(cx, |ws, cx| {
+            ws.sidebar().read(cx).favorite_rename_box(&p("a"))
+        })
+        .expect("the box is open");
+    input.update(cx, |input, cx| input.set_text("Alpha", cx));
+    let empty = gpui::point(before.center().x, gpui::px(700.));
+    cx.simulate_click(empty, gpui::Modifiers::none());
+    cx.run_until_parked();
+    refresh(cx);
+    assert!(drawn(cx, "tile Alpha") && !drawn(cx, "place-rename-box"));
 }
 
 /// Escape leaves a favorite's name as it was.
@@ -1110,13 +1184,15 @@ fn drawn_rows(keys: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// The folder actions after the favorites' rows, the same for every folder on this PC.
-const FOLDER_TAIL: [&str; 5] = [
+/// The folder actions after the favorites' rows, the same for every folder on this PC; the last
+/// is the file list's menu with Windows' items, which a favorite has as a drive does.
+const FOLDER_TAIL: [&str; 6] = [
     "-",
     "menu.open_terminal",
     "menu.open_in_explorer",
     "menu.copy_path",
     "menu.properties",
+    "menu.more_options",
 ];
 
 /// A favorite has the same menu wherever it is, in the same order: a tile and a list row differ
@@ -1519,6 +1595,52 @@ fn favorite_icons_are_asked_for_at_the_window_scale_on_a_page(cx: &mut TestAppCo
         cx.run_until_parked();
         assert_eq!(asked(cx), wanted, "on the page of {selector}");
     }
+}
+
+/// #1400: the collapsed sidebar draws a pinned Downloads, Documents, Pictures, Music or Videos
+/// with the icon the list gives it, not a plain folder; any other pinned folder keeps the folder.
+#[gpui::test]
+fn the_collapsed_sidebar_keeps_the_icons_of_pinned_known_folders(cx: &mut TestAppContext) {
+    let known = [
+        ("Downloads", KnownFolder::Downloads, "KfDownload"),
+        ("Documents", KnownFolder::Documents, "KfDocuments"),
+        ("Pictures", KnownFolder::Pictures, "KfPictures"),
+        ("Music", KnownFolder::Music, "KfMusic"),
+        ("Videos", KnownFolder::Videos, "KfVideos"),
+    ];
+    let home = PathBuf::from(r"C:\Users\me");
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\w", vec![dir("plain")]);
+    fs.insert_dir(p("plain"), Vec::new());
+    fs.insert_dir(&home, known.iter().map(|(name, ..)| dir(name)).collect());
+    let shell = Arc::new(FakeShell::default());
+    for (name, kind, _) in known {
+        fs.insert_dir(home.join(name), Vec::new());
+        shell.extra_places.lock().push(Place {
+            label: name.into(),
+            path: home.join(name),
+            kind: PlaceKind::Folder(kind),
+        });
+    }
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\w"));
+    wait_until(cx, &view, "places", |v| v.places.len() > 5);
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    let mut pinned: Vec<PathBuf> = known.iter().map(|(name, ..)| home.join(name)).collect();
+    pinned.push(p("plain"));
+    change(cx, |st| {
+        st.pinned = pinned;
+        st.sidebar_collapsed = true;
+    });
+    refresh(cx);
+    for (name, _, icon) in known {
+        assert!(
+            drawn(cx, &format!("rail-pin-icon {name} Some({icon})")),
+            "{name} keeps its icon"
+        );
+    }
+    assert!(drawn(cx, "rail-pin-icon plain Some(Folder)"));
 }
 
 /// #807: a space typed in a favorite's rename box is part of the name; it doesn't open the row,

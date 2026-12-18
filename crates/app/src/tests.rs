@@ -44,6 +44,7 @@ mod elevate;
 mod external_programs;
 mod extract_queue;
 mod favorites;
+mod finish_first;
 mod focus_back_by_size;
 mod folder_merge;
 mod folder_views;
@@ -52,6 +53,7 @@ mod git_folder;
 mod idle;
 mod integration_api;
 mod keyboard_reach;
+mod known_folder_icons;
 mod lazy_submenus;
 mod list_inset;
 #[cfg(windows)]
@@ -62,6 +64,8 @@ mod menu_customize;
 mod menu_parts;
 mod motion;
 mod mouse_gestures;
+mod notice_timeout;
+mod op_pause;
 mod open_many;
 mod ops_panel;
 mod page_filter;
@@ -81,6 +85,7 @@ mod quick_look_video;
 mod quiet_toasts;
 mod quiet_update;
 mod remote;
+mod row_marquee;
 mod scale;
 mod screen;
 mod search_columns;
@@ -274,6 +279,8 @@ impl FakeVideoHost {
 
 #[derive(Default)]
 struct FakeShell {
+    /// Drives other than `C:` that are local disks (plugged in), by root.
+    local_disks: Mutex<Vec<PathBuf>>,
     /// What Windows' Quick Access has pinned (`None`: unreadable).
     quick_access: Mutex<Option<Vec<PathBuf>>>,
     opened: Mutex<Vec<PathBuf>>,
@@ -299,6 +306,8 @@ struct FakeShell {
     type_icon_sizes: Mutex<Vec<u32>>,
     /// Videos asked for a thumbnail; ones named `broken*` have none.
     video_thumbs: Mutex<Vec<PathBuf>>,
+    /// Files on a phone whose picture was asked for.
+    device_thumbs: Mutex<Vec<PathBuf>>,
     /// Files asked for their details; ones named `silent*` have none.
     detail_reads: Mutex<Vec<PathBuf>>,
     /// Videos played in Quick Look (`Shell::open_video`), by the fake host below.
@@ -307,6 +316,8 @@ struct FakeShell {
     resource_icons: Mutex<Vec<(PathBuf, i32, u32)>>,
     system_menus: Mutex<Vec<Vec<PathBuf>>>,
     shell_invoked: Mutex<Vec<(u64, u32)>>,
+    /// What the share panel was opened for, and the title given to it.
+    shared: Mutex<Vec<(Vec<PathBuf>, String)>>,
     shell_released: Mutex<Vec<u64>>,
     /// Folders whose background "Show more options" menu was read.
     background_menus: Mutex<Vec<Vec<PathBuf>>>,
@@ -381,6 +392,8 @@ struct FakeShell {
     drag_returns: std::sync::atomic::AtomicBool,
     /// Another program's window is on top of Fylix at the cursor.
     covered: std::sync::atomic::AtomicBool,
+    /// Esc was pressed since it was last asked about (`Shell::escape_pressed`).
+    escape: std::sync::atomic::AtomicBool,
     /// For each drag out, whether it was handed over after a lost press (`Shell::drag_out`).
     dragged_out_after_lost_press: Mutex<Vec<bool>>,
     /// Extra places (e.g. Downloads pointing at a temp folder).
@@ -415,6 +428,11 @@ struct FakeShell {
     /// Panes whose announced folder was shown again (F5).
     folder_revisits: Mutex<Vec<u64>>,
     visit_changed: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// The items each read of provider states asked about (`cloud_item_states`), the ones that
+    /// read as uploading, and the folders that read as holding something online-only.
+    pub(crate) provider_reads: Mutex<Vec<Vec<Arc<str>>>>,
+    pub(crate) uploading: Mutex<Vec<Arc<str>>>,
+    pub(crate) holding_online_only: Mutex<Vec<Arc<str>>>,
     visit_select: Mutex<Option<SelectCallback>>,
     /// Network probe handed to the directory service (servers and their shares).
     net_probe: Mutex<Option<Arc<dyn fylix_core::net::NetProbe>>>,
@@ -436,6 +454,8 @@ struct FakeShell {
     pipe_missing: std::sync::atomic::AtomicBool,
     /// Files Windows' "Choose another app" dialog was opened for.
     chose_app: Mutex<Vec<PathBuf>>,
+    /// Files the "choose the default app" dialog (Properties "Change...") was opened for.
+    set_default_app_calls: Mutex<Vec<PathBuf>>,
     /// Attribute changes asked for (paths, bits set, bits cleared); they fail while
     /// `fail_attributes` is set.
     attribute_calls: Mutex<Vec<(Vec<PathBuf>, u32, u32)>>,
@@ -449,8 +469,12 @@ struct FakeShell {
     native_properties: Mutex<Vec<Vec<PathBuf>>>,
     /// Drives holding a blank disc.
     blank_discs: Mutex<Vec<PathBuf>>,
+    /// Drives that can be ejected (USB sticks); ejecting one fails as a drive in use does.
+    ejectable: Mutex<Vec<PathBuf>>,
     /// Drives handed to File Explorer (`hand_drive_to_explorer`).
     pub(crate) handed_drives: Mutex<Vec<PathBuf>>,
+    /// Extensions (lowercase, no dot) Windows opens with Fylix itself (`opens_with_fylix`, #913).
+    pub(crate) fylix_types: Mutex<Vec<String>>,
     /// Operations run as administrator ("Continue as administrator", #586).
     elevated: Mutex<Vec<crate::shell::SettledOp>>,
     /// Copies and moves run as settled with the user (`Shell::file_op_settled`).
@@ -464,6 +488,10 @@ struct FakeShell {
     unsettled: Mutex<Vec<FileOp>>,
     /// Asking for administrator permission can help (`Shell::can_elevate`).
     elevation: std::sync::atomic::AtomicBool,
+    /// While set, a file operation waits for a message on it before it does anything.
+    op_gate: Mutex<Option<flume::Receiver<()>>>,
+    /// When set, putting files on the clipboard waits for a message on it.
+    clipboard_gate: Mutex<Option<flume::Receiver<()>>>,
     /// While set, an operation run as administrator reports its first item done and waits for a
     /// message on it, or for its cancel.
     elevate_gate: Mutex<Option<flume::Receiver<()>>>,
@@ -556,6 +584,18 @@ impl Shell for FakeShell {
         Vec::new()
     }
 
+    fn opens_with_fylix(&self, path: &Path) -> bool {
+        assert!(
+            !fylix_core::fs::is_ui_thread(),
+            "opens_with_fylix called on the UI thread"
+        );
+        let Some(ext) = path.extension() else {
+            return false;
+        };
+        let ext = ext.to_string_lossy().to_lowercase();
+        self.fylix_types.lock().contains(&ext)
+    }
+
     fn expand_env(&self, input: &str) -> String {
         input
             .replace("%HOME%", r"C:\home")
@@ -589,6 +629,10 @@ impl Shell for FakeShell {
             "file_op_settled called on the UI thread"
         );
         self.settled.lock().push(op.clone());
+        let gate = self.op_gate.lock().clone();
+        if let Some(gate) = gate {
+            let _ = gate.recv();
+        }
         let denied: Vec<_> = {
             let denying = self.deny_settled.lock();
             op.items
@@ -812,7 +856,7 @@ impl Shell for FakeShell {
         (self.file_op(op, owner), undo)
     }
 
-    fn net_connect(&self, request: &crate::shell::NetConnect) -> Result<(), ShellError> {
+    fn net_connect(&self, request: &crate::shell::NetConnect) -> Result<Option<u32>, ShellError> {
         assert!(
             !fylix_core::fs::is_ui_thread(),
             "net_connect called on the UI thread"
@@ -823,7 +867,7 @@ impl Shell for FakeShell {
             Some((_, password)) if password == "wrong" => {
                 Err(crate::shell::NetError::BadLogin.into())
             }
-            _ => Ok(()),
+            _ => Ok(None),
         }
     }
 
@@ -861,6 +905,10 @@ impl Shell for FakeShell {
         } else {
             crate::shell::DragOutEnd::Finished
         })
+    }
+
+    fn escape_pressed(&self) -> bool {
+        self.escape.swap(false, Ordering::Relaxed)
     }
 
     fn covered_at_cursor(&self, _owner: Option<WindowRef>) -> bool {
@@ -1004,6 +1052,10 @@ impl Shell for FakeShell {
             !fylix_core::fs::is_ui_thread(),
             "clipboard opened on the UI thread"
         );
+        let gate = self.clipboard_gate.lock().clone();
+        if let Some(gate) = gate {
+            let _ = gate.recv();
+        }
         let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
         *self.clipboard.lock() = Some((files.clone(), seq));
         *self.remote_clipboard.lock() = None;
@@ -1080,7 +1132,7 @@ impl Shell for FakeShell {
             !fylix_core::fs::is_ui_thread(),
             "is_local_disk called on the UI thread"
         );
-        path.starts_with(r"C:\")
+        path.starts_with(r"C:\") || self.local_disks.lock().iter().any(|d| path.starts_with(d))
     }
 
     fn is_fixed_disk(&self, path: &Path) -> bool {
@@ -1195,6 +1247,16 @@ impl Shell for FakeShell {
             "shell menu command run on the UI thread"
         );
         self.shell_invoked.lock().push((session, id));
+        Ok(())
+    }
+
+    fn share(
+        &self,
+        files: Vec<PathBuf>,
+        title: &str,
+        _owner: Option<WindowRef>,
+    ) -> Result<(), ShellError> {
+        self.shared.lock().push((files, title.to_owned()));
         Ok(())
     }
 
@@ -1430,6 +1492,10 @@ impl Shell for FakeShell {
         self.blank_discs.lock().iter().any(|d| d == root)
     }
 
+    fn is_ejectable(&self, root: &Path) -> bool {
+        self.ejectable.lock().iter().any(|d| d == root)
+    }
+
     fn disc_media(&self, root: &Path) -> crate::shell::DiscMedia {
         assert!(!fylix_core::fs::is_ui_thread());
         if self.blank_discs.lock().iter().any(|d| d == root) {
@@ -1468,6 +1534,16 @@ impl Shell for FakeShell {
         if self.pipe_missing.load(Ordering::Relaxed) {
             return Err(std::io::Error::from(std::io::ErrorKind::NotFound).into());
         }
+        Ok(())
+    }
+
+    fn set_default_app(&self, path: &Path, _owner: Option<WindowRef>) -> Result<(), ShellError> {
+        assert!(
+            !fylix_core::fs::is_ui_thread(),
+            "set_default_app called on the UI thread"
+        );
+        self.set_default_app_calls.lock().push(path.to_path_buf());
+        *self.app_name.lock() = Some("Paint".into());
         Ok(())
     }
 
@@ -1588,6 +1664,29 @@ impl Shell for FakeShell {
         self.cloud.lock().clone()
     }
 
+    fn cloud_item_states(
+        &self,
+        _: &Path,
+        items: &[(Arc<str>, bool)],
+    ) -> Vec<(Arc<str>, fylix_core::entry::CloudSync)> {
+        use fylix_core::entry::CloudSync;
+        let names: Vec<Arc<str>> = items.iter().map(|(n, _)| Arc::clone(n)).collect();
+        self.provider_reads.lock().push(names.clone());
+        let uploading = self.uploading.lock().clone();
+        let online = self.holding_online_only.lock().clone();
+        let state = |name: &Arc<str>| {
+            if uploading.contains(name) {
+                Some(CloudSync::Syncing)
+            } else {
+                online.contains(name).then_some(CloudSync::OnlineOnly)
+            }
+        };
+        names
+            .into_iter()
+            .filter_map(|name| state(&name).map(|state| (name, state)))
+            .collect()
+    }
+
     fn folder_visit(&self, slot: u64, visit: Option<crate::shell::FolderVisit>) {
         self.folder_visits
             .lock()
@@ -1663,6 +1762,18 @@ impl Shell for FakeShell {
             height: 48,
             rgba: vec![255; 48 * 48 * 4],
         })
+    }
+
+    fn device_thumbnail(&self, path: &Path) -> Result<Option<Vec<u8>>, ShellError> {
+        assert!(
+            !fylix_core::fs::is_ui_thread(),
+            "device_thumbnail called on the UI thread"
+        );
+        self.device_thumbs.lock().push(path.to_path_buf());
+        let none = path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("none"));
+        Ok((!none).then(|| png_bytes(160, 120)))
     }
 
     fn video_thumbnail(
