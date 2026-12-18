@@ -977,11 +977,12 @@ impl UpdateState {
 
 /// Check for updates in the background; results go to [`UpdateState`].
 pub(crate) fn start_check(channel: Channel, cx: &mut App) {
-    if matches!(
-        UpdateState::get(cx),
-        UpdateState::Checking | UpdateState::Downloading(..)
-    ) || crate::update_quiet::downloading(cx)
-    {
+    let busy = match UpdateState::get(cx) {
+        UpdateState::Checking => true,
+        UpdateState::Downloading(..) => !crate::update_quiet::waiting_to_retry(cx),
+        _ => false,
+    };
+    if busy || crate::update_quiet::downloading(cx) {
         return;
     }
     UpdateState::set(cx, UpdateState::Checking);
@@ -1158,6 +1159,7 @@ fn run_setup(exe: &Path, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let Ok(started) = rx.recv_async().await else {
+            SETUP_RUNNING.store(false, Ordering::SeqCst);
             return;
         };
         cx.update(|cx| match started {

@@ -244,6 +244,12 @@ pub(crate) fn downloading(cx: &App) -> bool {
     cx.try_global::<Quiet>().is_some_and(|q| q.stop.is_some())
 }
 
+/// Whether a background download failed and waits for its next try: nothing downloads now.
+pub(crate) fn waiting_to_retry(cx: &App) -> bool {
+    cx.try_global::<Quiet>()
+        .is_some_and(|q| q.wanted.is_some() && q.stop.is_none())
+}
+
 /// Whether "Restart now" waits for file operations to finish.
 pub(crate) fn restart_waiting(cx: &App) -> bool {
     cx.try_global::<Quiet>().is_some_and(|q| q.restart_waiting)
@@ -751,6 +757,15 @@ fn applied_in_background(applied: Result<Applied, UpdateError>, file: &Path, cx:
         Err(err) => {
             if update::is_setup(file) {
                 update::release_setup();
+            }
+            if matches!(err, UpdateError::BadSignature) {
+                log::warn!("update: {} is gone ({err})", file.display());
+                if owns(file, cx) {
+                    state(cx).ready = None;
+                    host(cx).discard(file);
+                    UpdateState::set(cx, UpdateState::Failed(err.to_string()));
+                }
+                return;
             }
             log::warn!(
                 "update: couldn't put {} in place in the background ({err}); it goes in at the \
