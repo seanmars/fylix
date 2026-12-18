@@ -1794,7 +1794,7 @@ fn read_part(
     let mut retry = true;
     loop {
         let (generation, wait, served) =
-            with_host(|h| Ok((h.generation, submit(h, &make)?, h.reads > 1)))?;
+            with_host(|h| Ok((h.generation, submit(h, &make)?, h.reads > 0)))?;
         return match wait.recv_timeout(QUERY_TIMEOUT) {
             Ok(Ok(Reply::Part { mut menu, ms })) => {
                 menu.session = (generation << 32) | (menu.session & 0xFFFF_FFFF);
