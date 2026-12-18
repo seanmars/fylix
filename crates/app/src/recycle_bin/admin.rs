@@ -136,7 +136,10 @@ impl RecycleBin {
             paths: items.iter().map(|i| PathBuf::from(&i.now)).collect(),
             recycle: false,
         });
-        let records: Vec<PathBuf> = items.iter().filter_map(|i| record_of(&i.now)).collect();
+        let records: Vec<(PathBuf, PathBuf)> = items
+            .iter()
+            .filter_map(|i| Some((PathBuf::from(&i.now), record_of(&i.now)?)))
+            .collect();
         let subject = items.first().map(|item| (item.name.clone(), count));
         let (id, progress) = OpCenter::begin(cx, PURGE_VERB, subject);
         cx.set_global(Running(Some((Job::Purge, Arc::clone(&progress)))));
@@ -147,9 +150,13 @@ impl RecycleBin {
         let (tx, rx) = flume::bounded(1);
         spawn_thread("recycle-purge-admin", move || {
             let result = shell.file_op_elevated(&op, owner, &worker);
-            if matches!(result, Ok(OpOutcome::Done)) {
-                // The records are the user's own; one left behind lists nothing.
-                for record in &records {
+            // The records are the user's own. Also after a failure or a cancel: an item whose data
+            // went must not stay listed.
+            let done = matches!(result, Ok(OpOutcome::Done));
+            for (data, record) in &records {
+                let gone = std::fs::symlink_metadata(fylix_core::path::verbatim(data))
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+                if done || gone {
                     let _ = std::fs::remove_file(fylix_core::path::verbatim(record));
                 }
             }
