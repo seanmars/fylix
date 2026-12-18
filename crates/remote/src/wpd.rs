@@ -352,7 +352,7 @@ struct Open {
     content: IPortableDeviceContent,
     properties: IPortableDeviceProperties,
     keys: IPortableDeviceKeyCollection,
-    /// `keys` without the file name, for the objects a device fails to answer `keys` for.
+    /// `keys` without the file name and id, for the objects a device fails to answer `keys` for.
     plain_keys: IPortableDeviceKeyCollection,
     /// Whether a folder's properties are asked for at once ([`bulk`]); not once that failed.
     bulk: bool,
@@ -399,7 +399,7 @@ impl Open {
         ] {
             // SAFETY: a COM call on the WPD thread; key outlives it.
             unsafe { keys.Add(&raw const key) }.map_err(wpd_error)?;
-            if key != WPD_OBJECT_ORIGINAL_FILE_NAME {
+            if key != WPD_OBJECT_ID && key != WPD_OBJECT_ORIGINAL_FILE_NAME {
                 // SAFETY: a COM call on the WPD thread; key outlives it.
                 unsafe { plain_keys.Add(&raw const key) }.map_err(wpd_error)?;
             }
@@ -515,8 +515,8 @@ impl Open {
                 if !retry_plainer(err.code()) {
                     return Err(err);
                 }
-                // The name falls back to the object's name below, so the file name can go.
-                // Only asked after the failure.
+                // The id came from the device's own listing, and child_from falls back to the
+                // object's name, so both keys can go. Only asked after the failure.
                 // SAFETY: a COM call on the WPD thread; id_w outlives it.
                 unsafe { self.properties.GetValues(id_ptr, &self.plain_keys) }
             })
