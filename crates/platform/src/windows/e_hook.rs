@@ -222,6 +222,14 @@ pub(crate) fn win_seen(vk: u16, down: bool, at: &mut u32, now: u32) -> bool {
     held
 }
 
+/// Whether a keyboard hook after Fylix's kept a Windows key press for itself (`kept`). A remote
+/// desktop or a virtual machine in full screen does, to send the key to the other PC, and Windows
+/// then never says the key is held: such a press must not count for [`win_seen`], or the Win+E
+/// meant for the other PC would open Fylix here.
+pub(crate) fn win_kept_elsewhere(vk: u16, down: bool, kept: bool) -> bool {
+    kept && down && matches!(vk, VK_LWIN | VK_RWIN)
+}
+
 /// Decides one key event. `held` answers whether a key was down before this event, `win_seen`
 /// whether the hook saw a Windows key go down ([`win_seen`]); `e_taken` remembers that the E press
 /// went to Fylix, so its repeats and release don't reach Explorer.
@@ -914,6 +922,9 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
             later = unsafe { CallNextHookEx(None, code, wparam, lparam) };
             later
         });
+        if win_kept_elsewhere(event.vk, event.down, later != LRESULT(0)) {
+            WIN_AT.store(0, Ordering::SeqCst);
+        }
         // How long Windows waited for this answer, mostly for the hooks after Fylix's: only the
         // time, the thread reinstalls the hook after this returns.
         // SAFETY: plain Win32 call; reads the tick count.
@@ -1102,6 +1113,17 @@ mod tests {
         // The tick count wraps in between.
         let wrapped = [(u32::MAX - 50, VK_LWIN, true), (60, VK_E, true)];
         assert_eq!(run_seen(&wrapped, &[]), [Verdict::Pass, Verdict::Open]);
+    }
+
+    /// A Windows key press a later hook kept (a remote desktop in full screen) is the other PC's:
+    /// only that press ends what the hook saw, not its release, another key, or a press let on.
+    #[test]
+    fn a_windows_key_kept_by_a_later_hook_is_not_seen() {
+        assert!(win_kept_elsewhere(VK_LWIN, true, true));
+        assert!(win_kept_elsewhere(VK_RWIN, true, true));
+        assert!(!win_kept_elsewhere(VK_LWIN, true, false));
+        assert!(!win_kept_elsewhere(VK_LWIN, false, true));
+        assert!(!win_kept_elsewhere(VK_E, true, true));
     }
 
     #[test]
