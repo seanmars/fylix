@@ -499,9 +499,15 @@ pub(super) fn extract_staged(
     /// How long between looks at the process, and how many of those between looks at the room.
     const TICK: std::time::Duration = std::time::Duration::from_millis(100);
     const ROOM_EVERY: u32 = 5;
+    /// Tells apart the staging folders of extractions running into one destination at a time.
+    static STAGINGS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
     let total = fs::metadata(archive).map_or(0, |m| m.len());
-    let staging = Staging(dest.join(format!(".fylix-tar-{}", std::process::id())));
+    let staging = Staging(dest.join(format!(
+        ".fylix-tar-{}-{}",
+        std::process::id(),
+        STAGINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )));
     fs::create_dir_all(&staging.0).map_err(|source| ArchiveError::Create {
         path: staging.0.clone(),
         source,

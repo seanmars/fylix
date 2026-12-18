@@ -368,6 +368,65 @@ fn last_digit_run(stem: &str) -> Option<(usize, usize)> {
     (end - start <= 9).then_some((start, end))
 }
 
+/// Whether the RAR at `path` states that it is no volume of a set: its main header is there and
+/// lacks the volume flag. `false` when the header can't be read (encrypted, damaged, not a RAR),
+/// so the name alone decides then.
+fn rar_states_single(path: &Path) -> bool {
+    const RAR5: &[u8] = b"Rar!\x1a\x07\x01\x00";
+    const RAR4: &[u8] = b"Rar!\x1a\x07\x00";
+    const MAIN4: u8 = 0x73;
+    const VOLUME: u64 = 1;
+    let mut head = Vec::new();
+    let read = File::open(path).and_then(|file| file.take(64).read_to_end(&mut head));
+    if read.is_err() {
+        return false;
+    }
+    let flags = if let Some(rest) = head.strip_prefix(RAR5) {
+        rar5_archive_flags(rest)
+    } else if let Some(rest) = head.strip_prefix(RAR4) {
+        match rest {
+            [_, _, MAIN4, low, high, ..] => Some(u64::from(u16::from_le_bytes([*low, *high]))),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    flags.is_some_and(|flags| flags & VOLUME == 0)
+}
+
+/// The archive flags of a RAR5 main header, from the bytes after the file's signature: a CRC-32,
+/// then numbers of seven bits a byte (the header's size, its type, its flags, the sizes those
+/// flags announce, the archive flags). `None` when the first header isn't the main one.
+fn rar5_archive_flags(after_signature: &[u8]) -> Option<u64> {
+    const MAIN: u64 = 1;
+    const HAS_EXTRA: u64 = 1;
+    const HAS_DATA: u64 = 2;
+    let mut bytes = after_signature.get(4..)?.iter();
+    let mut number = || {
+        let mut out = 0u64;
+        for shift in (0..64).step_by(7) {
+            let byte = *bytes.next()?;
+            out |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Some(out);
+            }
+        }
+        None
+    };
+    let _size = number()?;
+    if number()? != MAIN {
+        return None;
+    }
+    let flags = number()?;
+    if flags & HAS_EXTRA != 0 {
+        number()?;
+    }
+    if flags & HAS_DATA != 0 {
+        number()?;
+    }
+    number()
+}
+
 /// Every volume of the RAR set starting at `first` (`x.part1.rar`, `x.part2.rar`... or the older
 /// `x.rar`, `x.r00`, `x.r01`...), in order and stopping at the first missing one. Just `first` for a
 /// single-volume archive.
@@ -391,8 +450,9 @@ fn rar_volumes(first: &Path) -> Vec<PathBuf> {
     } else {
         let old_style = first.with_file_name(format!("{stem}.r00"));
         match last_digit_run(stem) {
-            // WinRAR's "last number + 1" naming, only when the old `.r00` set isn't there.
-            Some((start, end)) if !old_style.is_file() => {
+            // WinRAR's "last number + 1" naming, only when the old `.r00` set isn't there and the
+            // archive doesn't say it is whole: `backup1.rar` beside `backup2.rar` are two archives.
+            Some((start, end)) if !old_style.is_file() && !rar_states_single(first) => {
                 let (head, tail) = (&stem[..start], &stem[end..]);
                 let width = end - start;
                 let number: u64 = stem[start..end].parse().unwrap_or(0);
@@ -2516,6 +2576,46 @@ mod tests {
         assert_eq!(last_digit_run("a.12.b"), Some((2, 4)));
         assert_eq!(last_digit_run("abc"), None);
         assert_eq!(last_digit_run("1234567890"), None);
+    }
+
+    /// Two archives that only have numbered names in common are not a set: the next number is
+    /// followed only from an archive that doesn't state it is whole.
+    #[test]
+    fn numbered_rars_that_state_they_are_whole_are_no_set() {
+        let sb = Sandbox::new("rar-numbered-singles");
+        let rar5 = |archive_flags: u8| {
+            let mut bytes = b"Rar!\x1a\x07\x01\x00".to_vec();
+            bytes.extend([0, 0, 0, 0, 3, 1, 0, archive_flags]);
+            bytes
+        };
+        let rar4 = |main_flags: u8| {
+            let mut bytes = b"Rar!\x1a\x07\x00".to_vec();
+            bytes.extend([0, 0, 0x73, main_flags, 0, 13, 0, 0, 0, 0, 0, 0, 0]);
+            bytes
+        };
+        for (name, bytes) in [
+            ("backup1.rar", rar5(0)),
+            ("backup2.rar", rar5(0)),
+            ("old1.rar", rar4(0)),
+            ("old2.rar", rar4(0)),
+            ("set.1.rar", rar5(1)),
+            ("set.2.rar", rar5(1)),
+            ("oldset.1.rar", rar4(1)),
+            ("oldset.2.rar", rar4(1)),
+        ] {
+            fs::write(sb.0.join(name), bytes).unwrap();
+        }
+        for single in ["backup1.rar", "old1.rar"] {
+            assert_eq!(rar_volumes(&sb.0.join(single)), [sb.0.join(single)]);
+        }
+        assert_eq!(
+            rar_volumes(&sb.0.join("set.1.rar")),
+            ["set.1.rar", "set.2.rar"].map(|n| sb.0.join(n))
+        );
+        assert_eq!(
+            rar_volumes(&sb.0.join("oldset.1.rar")),
+            ["oldset.1.rar", "oldset.2.rar"].map(|n| sb.0.join(n))
+        );
     }
 
     /// Writes a 7z: `solid` entries go into one solid block, after the separate ones.
