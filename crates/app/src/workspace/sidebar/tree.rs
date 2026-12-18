@@ -1234,7 +1234,9 @@ impl Workspace {
     /// A pane lost changes to `dir` (the watcher overflowed): if the tree lists it, it lists it
     /// again in the background.
     pub(crate) fn tree_folder_rescanned(&mut self, dir: &Path, cx: &mut Context<Self>) {
-        if matches!(self.sidebar.read(cx).tree.children(dir), Some(Some(_))) {
+        // One known to have no subfolders may have its first.
+        let known_empty = self.sidebar.update(cx, |s, _| s.tree.leaf.remove(dir));
+        if known_empty || matches!(self.sidebar.read(cx).tree.children(dir), Some(Some(_))) {
             self.list_tree_node(dir.to_path_buf(), cx);
         }
     }
