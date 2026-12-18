@@ -182,7 +182,7 @@ Filename: "{app}\fylix.exe"; Parameters: "--from-setup --background"; Check: Lau
 
 [Code]
 const
-  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{3593FF9D-559F-4CAF-98F5-21A310C846D4}_is1';
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8A70AA44-0F8F-48BD-8F97-EF2CD1216DBA}_is1';
   { Setup's exit code when the old version is back although the files went in. }
   ExitPutBack = 100;
 
