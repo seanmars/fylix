@@ -253,6 +253,7 @@ impl Tracker {
     /// be listed or the bin isn't kept track of: no room is made then.
     pub(crate) fn reconcile(&self, bin: &Path) -> Option<u64> {
         let tracked = self.get(bin)?;
+        let known: HashSet<String> = tracked.state.lock().records.keys().cloned().collect();
         let listed: HashSet<String> = match self.fs.read_dir(&tracked.path).and_then(|it| {
             let mut records = HashSet::new();
             let mut items = HashSet::new();
@@ -281,7 +282,7 @@ impl Tracker {
         let gone: Vec<String> = state
             .records
             .keys()
-            .filter(|name| !listed.contains(*name))
+            .filter(|name| known.contains(*name) && !listed.contains(*name))
             .cloned()
             .collect();
         for name in &gone {
