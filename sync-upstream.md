@@ -179,7 +179,7 @@
 第三輪：
 
 - `2c6a7892` 不單獨移植。上游 merge 時用 `883f8b25` 的 lanes 取代了它的 `WorkStack`。
-- `a1e986cd` 的 `MIN_SERVICE_VERSION` 設為 `(0, 5, 1)`，假設下一版是 0.5.1。發佈其他版號時要跟著改。
+- `a1e986cd` 的 `MIN_SERVICE_VERSION` 原本設為 `(0, 5, 1)`；版本升到 0.6.0 時改為 `(0, 6, 0)`。
 - `4a22262d` 依 Fylix 的佇列改寫：Fylix 的佇列只保留磁碟，不保留個別項目，所以略去「讓後續工作等候『兩者都保留』改名的資料夾」。新增 `FailReason::StillBusy`。
 - `1ddfd7b7` 整個帶入 Fylix 沒有的 `EngineWatch`；略去喚醒暫停的工作。
 - `baec61c9` 的暫存資料夾前綴改為 `.fylix-tar-`；`a0fb32a1` 的 `.arke-flatten` 改為 `.fylix-flatten`。

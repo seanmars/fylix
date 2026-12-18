@@ -760,8 +760,8 @@ impl GlobalSearch {
 /// old service doesn't know just makes Fylix fall back, see `fylix_indexd::proto`). So a Fylix
 /// update must not ask for that approval each time: raise this only in a release that changes
 /// what the service does for the index (journal reading, MFT listing), never for other changes.
-/// 0.5.1: cloud placeholder folders are listed from the MFT.
-const MIN_SERVICE_VERSION: (u64, u64, u64) = (0, 5, 1);
+/// 0.6.0: cloud placeholder folders are listed from the MFT.
+const MIN_SERVICE_VERSION: (u64, u64, u64) = (0, 6, 0);
 
 /// `major.minor.patch` of a version text (`0.5.1`, `0.5.1-rc.1`, `0.5.1-nightly.20261201`); the
 /// suffix is ignored: a pre-release of a version has what that version's changes brought.
