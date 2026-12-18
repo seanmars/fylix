@@ -1424,12 +1424,27 @@ fn number_section(section: &str) -> Option<NumberFormat> {
     Some(out)
 }
 
+/// `value` (not negative) rounded to `decimals` places with a half going up, as Excel shows it
+/// (2.5 as "3"); formatting alone takes a half to the even digit ("2"). Left as it is where it
+/// is too big for the places to count.
+fn half_up(value: f64, decimals: u8) -> f64 {
+    /// Whole numbers above this have no digits after the point to round.
+    const EXACT: f64 = 9_007_199_254_740_992.;
+    let factor = 10_f64.powi(i32::from(decimals));
+    let shifted = value * factor;
+    if shifted < EXACT {
+        shifted.round() / factor
+    } else {
+        value
+    }
+}
+
 /// A number shown with one section of its format; `signed` puts a minus sign before a negative
 /// one (the first section; a negative section has its own text instead).
 fn show_number(value: f64, format: &NumberFormat, signed: bool) -> String {
     let scaled = value / 1000_f64.powi(i32::from(format.scale));
     let decimals = usize::from(format.decimals);
-    let digits = format!("{:.decimals$}", scaled.abs());
+    let digits = format!("{:.decimals$}", half_up(scaled.abs(), format.decimals));
     let (whole, fraction) = digits.split_once('.').unwrap_or((digits.as_str(), ""));
     let zero = digits.bytes().all(|b| matches!(b, b'0' | b'.'));
     let mut out =
@@ -3712,6 +3727,11 @@ mod tests {
         assert_eq!(number("#,##0,\"K\"", "1234567"), "1,235K");
         assert_eq!(number("\"days\" 0", "5"), "days 5");
         assert_eq!(number("$#,##0.00", "-1234.5"), "-$1,234.50");
+        // A half goes up, as in Excel, not to the even digit.
+        assert_eq!(number("0", "2.5"), "3");
+        assert_eq!(number("0", "-2.5"), "-3");
+        assert_eq!(number("0.00", "0.125"), "0.13");
+        assert_eq!(number("0", "1e300"), format!("{:.0}", 1e300));
         // Text between the digits, a fraction or a text section: shown as stored.
         assert_eq!(number("000-0000", "1234567"), "1234567");
         assert_eq!(number("# ?/?", "1.5"), "1.5");
