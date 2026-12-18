@@ -46,6 +46,29 @@ pub(crate) struct Args {
     pub(crate) from_setup: bool,
 }
 
+/// `fylix --version`: prints the version (and commit) and exits, starting nothing else. What the
+/// installer runs to see that the new program starts (`installer/fylix.iss`, `PutNewIn`).
+pub(crate) const VERSION_ARG: &str = "--version";
+
+/// What [`VERSION_ARG`] does: `fylix 0.5.1 (1a2b3c4d)`.
+pub(crate) fn print_version() -> std::process::ExitCode {
+    // A GUI program has no console of its own: write to the one it was started from.
+    crate::bench_index::console::attach();
+    crate::bench_index::console::stdout(&version_line(
+        crate::build_info::VERSION,
+        crate::build_info::COMMIT,
+    ));
+    std::process::ExitCode::SUCCESS
+}
+
+fn version_line(version: &str, commit: &str) -> String {
+    if commit.is_empty() {
+        format!("fylix {version}\n")
+    } else {
+        format!("fylix {version} ({commit})\n")
+    }
+}
+
 pub(crate) fn parse_args() -> Args {
     parse_args_from(std::env::args_os().skip(1))
 }
@@ -222,6 +245,15 @@ mod arg_tests {
             Some(PathBuf::from(r"D:\my docs"))
         );
         assert_eq!(parse(&[r"C:\"]).path, Some(PathBuf::from(r"C:\")));
+    }
+
+    #[test]
+    fn the_version_line_names_the_commit_when_known() {
+        assert_eq!(
+            version_line("0.5.1", "1a2b3c4d"),
+            "fylix 0.5.1 (1a2b3c4d)\n"
+        );
+        assert_eq!(version_line("0.6.0-rc.1", ""), "fylix 0.6.0-rc.1\n");
     }
 
     /// The copy started again without RedirectionGuard reads its arguments like the first one.
