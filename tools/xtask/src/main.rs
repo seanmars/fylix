@@ -907,6 +907,10 @@ fn cmd_publish(args: &[String]) -> Result<()> {
         "body": notes,
         "prerelease": channel != "stable",
     });
+    // Windows caps a command line at 32767 characters; long release notes overflow it as an argument.
+    let body_path = root().join("dist").join("release-body.json");
+    std::fs::write(&body_path, body.to_string())
+        .with_context(|| format!("writing {}", body_path.display()))?;
     let created = curl(&[
         "-sS",
         "-X",
@@ -916,8 +920,8 @@ fn cmd_publish(args: &[String]) -> Result<()> {
         "-H",
         "Accept: application/vnd.github+json",
         &format!("https://api.github.com/repos/{repo}/releases"),
-        "-d",
-        &body.to_string(),
+        "--data-binary",
+        &format!("@{}", body_path.display()),
     ])
     .with_context(|| format!("creating release v{version} on {repo}"))?;
     let release: serde_json::Value = serde_json::from_str(&created)
