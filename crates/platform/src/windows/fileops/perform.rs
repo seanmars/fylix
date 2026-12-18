@@ -53,8 +53,10 @@ pub fn perform_clipboard_paste(
         Err(e) => return (Err(e.into()), None),
     };
     let started = std::time::Instant::now();
+    HIDE_PROGRESS.set(true);
     let (result, undo) =
         super::engine::perform_data_object(&data, dest, owner, Arc::clone(progress));
+    HIDE_PROGRESS.set(false);
     log::info!(
         "paste: the clipboard's data object copied by the engine in {:?}: {}",
         started.elapsed(),
