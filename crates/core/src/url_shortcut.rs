@@ -22,7 +22,8 @@ pub fn icon_of(bytes: &[u8], legacy: &dyn Fn(&[u8]) -> String) -> Option<UrlIcon
 
 /// The icon the `[InternetShortcut]` section of `text` names: `IconFile=file` and `IconIndex=n`
 /// (0 when missing or not a number). Section and key names are matched in any case, a value may
-/// be quoted, the first of a key counts, and `;` starts a comment line.
+/// be quoted, the first of a key counts, and `;` starts a comment line. `None` too for a file on
+/// another machine (`\\server\share\a.ico`), which is never reached for.
 pub fn icon_in(text: &str) -> Option<UrlIcon> {
     let mut in_section = false;
     let (mut file, mut index) = (None, None);
@@ -46,12 +47,27 @@ pub fn icon_in(text: &str) -> Option<UrlIcon> {
         }
     }
     let file = file?.trim_matches('"').trim();
-    (!file.is_empty()).then(|| UrlIcon {
+    (!file.is_empty() && !on_another_machine(file)).then(|| UrlIcon {
         file: file.to_owned(),
         index: index
             .and_then(|i| i.trim_matches('"').trim().parse().ok())
             .unwrap_or(0),
     })
+}
+
+/// Whether `file` is written as a place on another machine (`\\server\share\a.ico`). Such an icon
+/// is not named: showing a folder would sign the user in to a server that a shortcut from anywhere
+/// (a download, an archive) picked, and hand it their credentials. `\\?\C:\...`, a local drive
+/// spelled the long way, is no such place.
+fn on_another_machine(file: &str) -> bool {
+    let unified = file.replace('/', "\\");
+    let Some(rest) = unified.strip_prefix(r"\\") else {
+        return false;
+    };
+    let local_drive = rest
+        .strip_prefix(r"?\")
+        .is_some_and(|path| path.as_bytes().get(1) == Some(&b':'));
+    !local_drive
 }
 
 #[cfg(test)]
@@ -115,6 +131,24 @@ mod tests {
         );
         assert_eq!(icon_in("[InternetShortcut]\nIconFile=\n"), None);
         assert_eq!(icon_in(""), None);
+    }
+
+    /// A shortcut can't make Fylix reach for a server: an icon on another machine is no icon.
+    #[test]
+    fn an_icon_on_another_machine_is_not_named() {
+        for file in [
+            r"\\evil.example\share\a.ico",
+            "//evil.example/share/a.ico",
+            r"\\?\UNC\evil.example\share\a.ico",
+            r"\\.\pipe\x",
+        ] {
+            let text = format!("[InternetShortcut]\nIconFile=\"{file}\"\n");
+            assert_eq!(icon_in(&text), None, "{file}");
+        }
+        assert_eq!(
+            icon_in("[InternetShortcut]\nIconFile=\\\\?\\C:\\icons\\a.ico\n"),
+            icon(r"\\?\C:\icons\a.ico", 0)
+        );
     }
 
     #[test]
