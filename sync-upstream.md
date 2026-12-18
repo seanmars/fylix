@@ -28,6 +28,8 @@
 
 分支 `fix/sync-upstream`，共 302 個 commit（第一輪 28 個，第二輪 40 個，第三輪 174 個，第四輪 60 個）。每個移植的 commit 訊息都有 `Ported from: Koimsurai/Arke@<hash>`。
 
+2026-12-18 另有 14 個審查修正的 commit（`cb8447f7` 到 `09b9d47d`），見「第五輪：審查修正」。
+
 ### 第一、二輪
 
 | 類別 | 上游 commit |
@@ -101,10 +103,59 @@
 | 無障礙 | `67bb4983` `545da354`、`bc836121`、`ce21a524`、`eff31c2e` |
 | 原本無法判定 | `5dc8fc50`、`e6e3de55`（部分） |
 
+### 第五輪：審查修正（2026-12-18）
+
+對整個分支的 diff（706 個檔案，約 57,000 行新增）做 code review，再依「出錯時的後果」挑出四個區域做第二次審查：破壞性檔案操作、更新與提權、解析不受信任的檔案、native 與 `unsafe`。兩次審查都沒有逐行讀完整個 diff；`.changeset`、vendor 的 `nucleo-matcher`、測試、文件與外觀沒有做第二次審查。
+
+共找到 23 項，修正 17 項，分成 14 個 commit。
+
+移植時漏掉的上游修改：
+
+| Fylix commit | 上游 commit | 修正內容 |
+|---|---|---|
+| `cb8447f7` | `5d8f0cb8`（`--version` 部分） | 安裝程式執行 `fylix.exe.new --version` 並等它結束。Fylix 沒有這個參數，會啟動整個程式，安裝卡住。 |
+| `ab66ed8a` | `2b34550c` | 永久刪除含大量檔案的資料夾時，`split_off` 讓每一份清單都保留整份的容量，耗盡記憶體。 |
+| `e299f186` | `9e2dbf22`（其餘部分） | 重試用的 `plain_keys` 仍要求 `WPD_OBJECT_ID`，某些手機的資料夾仍然打不開。 |
+| `9236fffc` | `ecfd3585`（復原部分） | 樹狀中被刪除的資料夾，復原後不會回到樹狀。 |
+| `f96af34f` | — | `UninstallKey` 用的是上游 Arke 的 AppId。更新失敗並還原舊版後，Windows 仍顯示新版的版號。 |
+
+移植的程式碼本身的問題（上游 `2488504b` 也有，或是 Fylix 改寫時產生）：
+
+| Fylix commit | 區域 | 修正內容 |
+|---|---|---|
+| `4aced2d9` | `fileops/perform.rs` | 貼上虛擬機的檔案時沒有設定 `HIDE_PROGRESS`，Windows 的進度視窗與錯誤對話框會出現。 |
+| `793057dc` | `bin_usage.rs` | 兩個刪除並行時，`reconcile` 移除列目錄之後才加入的 record，回收筒用量少算。 |
+| `899305bd` | `recycle_bin/admin.rs` | 以系統管理員永久刪除部分失敗或取消後，已刪項目的 `$I` record 留下。 |
+| `8c789b8f` | `update.rs`、`update_quiet.rs` | 三項：背景套用時簽章失敗仍顯示「重新啟動以更新」；背景下載等待重試時「檢查更新」沒有作用；安裝程式的啟動 thread 沒有回報時 `SETUP_RUNNING` 不釋放。 |
+| `d5d96042` | `shell_host.rs` | `read_part` 的重試條件 `h.reads > 1` 比文件所述少觸發一次，改為 `> 0`。 |
+| `c8e9e8d3` | `core/src/url_shortcut.rs` | **安全性**：`.url` 的 `IconFile` 指向 UNC 路徑時，只要列出資料夾，Windows 就會對該伺服器送出 NTLM 憑證雜湊。現在不讀取其他機器上的圖示。 |
+| `a0c8caee` | `core/src/archive.rs`、`archive/bsdtar.rs` | 兩項：檔名帶連續數字的獨立 RAR 被當成同一組分卷；同一個 process 的兩個解壓工作共用 `.fylix-tar-{pid}` 暫存資料夾。 |
+| `a4f61795` | `formats/src/office.rs` | 試算表預覽的數字捨入到偶數（2.5 顯示成 2），改為一半進位，與 Excel 一致。 |
+| `09b9d47d` | `e_hook.rs` | 全螢幕遠端桌面或虛擬機留下 Windows 鍵時，Win+E 仍在本機開啟 Fylix。 |
+
+與上游行為不同的修正，日後同步時要留意：
+
+- `c8e9e8d3`：上游與檔案總管都會讀取 UNC 路徑上的 `.url` 圖示，Fylix 不讀取。圖示放在網路位置的 `.url` 不顯示自訂圖示。
+- `a0c8caee`：RAR 的 header 表示它是單一 archive 時，Fylix 不套用 `d35a23c1` 的檔名數字遞增規則。
+- `09b9d47d`：`e_hook.rs` 不再與上游 `2488504b` 完全相同。
+
+找到但沒有修正，等維護者決定：
+
+| 位置 | 問題 | 沒有修正的原因 |
+|---|---|---|
+| `explorer/dnd/hold.rs` 的 `Settled::checked` | 從壓縮程式拖入多個檔案並對其中一個選「略過」時，傳輸被誤報為失敗（`StillBusy`）。 | 要改 `JobEnv::run` 的回傳型別與所有呼叫點。 |
+| `explorer/ops.rs` 的 `paste_into` | 只要一個來源已不存在（`any(absent)`），整個貼上就不詢問同名衝突。 | 改成 `all(absent)` 可能破壞 #678 的部分帶入情境。 |
+| `update_quiet.rs` 的 `apply_in_background` | 無條件重設 `WINDOW_WANTED`，背景更新可能關掉使用者剛要求開啟的視窗。 | 要改 `resident.rs` 並決定旗標的重設時機。 |
+| `core/src/archive.rs` 的 `copy_entry` | 磁碟剩餘空間少於 256 MB 時，解壓回報磁碟已滿，即使內容放得下。 | 程式註解說明保留量是刻意的（`55c5db96`）。 |
+| `platform/src/env_sync.rs` 的 `merge_path` | 系統 PATH 改變後，啟動 Fylix 的程式放在 PATH 最前面的資料夾會移到最後。 | doc comment 說明這個順序是刻意的（`2db9369b`）。 |
+| `eject.rs` 的 `invoke_verb` | `InvokeCommand` 發生任何錯誤都改用 `ShellExecuteExW` 再執行一次，失敗可能被當成成功。 | 沒有實測磁碟選單回傳的 HRESULT，縮小條件可能破壞 #1326。 |
+
 ### 尚未移植
 
 | 上游 commit | 原因 |
 |---|---|
+| `ecfd3585` 的「樹狀中展開的資料夾改名後會收合」 | Fylix 的 `sidebar/tree.rs` 沒有上游對應的改名處理函式。復原的部分已在第五輪移植。 |
+| `5d8f0cb8` 的其餘部分 | 第五輪只帶入安裝程式需要的 `--version`，其餘沒有檢查。 |
 | `f584faeb` 的「釘選指令出現在側邊欄選單第一層」 | 需要上游 `explorer/menu/side.rs`（`07635544` `0df0fbfe` `fb4fdab7`）。它依賴版面編輯器與其他不適用的側邊欄功能，上游這幾個檔案比 Fylix 多約 1,100 行。現在可從「更多選項」打開完整選單使用釘選指令。 |
 | `86788c79` 的 #985 | 修的是上游版面編輯器放在側邊欄頂列的導覽按鈕，Fylix 沒有這些按鈕，問題不存在。 |
 | `0c586db1` | 標題列分頁的 + 按鈕（不適用）。 |
@@ -166,9 +217,12 @@ PR #29 的 CI（`f89e5919`）全部通過，包括本機沒有跑的 `cargo shea
 - `portable crates (linux)`：只在 Windows 存在的 `MediaStore::drives_changed` 呼叫要加 `#[cfg(windows)]`；unported 平台的 `WindowRef` 路徑錯誤。
 - `exe size`：thin-LTO 版本比 base 大 2.44 MB，達 57,203,200 bytes。新增的依賴很小，增加的是移植的程式碼。依預算檔的規定，兩個預算一起提高約 2.5 MB（thin 57,500,000、fat 54,300,000），與上游在同期提高預算的做法一致。可選的 `40400003` 可縮小約 3 MB，沒有移植。
 
+第五輪（`09b9d47d`）：`cargo check --workspace --tests`、`cargo fmt --all --check`、`cargo clippy --workspace --tests` 都通過。`cargo nextest run --workspace --no-fail-fast` 為 3,395 個通過，4 個 timeout，62 個 skipped。4 個 timeout 是下方「已知的環境問題」的 recycle 測試；把修正 stash 後在 `47b396c6` 上重跑，結果相同。這一輪沒有用 `--locked --all-targets -- -D warnings` 跑 clippy，也還沒有 CI 結果。
+
 ### 尚未驗證
 
-- `installer/fylix.iss` 的改動（`92b8327c`、`98cfb14d`、`7515bf9d`、`94577c1d`）沒有編譯過，本機沒有 Inno Setup。
+- `installer/fylix.iss` 的改動（`92b8327c`、`98cfb14d`、`7515bf9d`、`94577c1d`，以及第五輪的 `f96af34f`）沒有編譯過，本機沒有 Inno Setup。
+- 第五輪的修正中，`8c789b8f`、`d5d96042`、`4aced2d9`、`899305bd`、`9236fffc` 沒有新增測試。`e299f186` 沒有實機手機可測；`09b9d47d` 的前提（遠端桌面的 hook 會留下 Windows 鍵）是依程式邏輯推論，沒有在實機重現。
 - 沒有自動測試，需要手動確認：
   - 檔案操作：拖放到檔案總管時在背景複製（`a12b718b`）、取消卡在無回應磁碟的操作（`1ddfd7b7`）、WeChat 拖放（`60a61835`）、Splashtop 貼上（`6bf94c30`）、拖到工作列按鈕（`91231c65`）、桌面殘影圖示（`905341be`）。
   - 磁碟：VHD／ISO 退出與光碟結束寫入（上游也未在真的燒錄機上測試）、BitLocker 隨身碟熱插拔、NoDrives 原則、Windows Terminal、「記住我的認證」、手機批次讀取。
