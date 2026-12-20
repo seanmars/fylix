@@ -566,8 +566,8 @@ fn signing_key() -> Result<minisign::SecretKey> {
 /// An unencrypted minisign secret key from its text: the whole file or the key line alone. Read
 /// as bytes, not through `SecretKeyBox`: a box needs the comment line too, and its
 /// `into_secret_key` only takes password-protected keys ("Key is not encrypted"). Reading the
-/// bytes checks nothing; whether the key is the right one is checked by signing with it
-/// ([`check_key`]).
+/// bytes only checks that the key is intact; whether it is the right one is checked by signing
+/// with it ([`check_key`]).
 fn secret_key_from(text: &str) -> Result<minisign::SecretKey> {
     use base64::Engine as _;
     let line = text
@@ -1082,10 +1082,15 @@ mod tests {
         assert_eq!(fylix_keys().unwrap().len(), 1);
     }
 
+    /// A throwaway key pair of the kind the release signs with (the crate's default is SLH-DSA).
+    fn test_key_pair() -> minisign::KeyPair {
+        minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap()
+    }
+
     /// A key Fylix doesn't know stops the release before anything is uploaded.
     #[test]
     fn signing_with_another_key_stops_the_release() {
-        let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let pair = test_key_pair();
         let file = std::env::temp_dir().join(format!("xtask-sign-{}.txt", std::process::id()));
         std::fs::write(&file, "notes").unwrap();
         let signed = sign(&file, "fylix-0.0.1-notes.md", "0.0.1", &pair.sk);
@@ -1099,7 +1104,7 @@ mod tests {
     /// public key accepts, whole file or key line alone.
     #[test]
     fn an_unencrypted_key_reads_back_from_its_text() {
-        let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let pair = test_key_pair();
         let text = pair.sk.to_box(None).unwrap().to_string();
         let line = text.lines().nth(1).unwrap().to_owned();
         for text in [text, line] {
@@ -1121,7 +1126,7 @@ mod tests {
     /// The check before a release tells a key Fylix doesn't know from one it does.
     #[test]
     fn key_check_needs_the_key_fylix_has() {
-        let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let pair = test_key_pair();
         let err = check_key(&pair.sk).unwrap_err().to_string();
         assert!(err.contains("doesn't match"), "{err}");
     }

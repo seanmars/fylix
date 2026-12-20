@@ -84,7 +84,11 @@ pub(crate) mod tests {
 
     impl TestKey {
         pub(crate) fn new() -> Self {
-            let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+            // Ed25519 like the real key: `minisign-verify` and the keys built in are Ed25519, and the
+            // crate's own default is SLH-DSA.
+            let pair =
+                minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+                    .unwrap();
             Self {
                 pk: pair.pk,
                 sk: pair.sk,
