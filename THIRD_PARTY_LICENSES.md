@@ -1830,9 +1830,8 @@ Used by:
 
 Used by:
 
-- lzma-rust2 0.25.0 (https://github.com/hasenbanck/lzma-rust2/)
 - lzma-rust2 0.26.0 (https://github.com/hasenbanck/lzma-rust2/)
-- sevenz-rust2 0.27.0 (https://github.com/hasenbanck/sevenz-rust)
+- sevenz-rust2 0.28.0 (https://github.com/hasenbanck/sevenz-rust)
 
 ````text
                                  Apache License
@@ -2257,7 +2256,7 @@ Used by:
 - annotate-snippets 0.12.18 (https://github.com/rust-lang/annotate-snippets-rs)
 - anstream 1.0.1 (https://github.com/rust-cli/anstyle.git)
 - env_filter 2.1.0 (https://github.com/rust-cli/env_logger)
-- env_logger 0.11.12 (https://github.com/rust-cli/env_logger)
+- env_logger 0.11.13 (https://github.com/rust-cli/env_logger)
 - toml_datetime 1.1.3+spec-1.1.0 (https://github.com/toml-rs/toml)
 - toml_edit 0.25.21+spec-1.1.0 (https://github.com/toml-rs/toml)
 - toml_parser 1.1.7+spec-1.1.0 (https://github.com/toml-rs/toml)
@@ -4671,7 +4670,7 @@ Used by:
 - regex-syntax 0.8.12 (https://github.com/rust-lang/regex)
 - regex 1.13.2 (https://github.com/rust-lang/regex)
 - ring 0.17.14 (https://github.com/briansmith/ring)
-- roxmltree 0.21.2 (https://github.com/RazrFalcon/roxmltree)
+- roxmltree 0.21.3 (https://github.com/RazrFalcon/roxmltree)
 - rustc-demangle 0.1.28 (https://github.com/rust-lang/rustc-demangle)
 - scopeguard 1.2.0 (https://github.com/bluss/scopeguard)
 - simplecss 0.2.2 (https://github.com/linebender/simplecss)
@@ -4680,7 +4679,7 @@ Used by:
 - socket2 0.6.5 (https://github.com/rust-lang/socket2)
 - stable_deref_trait 1.2.1 (https://github.com/storyyeller/stable_deref_trait)
 - svgtypes 0.16.2 (https://github.com/linebender/svgtypes)
-- tar 0.4.46 (https://github.com/composefs/tar-rs)
+- tar 0.4.47 (https://github.com/composefs/tar-rs)
 - ttf-parser 0.25.1 (https://github.com/harfbuzz/ttf-parser)
 - unicase 2.10.0 (https://github.com/seanmonstar/unicase)
 - unicode-bidi-mirroring 0.4.0 (https://github.com/RazrFalcon/unicode-bidi-mirroring)
@@ -4688,7 +4687,7 @@ Used by:
 - unicode-ccc 0.4.0 (https://github.com/RazrFalcon/unicode-ccc)
 - unicode-normalization 0.1.26 (https://github.com/unicode-rs/unicode-normalization)
 - unicode-properties 0.1.5 (https://github.com/unicode-rs/unicode-properties)
-- unicode-segmentation 1.13.3 (https://github.com/unicode-rs/unicode-segmentation)
+- unicode-segmentation 1.14.0 (https://github.com/unicode-rs/unicode-segmentation)
 - unicode-vo 0.1.0 (https://github.com/RazrFalcon/unicode-vo)
 - unicode-width 0.2.3 (https://github.com/unicode-rs/unicode-width)
 - url 2.5.9 (https://github.com/servo/rust-url)
@@ -4932,9 +4931,10 @@ Used by:
 - sha2 0.11.3 (https://github.com/RustCrypto/hashes)
 - signature 3.0.0 (https://github.com/RustCrypto/traits)
 - spki 0.8.1 (https://github.com/RustCrypto/formats)
-- ssh-cipher 0.4.0-rc.0 (https://github.com/RustCrypto/SSH)
-- ssh-encoding 0.4.0-rc.2 (https://github.com/RustCrypto/SSH)
-- ssh-key 0.7.0-rc.13 (https://github.com/RustCrypto/SSH)
+- ssh-cipher 0.4.0 (https://github.com/RustCrypto/SSH)
+- ssh-derive 0.4.2 (https://github.com/RustCrypto/SSH)
+- ssh-encoding 0.4.2 (https://github.com/RustCrypto/SSH)
+- ssh-key 0.7.1 (https://github.com/RustCrypto/SSH)
 
 ````text
                               Apache License
@@ -6510,17 +6510,17 @@ Used by:
 - ref-cast-impl 1.0.27 (https://github.com/dtolnay/ref-cast)
 - ref-cast 1.0.27 (https://github.com/dtolnay/ref-cast)
 - resvg 0.46.0 (https://github.com/linebender/resvg)
-- russh-cryptovec 0.66.0 (https://github.com/warp-tech/russh)
+- russh-cryptovec 0.66.2 (https://github.com/warp-tech/russh)
 - russh-util 0.66.0 (https://github.com/warp-tech/russh)
-- russh 0.66.1 (https://github.com/warp-tech/russh)
+- russh 0.66.2 (https://github.com/warp-tech/russh)
 - rustc-hash 2.1.4 (https://github.com/rust-lang/rustc-hash)
 - rustversion 1.0.23 (https://github.com/dtolnay/rustversion)
 - ryu 1.0.23 (https://github.com/dtolnay/ryu)
 - serde-saphyr 1.3.0 (https://github.com/bourumir-wyngs/serde-saphyr)
-- serde 1.0.229 (https://github.com/serde-rs/serde)
+- serde 1.0.230 (https://github.com/serde-rs/serde)
 - serde_bytes 0.11.19 (https://github.com/serde-rs/bytes)
-- serde_core 1.0.229 (https://github.com/serde-rs/serde)
-- serde_derive 1.0.229 (https://github.com/serde-rs/serde)
+- serde_core 1.0.230 (https://github.com/serde-rs/serde)
+- serde_derive 1.0.230 (https://github.com/serde-rs/serde)
 - serde_derive_internals 0.30.0 (https://github.com/serde-rs/serde)
 - serde_json 1.0.157 (https://github.com/serde-rs/json)
 - serde_urlencoded 0.7.1 (https://github.com/nox/serde_urlencoded)
@@ -7483,7 +7483,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- ppmd-rust 1.5.2 (https://github.com/hasenbanck/ppmd-rust)
+- ppmd-rust 1.6.0 (https://github.com/hasenbanck/ppmd-rust)
 
 ````text
 CC0 1.0 Universal
@@ -7612,7 +7612,7 @@ this CC0 or use of the Work.
 
 Used by:
 
-- notify 9.0.0 (https://github.com/notify-rs/notify.git)
+- notify 9.0.1 (https://github.com/notify-rs/notify.git)
 
 ````text
 Creative Commons CC0 1.0 Universal
@@ -9320,7 +9320,7 @@ SOFTWARE.
 Used by:
 
 - libm 0.2.16 (https://github.com/rust-lang/compiler-builtins)
-- minisign-verify 0.3.0 (https://github.com/jedisct1/rust-minisign-verify)
+- minisign-verify 0.3.2 (https://github.com/jedisct1/rust-minisign-verify)
 - rust-i18n-macro 4.2.4 (https://github.com/longbridge/rust-i18n)
 - rust-i18n-support 4.2.4 (https://github.com/longbridge/rust-i18n)
 - seahash 4.1.0 (https://gitlab.redox-os.org/redox-os/seahash)
@@ -9353,7 +9353,7 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 Used by:
 
 - tokio-util 0.7.20 (https://github.com/tokio-rs/tokio)
-- tokio 1.54.1 (https://github.com/tokio-rs/tokio)
+- tokio 1.55.0 (https://github.com/tokio-rs/tokio)
 
 ````text
 MIT License
@@ -9605,7 +9605,7 @@ SOFTWARE.
 Used by:
 
 - tracing-core 0.1.36 (https://github.com/tokio-rs/tracing)
-- zip 9.9.0 (https://github.com/zip-rs/zip2)
+- zip 9.10.0 (https://github.com/zip-rs/zip2)
 
 ````text
 The MIT License (MIT)
@@ -9641,8 +9641,8 @@ Used by:
 - byteorder 1.5.1 (https://github.com/BurntSushi/byteorder)
 - globset 0.4.22 (https://github.com/BurntSushi/ripgrep/tree/master/crates/globset)
 - ignore 0.4.35 (https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore)
-- jiff-core 1.1.0 (https://github.com/BurntSushi/jiff)
-- jiff 1.1.0 (https://github.com/BurntSushi/jiff)
+- jiff-core 1.1.1 (https://github.com/BurntSushi/jiff)
+- jiff 1.1.1 (https://github.com/BurntSushi/jiff)
 - memchr 2.8.4 (https://github.com/BurntSushi/memchr)
 - walkdir 2.5.1 (https://github.com/BurntSushi/walkdir)
 
