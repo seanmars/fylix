@@ -167,6 +167,8 @@ icons![
     // is a glyph drawn small inside a file page and shrinks to a dot on its own.
     OpenWith => "open-with",
     Zip => "zip",
+    Eye => "eye",
+    EyeClosed => "eye-closed",
     EyeOff => "eye-off",
     FileExt => "file-ext",
     Image => "image",

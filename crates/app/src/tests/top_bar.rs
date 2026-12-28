@@ -205,9 +205,10 @@ fn long_text_grows_the_search_box_but_never_over_the_buttons(cx: &mut TestAppCon
     let caption = bounds(cx, "caption-lead");
     assert!(search.size.width > rest.size.width + px(100.), "{search:?}");
     assert!(search.left() >= title.left());
+    let toggle = bounds(cx, "toggle-hidden");
     assert!(
-        search.right() <= caption.left() + px(0.5),
-        "{search:?} {caption:?}"
+        search.right() <= toggle.left() && toggle.right() <= caption.left() + px(0.5),
+        "{search:?} {toggle:?} {caption:?}"
     );
     // Not in use: back to its resting width.
     view.update_in(cx, Explorer::cancel_path_edit);
@@ -217,6 +218,44 @@ fn long_text_grows_the_search_box_but_never_over_the_buttons(cx: &mut TestAppCon
         rest.size.width,
         1.
     ));
+}
+
+/// Whether the hidden items toggle reads as pressed.
+fn hidden_toggle_on(cx: &mut VisualTestContext) -> bool {
+    screen::connect(cx);
+    screen::Screen::read(cx)
+        .named(&t!("title.show_hidden"))
+        .toggled()
+        == Some("True")
+}
+
+#[gpui::test]
+fn the_hidden_items_toggle_follows_its_click_and_ctrl_h(cx: &mut TestAppContext) {
+    let (_ws, _view, cx) = open_deep(cx, 1600.);
+    let shown = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .show_hidden
+        })
+    };
+    let toggle = bounds(cx, "toggle-hidden");
+    let search = bounds(cx, "filter-box");
+    assert!(near(toggle.left(), search.right() + theme::s_4(), 1.));
+    assert!(!shown(cx) && !hidden_toggle_on(cx));
+
+    cx.simulate_click(toggle.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(shown(cx) && hidden_toggle_on(cx), "a click shows them");
+
+    cx.simulate_keystrokes("ctrl-h");
+    cx.run_until_parked();
+    assert!(!shown(cx) && !hidden_toggle_on(cx), "Ctrl+H hides them");
+
+    cx.simulate_keystrokes("ctrl-h");
+    cx.run_until_parked();
+    assert!(shown(cx) && hidden_toggle_on(cx), "and shows them again");
 }
 
 #[gpui::test]

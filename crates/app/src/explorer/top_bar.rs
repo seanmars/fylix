@@ -1,7 +1,7 @@
 //! The title row above the panes, and the first row of each pane.
 //!
-//! Title row: the search box in the middle; the progress ring and the window buttons on the
-//! right. It belongs to the window, not to a pane:
+//! Title row: the search box in the middle, with the hidden items toggle right of it; the progress
+//! ring and the window buttons on the right. It belongs to the window, not to a pane:
 //! the active pane draws it with its own search box, so each pane keeps its own query, switching
 //! panes swaps the query shown, and splitting the tab doesn't move anything.
 //! - The search box rests at about [`SEARCH_SHARE`] of the row, centered on it. Long text grows it
@@ -33,7 +33,7 @@ use rust_i18n::t;
 
 use super::layout::{self, SearchBox};
 use super::scope::Scope;
-use super::{Explorer, ExplorerEvent, GoUp};
+use super::{Explorer, ExplorerEvent, GoUp, ToggleHidden};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::theme;
@@ -73,6 +73,10 @@ fn search_rest_min() -> gpui::Pixels {
 }
 fn search_rest_max() -> gpui::Pixels {
     crate::theme::scaled_px(600.)
+}
+/// Room the hidden items toggle takes right of the search box, its gap included.
+fn hidden_toggle_room() -> gpui::Pixels {
+    theme::s_4() + theme::h_ctl()
 }
 /// A path bar narrower than this shows only "… › current folder" (no trailing ›, little blank
 /// end), so the current folder's name keeps some room. The selection's buttons fold into "⋯"
@@ -199,7 +203,8 @@ impl Explorer {
     ) -> Pixels {
         let row = title.row.get().size.width;
         let rest = (row * SEARCH_SHARE).clamp(search_rest_min(), search_rest_max());
-        let target = layout::search_width(title.middle.get().size.width, state, rest, content);
+        let room = (title.middle.get().size.width - hidden_toggle_room()).max(px(0.));
+        let target = layout::search_width(room, state, rest, content);
         let now = Instant::now();
         if let Some((last, drawn)) = self.top_row.last
             && last != state
@@ -284,7 +289,7 @@ impl Explorer {
         let middle = title.middle.get();
         let lead = (row.size.width > px(0.) && middle.size.width > px(0.)).then(|| {
             let centered = row.left() + (row.size.width - width) / 2.;
-            let last = (middle.right() - width).max(middle.left());
+            let last = (middle.right() - hidden_toggle_room() - width).max(middle.left());
             centered.clamp(middle.left(), last) - middle.left()
         });
         let mut controls: Vec<AnyElement> = Vec::new();
@@ -303,6 +308,8 @@ impl Explorer {
                     None => Self::title_drag("search-lead", cx).flex_1(),
                 })
                 .child(self.render_search(state, width, window, cx))
+                .child(Self::title_drag("search-gap", cx).w(theme::s_4()))
+                .child(self.render_hidden_toggle(cx))
                 .child(Self::title_drag("search-trail", cx).flex_1())
                 .into_any_element(),
         );
@@ -355,6 +362,22 @@ impl Explorer {
             .flex_none()
             .child(self.render_filter_box(state, width, window, cx))
             .into_any_element()
+    }
+
+    /// The hidden items toggle right of the search box: an open eye while they are shown, a closed
+    /// one while they aren't. The same setting as Ctrl+H.
+    fn render_hidden_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let shown = self.display.show_hidden;
+        let icon = if shown { Icon::Eye } else { Icon::EyeClosed };
+        let label = t!("title.show_hidden");
+        crate::components::Toggle::new("toggle-hidden", icon, label.clone(), shown)
+            .size(theme::h_ctl())
+            .justify_center()
+            .into_div()
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.toggle_hidden(&ToggleHidden, window, cx);
+            }))
+            .tooltip_below(label)
     }
 
     /// Empty title bar between controls: drags the window and maximizes on double click (the

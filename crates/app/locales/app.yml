@@ -8588,6 +8588,14 @@ title.admin:
   es: "Se ejecuta como administrador: cada carpeta que abran otros programas tendrá su propia ventana. Inicie Fylix normalmente para evitarlo."
   pt-BR: "Executando como administrador: cada pasta aberta por outros programas terá sua própria janela. Inicie o Fylix normalmente para evitar isso."
   ja: "管理者として実行中: 他のプログラムが開くフォルダーはそれぞれ別のウィンドウになります。通常どおり Fylix を起動すれば防げます。"
+title.show_hidden:
+  en: Show hidden items (Ctrl+H)
+  zh-TW: 顯示隱藏的項目（Ctrl+H）
+  zh-CN: 显示隐藏的项目（Ctrl+H）
+  de: Ausgeblendete Elemente anzeigen (Strg+H)
+  es: Mostrar elementos ocultos (Ctrl+H)
+  pt-BR: Mostrar itens ocultos (Ctrl+H)
+  ja: 隠しファイルを表示（Ctrl+H）
 ops.center_title:
   en: "File operations"
   zh-TW: "檔案操作"
