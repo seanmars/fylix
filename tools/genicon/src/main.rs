@@ -24,6 +24,11 @@ use resvg::{tiny_skia, usvg};
 /// Sizes Windows uses (16/24/32/48 at 100%-300% scaling, plus large icons).
 const ICO_SIZES: [u32; 10] = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
 
+fn parse(svg: &[u8]) -> usvg::Tree {
+    usvg::Tree::from_data(svg, &usvg::Options::default(), &usvg::Resolvers::default())
+        .expect("parse SVG")
+}
+
 fn render(tree: &usvg::Tree, size: u32) -> tiny_skia::Pixmap {
     let mut pixmap = tiny_skia::Pixmap::new(size, size).expect("pixmap");
     let scale = size as f32 / tree.size().width().max(tree.size().height());
@@ -53,7 +58,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("preview") && args.len() == 3 {
         let svg = std::fs::read(&args[1]).expect("read SVG");
-        let tree = usvg::Tree::from_data(&svg, &usvg::Options::default()).expect("parse SVG");
+        let tree = parse(&svg);
         let out = Path::new(&args[2]);
         for size in [16, 24, 32, 48, 256] {
             let pixmap = render(&tree, size);
@@ -66,7 +71,7 @@ fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/app/assets/brand");
     let load = |name: &str| {
         let svg = std::fs::read(root.join(name)).expect("read SVG");
-        usvg::Tree::from_data(&svg, &usvg::Options::default()).expect("parse SVG")
+        parse(&svg)
     };
     let tree = load("fylix-vine.svg");
 
