@@ -36,3 +36,6 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "windows-core"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # The lists `windows` takes: built on its windows-core, so it moves with them.
+      - dependency-name: "windows-collections"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
