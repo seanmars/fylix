@@ -37,7 +37,7 @@ jobs:
         with:
           shared-key: test-job
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+      - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-nextest
       # sccache keeps what rust-cache can't: rust-cache drops path dependencies before saving
